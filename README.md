@@ -1,0 +1,37 @@
+# 뽈뽈(BbolBbol) Android
+
+종로구 장소를 퀘스트로 방문하고 인증하는 앱 **뽈뽈**의 Android 앱입니다. (Kotlin + Jetpack Compose)
+
+## 실행하기
+
+1. Android Studio로 이 폴더를 엽니다 (Gradle 동기화는 자동으로 됨).
+2. 서버를 내 PC에서 띄웁니다 ([Bbol-Bbol/server](https://github.com/Bbol-Bbol/server) README 참고).
+3. 에뮬레이터에서 ▶ 실행. 에뮬레이터는 `10.0.2.2:8080`으로 내 PC의 서버에 접속합니다.
+   실제 폰으로 테스트할 때는 `data/Network.kt`의 `BASE_URL`을 PC의 와이파이 IP로 바꾸세요.
+
+## 폴더 구조
+
+```
+app/src/main/java/com/bbolbbol/app/
+├── BbolApp.kt, MainActivity.kt   앱 시작점
+├── data/
+│   ├── ApiService.kt   API 목록 + 요청/응답 모델 (명세서 보고 여기에 추가)
+│   ├── Network.kt      Retrofit 설정, 토큰 자동 첨부·재발급, apiCall { } 에러 처리
+│   └── TokenStore.kt   로그인 토큰 저장 (DataStore)
+└── ui/
+    ├── AppNavHost.kt   화면 주소(Route)와 하단 탭
+    ├── login/          ← 화면 만드는 예시 (UiState + ViewModel + Screen)
+    ├── onboarding/, mypage/      김세원
+    └── map/, ranking/            강성준
+```
+
+## 새 화면 만드는 순서
+
+1. `ApiService.kt`에 API 함수와 모델 추가
+2. `ui/xxx/XxxScreen.kt`에 `login/LoginScreen.kt`처럼 UiState, ViewModel, Screen 작성
+3. `AppNavHost.kt`의 `Route`에 추가하고 `NavHost`에 `composable<Route.Xxx>` 등록
+
+## 협업 규칙
+
+- 브랜치: `main`에서 `feature/기능이름` 브랜치를 만들어 작업하고 PR로 합칩니다.
+- 커밋: 노션 커밋 컨벤션 `[타입] 작업 내용` (예: `[Feat] 카카오 로그인 기능 개발`, 타입은 Feat, Fix, Refactor, Docs, Test, Chore, Design)
