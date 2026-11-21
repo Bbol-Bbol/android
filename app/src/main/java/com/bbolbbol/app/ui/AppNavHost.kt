@@ -1,0 +1,115 @@
+package com.bbolbbol.app.ui
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.bbolbbol.app.data.TokenStore
+import com.bbolbbol.app.ui.login.LoginScreen
+import com.bbolbbol.app.ui.map.MapScreen
+import com.bbolbbol.app.ui.mypage.MyPageScreen
+import com.bbolbbol.app.ui.onboarding.OnboardingScreen
+import com.bbolbbol.app.ui.ranking.RankingScreen
+import kotlinx.serialization.Serializable
+
+/**
+ * 앱의 모든 화면 주소.
+ * 화면을 추가할 때: 1) 여기에 하나 추가  2) 아래 NavHost에 composable<Route.Xxx> 등록
+ */
+@Serializable
+sealed interface Route {
+    @Serializable data object Login : Route
+    @Serializable data object Onboarding : Route
+    @Serializable data object Map : Route
+    @Serializable data object Ranking : Route
+    @Serializable data object MyPage : Route
+}
+
+private data class Tab(val route: Route, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab(Route.Map, "지도", Icons.Default.Place),
+    Tab(Route.Ranking, "랭킹", Icons.Default.Star),
+    Tab(Route.MyPage, "마이", Icons.Default.Person),
+)
+
+@Composable
+fun AppNavHost() {
+    // null = 저장된 토큰을 아직 읽는 중 (아주 잠깐). 그동안은 빈 화면
+    val loggedIn by TokenStore.isLoggedIn.collectAsStateWithLifecycle(initialValue = null)
+    val isLoggedIn = loggedIn ?: return
+
+    val nav = rememberNavController()
+    val start: Route = remember { if (isLoggedIn) Route.Map else Route.Login }
+
+    // 로그아웃하거나 refresh token이 만료돼서 토큰이 지워지면, 어느 화면에 있든 로그인 화면으로
+    LaunchedEffect(isLoggedIn) {
+        if (!isLoggedIn && nav.currentDestination?.hasRoute(Route.Login::class) != true) {
+            nav.navigateClearingBackStack(Route.Login)
+        }
+    }
+
+    val entry by nav.currentBackStackEntryAsState()
+    fun isCurrent(route: Route) = entry?.destination?.hasRoute(route::class) == true
+
+    Scaffold(
+        bottomBar = {
+            if (tabs.any { isCurrent(it.route) }) {
+                NavigationBar {
+                    tabs.forEach { tab ->
+                        NavigationBarItem(
+                            selected = isCurrent(tab.route),
+                            onClick = {
+                                nav.navigate(tab.route) {
+                                    popUpTo(Route.Map) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { Text(tab.label) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(nav, startDestination = start, modifier = Modifier.padding(padding)) {
+            composable<Route.Login> {
+                LoginScreen(onLoggedIn = { isNewUser ->
+                    nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding else Route.Map)
+                })
+            }
+            composable<Route.Onboarding> {
+                OnboardingScreen(onDone = { nav.navigateClearingBackStack(Route.Map) })
+            }
+            composable<Route.Map> { MapScreen() }
+            composable<Route.Ranking> { RankingScreen() }
+            composable<Route.MyPage> { MyPageScreen() }
+        }
+    }
+}
+
+/** 이동하면서 이전 화면들을 모두 지움 (뒤로가기로 로그인 화면에 돌아가지 않게) */
+private fun NavHostController.navigateClearingBackStack(route: Route) {
+    navigate(route) { popUpTo(graph.id) { inclusive = true } }
+}
