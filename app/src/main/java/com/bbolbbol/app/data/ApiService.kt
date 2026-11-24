@@ -5,6 +5,7 @@ import retrofit2.Call
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 
 /** 서버의 모든 응답이 이 모양으로 옴: { success, code, message, data } */
@@ -47,6 +48,24 @@ data class Place(
     val isCompleted: Boolean, // 오늘 이미 인증함
 )
 
+/** 장소 상세(마커를 눌렀을 때 뜨는 바텀시트). 서버는 필드를 더 주지만 지금 쓰는 것만 적음 */
+@Serializable
+data class PlaceDetail(
+    val placeId: Long,
+    val name: String,
+    val categoryName: String,
+    val address: String, // 지번 주소
+    val roadAddress: String? = null, // 도로명 주소
+    val phone: String? = null,
+    val kakaoPlaceUrl: String,
+    val expectedPoint: Int, // 지금 인증하면 받을 점수 (재방문이면 절반)
+    val photoBonusAvailable: Boolean, // 인증 후 사진을 올리면 보너스를 받을 수 있는지
+    val isHot: Boolean,
+    val completedCount: Long, // 모든 사용자가 이 장소를 인증한 횟수
+    val visitedBefore: Boolean, // 내가 한 번이라도 인증한 적이 있는지
+    val isCompleted: Boolean, // 오늘 이미 인증함
+)
+
 /**
  * 노션 API 명세서의 API를 여기에 하나씩 추가하면 됨.
  * 경로 앞에 /를 붙이지 않기 (BASE_URL 뒤에 그대로 이어 붙음).
@@ -70,4 +89,8 @@ interface ApiService {
         @Query("lng") lng: Double,
         @Query("radius") radius: Int,
     ): ApiResponse<PlaceListResponse>
+
+    /** 없는 장소면 PLACE404 */
+    @GET("places/{placeId}")
+    suspend fun place(@Path("placeId") placeId: Long): ApiResponse<PlaceDetail>
 }

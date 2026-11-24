@@ -22,14 +22,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -61,6 +67,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.BuildConfig
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.Place
+import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.apiCall
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -98,12 +105,16 @@ data class MapUiState(
     val places: List<Place> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
+    val selected: Place? = null, // 마커를 눌러 고른 장소. null이 아니면 바텀시트를 띄움
+    val detail: PlaceDetail? = null, // selected의 상세. 불러오는 중이거나 실패했으면 null
+    val detailError: String? = null,
 )
 
 class MapViewModel : ViewModel() {
     private val _ui = MutableStateFlow(MapUiState())
     val ui = _ui.asStateFlow()
     private var loadJob: Job? = null
+    private var detailJob: Job? = null
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -120,10 +131,27 @@ class MapViewModel : ViewModel() {
             _ui.update { it.copy(loading = false) }
         }
     }
+
+    /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
+    fun selectPlace(place: Place) {
+        detailJob?.cancel() // 먼저 누른 장소의 응답이 늦게 도착해서 지금 장소를 덮어쓰지 않게
+        _ui.update { it.copy(selected = place, detail = null, detailError = null) }
+        detailJob = viewModelScope.launch {
+            apiCall { Network.api.place(place.placeId) }
+                .onSuccess { data -> _ui.update { it.copy(detail = data) } }
+                .onFailure { e -> _ui.update { it.copy(detailError = e.message) } }
+        }
+    }
+
+    fun closePlace() {
+        detailJob?.cancel()
+        _ui.update { it.copy(selected = null, detail = null, detailError = null) }
+    }
 }
 
-// TODO(강성준): 마커를 누르면 장소 상세 바텀시트, 도착 인증(권한이 없거나 대략적인 위치면 막기), 사진 업로드
+// TODO(강성준): 바텀시트에 [도착 완료] 버튼과 도착 인증(권한이 없거나 대략적인 위치면 막기), 사진 업로드
 @SuppressLint("MissingPermission") // 위치 요청은 권한이 있을 때만 함 (if (coarse))
+@OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
 @Composable
 fun MapScreen(vm: MapViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -217,7 +245,18 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
             return@Box
         }
 
-        KakaoMapView(Modifier.fillMaxSize(), onReady = { map = it }, onError = { mapError = it })
+        KakaoMapView(
+            Modifier.fillMaxSize(),
+            onReady = { readyMap ->
+                // 장소 마커를 누르면 상세를 띄움. 마커에 붙여 둔 tag(Place)로 어떤 장소인지 앎
+                readyMap.setOnLabelClickListener { _, _, label ->
+                    (label.tag as? Place)?.let(vm::selectPlace)
+                    true
+                }
+                map = readyMap
+            },
+            onError = { mapError = it },
+        )
 
         Column(
             Modifier.align(Alignment.TopCenter).padding(12.dp),
@@ -259,6 +298,12 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
         }
     }
 
+    ui.selected?.let { place ->
+        ModalBottomSheet(onDismissRequest = vm::closePlace) {
+            PlaceSheet(place.name, ui.detail, ui.detailError)
+        }
+    }
+
     if (showExplain) {
         AlertDialog(
             onDismissRequest = ::closeExplain,
@@ -273,6 +318,47 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
             dismissButton = { TextButton(onClick = ::closeExplain) { Text("나중에") } },
         )
     }
+}
+
+/** 마커를 눌렀을 때 뜨는 장소 상세. 이름은 바로 보여주고, 나머지는 detail이 도착하면 보여줌 */
+@Composable
+private fun PlaceSheet(name: String, detail: PlaceDetail?, error: String?) {
+    val uriHandler = LocalUriHandler.current
+    Column(
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(name, style = MaterialTheme.typography.titleLarge)
+        when {
+            error != null -> Text(error, color = MaterialTheme.colorScheme.error)
+            detail == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            else -> {
+                Text(
+                    if (detail.isHot) "${detail.categoryName} · 뽈뽈 추천" else detail.categoryName,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(pointText(detail), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(detail.roadAddress ?: detail.address)
+                detail.phone?.let { Text(it) }
+                if (detail.completedCount > 0) {
+                    Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
+                OutlinedButton(
+                    onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("카카오맵에서 보기") }
+            }
+        }
+    }
+}
+
+/** 바텀시트의 점수 문구. 예: "첫 방문 300점 + 사진 보너스 50점", "재방문 150점" */
+internal fun pointText(detail: PlaceDetail): String = when {
+    detail.isCompleted -> "오늘 인증 완료"
+    detail.visitedBefore -> "재방문 ${detail.expectedPoint}점"
+    // 사진 보너스 점수는 서버가 주지 않아서 명세에 적힌 50점을 그대로 씀
+    else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 50점" else ""
 }
 
 /** 지도 위에 띄울 위치 안내 문구. 안내할 게 없으면 null */
@@ -301,7 +387,11 @@ private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
         ?: manager.addLayer(LabelLayerOptions.from("me").setZOrder(10002))
         ?: return
     layer.getLabel("me")?.moveTo(position)
-        ?: layer.addLabel(LabelOptions.from("me", position).setStyles(markerStyle(map, "me", 0xFF1A73E8.toInt(), density)))
+        ?: layer.addLabel(
+            LabelOptions.from("me", position)
+                .setStyles(markerStyle(map, "me", 0xFF1A73E8.toInt(), density))
+                .setClickable(false), // 장소 위에 서 있어도 아래의 장소 마커가 눌리게
+        )
 }
 
 /** 지도 위 마커를 지금 장소 목록으로 바꿈. 주황 = 뽈뽈 추천, 회색 = 오늘 인증 완료, 초록 = 그 밖의 장소 */
@@ -321,7 +411,8 @@ private fun showMarkers(map: KakaoMap, places: List<Place>, density: Float) {
         layer.addLabel(
             LabelOptions.from(LatLng.from(place.lat, place.lng))
                 .setStyles(style)
-                .setTexts(LabelTextBuilder().setTexts(place.name)),
+                .setTexts(LabelTextBuilder().setTexts(place.name))
+                .setTag(place), // 눌렀을 때 어떤 장소인지 알려고 붙여 둠
         )
     }
 }
