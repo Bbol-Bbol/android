@@ -1,10 +1,13 @@
 package com.bbolbbol.app.data
 
 import kotlinx.serialization.Serializable
+import okhttp3.MultipartBody
 import retrofit2.Call
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -80,8 +83,18 @@ data class CompletionRequest(
 @Serializable
 data class CompletionResponse(
     val completionId: Long, // 사진 업로드에 사용
+    val placeId: Long,
     val isFirstVisit: Boolean,
     val earnedPoint: Int, // 이번에 받은 점수 (재방문이면 절반)
+    val totalPoint: Long, // 받은 뒤 내 누적 점수
+    val photoBonusPoint: Int, // 1시간 안에 사진을 올리면 더 받을 점수. 재방문이면 0
+)
+
+/** 인증 사진 업로드 결과 */
+@Serializable
+data class PhotoUploadResponse(
+    val completionId: Long,
+    val bonusPoint: Int, // 이번에 받은 보너스. 재방문이면 0
     val totalPoint: Long, // 받은 뒤 내 누적 점수
 )
 
@@ -116,4 +129,15 @@ interface ApiService {
     /** 도착 인증. 반경 밖이면 COMPLETION4001, 오늘 이미 인증했으면 COMPLETION409 등 (노션 "도착 인증" 참고) */
     @POST("places/{placeId}/completions")
     suspend fun complete(@Path("placeId") placeId: Long, @Body body: CompletionRequest): ApiResponse<CompletionResponse>
+
+    /**
+     * 도착 인증에 사진을 붙임. 파트 이름은 photo, JPEG나 PNG만, 10MB 이하.
+     * 인증 하나에 한 번만 올릴 수 있고(COMPLETION4091), 첫 방문은 인증 후 1시간 안에 올려야 함(COMPLETION4004)
+     */
+    @Multipart
+    @POST("completions/{completionId}/photo")
+    suspend fun uploadPhoto(
+        @Path("completionId") completionId: Long,
+        @Part photo: MultipartBody.Part,
+    ): ApiResponse<PhotoUploadResponse>
 }

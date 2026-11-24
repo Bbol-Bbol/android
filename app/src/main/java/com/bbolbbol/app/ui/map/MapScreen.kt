@@ -8,10 +8,12 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Looper
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.location.LocationCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -72,6 +75,7 @@ import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.apiCall
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -92,12 +96,19 @@ import com.kakao.vectormap.label.LabelOptions
 import com.kakao.vectormap.label.LabelStyle
 import com.kakao.vectormap.label.LabelStyles
 import com.kakao.vectormap.label.LabelTextBuilder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.coroutines.resume
 
 // 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치이기도 함
@@ -117,12 +128,19 @@ data class MapUiState(
     val detail: PlaceDetail? = null, // selected의 상세. 불러오는 중이거나 실패했으면 null
     val detailError: String? = null,
     val checkingIn: Boolean = false, // 도착 인증 요청 중
-    val checkIn: CompletionResponse? = null, // 방금 성공한 도착 인증 결과
     val checkInError: String? = null,
+    val uploadingPhoto: Boolean = false,
+    val photoError: String? = null,
+    // 가장 최근에 성공한 도착 인증과 거기에 올린 사진. 시트를 닫았다가 같은 장소를 다시 열어도 사진을 올릴 수 있게 남겨 둠
+    // ponytail: 앱을 껐다 켜면 사라짐. 나중에라도 올릴 수 있게 하려면 활동 일지(GET /users/me/completions)에서 completionId를 찾기
+    val checkIn: CompletionResponse? = null,
+    val photo: PhotoUploadResponse? = null,
 ) {
-    /** 바텀시트와 관련된 값을 모두 비움 */
-    fun withoutSheet() =
-        copy(selected = null, detail = null, detailError = null, checkingIn = false, checkIn = null, checkInError = null)
+    /** 바텀시트를 닫거나 다른 장소를 열 때 시트에만 쓰는 값을 비움 */
+    fun withoutSheet() = copy(
+        selected = null, detail = null, detailError = null,
+        checkingIn = false, checkInError = null, uploadingPhoto = false, photoError = null,
+    )
 }
 
 class MapViewModel : ViewModel() {
@@ -168,7 +186,7 @@ class MapViewModel : ViewModel() {
      * 반경 안인지는 서버가 다시 확인함 (화면의 버튼 활성화는 안내용)
      */
     fun checkIn(placeId: Long, freshLocation: suspend () -> Location?) {
-        _ui.update { it.copy(checkingIn = true, checkIn = null, checkInError = null) }
+        _ui.update { it.copy(checkingIn = true, checkInError = null) }
         viewModelScope.launch {
             val location = freshLocation()
             val result = if (location == null) {
@@ -183,15 +201,16 @@ class MapViewModel : ViewModel() {
                 apiCall { Network.api.complete(placeId, body) }
             }
             _ui.update { ui ->
-                // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
-                val marked = if (result.isFailure) ui else ui.copy(
+                // 성공했으면 결과를 기억하고 마커를 회색(오늘 인증 완료)으로 바꿈
+                val saved = if (result.isFailure) ui else ui.copy(
+                    checkIn = result.getOrNull(),
+                    photo = null,
                     places = ui.places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
                 )
-                // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 결과를 띄우지 않음
-                if (ui.selected?.placeId != placeId) return@update marked
-                marked.copy(
+                // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
+                if (ui.selected?.placeId != placeId) return@update saved
+                saved.copy(
                     checkingIn = false,
-                    checkIn = result.getOrNull(),
                     checkInError = result.exceptionOrNull()?.message,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
                         it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
@@ -200,9 +219,48 @@ class MapViewModel : ViewModel() {
             }
         }
     }
+
+    /**
+     * 찍은 사진을 도착 인증에 올림. 실패해도 인증과 기본 점수는 이미 처리됐으므로 다시 시도할 수 있음.
+     * photo = 카메라 앱이 저장한 JPEG 파일
+     */
+    fun uploadPhoto(completionId: Long, photo: File) {
+        _ui.update { it.copy(uploadingPhoto = true, photoError = null) }
+        viewModelScope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { photo.toUploadJpeg() } }.fold(
+                onSuccess = { jpeg ->
+                    val part = MultipartBody.Part.createFormData("photo", "photo.jpg", jpeg.toRequestBody("image/jpeg".toMediaType()))
+                    apiCall { Network.api.uploadPhoto(completionId, part) }
+                },
+                onFailure = { Result.failure(Exception("사진을 읽지 못했어요. 다시 찍어 주세요.")) },
+            )
+            _ui.update { ui ->
+                val saved = if (result.isFailure) ui else ui.copy(photo = result.getOrNull())
+                // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
+                if (ui.checkIn?.completionId != completionId || ui.selected?.placeId != ui.checkIn.placeId) return@update saved
+                saved.copy(uploadingPhoto = false, photoError = result.exceptionOrNull()?.message)
+            }
+        }
+    }
+
+    fun photoFailed(message: String) = _ui.update { it.copy(photoError = message) }
 }
 
-// TODO(강성준): 도착 인증 뒤 사진 업로드(첫 방문이면 1시간 안에 올려서 보너스 50점)
+/** 사진을 몇 분의 1 크기로 읽을지. 긴 변이 maxSide 이하가 되는 가장 작은 정수 (1 = 그대로) */
+internal fun sampleSizeFor(longSide: Int, maxSide: Int = 1920): Int = (longSide + maxSide - 1) / maxSide
+
+/** 카메라로 찍은 사진을 올리기 좋게 줄임: 긴 변 1920px 이하의 JPEG. 원본은 수 MB라서 그대로 올리면 느림 */
+private fun File.toUploadJpeg(): ByteArray {
+    // ponytail: Android 8(API 26, 27)에는 ImageDecoder가 없어서 원본을 그대로 보냄. 10MB를 넘으면 서버가 거절함(FILE413)
+    if (Build.VERSION.SDK_INT < 28) return readBytes()
+    // ImageDecoder는 사진에 적힌 회전 정보(EXIF)를 반영해서 읽어 주므로, 세로로 찍은 사진이 눕지 않음
+    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(this)) { decoder, info, _ ->
+        decoder.setTargetSampleSize(sampleSizeFor(maxOf(info.size.width, info.size.height)))
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // 기본값(하드웨어 비트맵)은 compress가 안 됨
+    }
+    return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+}
+
 @SuppressLint("MissingPermission") // 위치 요청은 권한이 있을 때만 함 (if (coarse))
 @OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
 @Composable
@@ -223,6 +281,18 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
 
     val locationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
     val prefs = remember { context.getSharedPreferences("map", Context.MODE_PRIVATE) }
+
+    // 인증 사진: 카메라 앱을 열어서 찍고, 저장되면 바로 올림. 카메라 앱에 맡기므로 카메라 권한은 필요 없음
+    val photoFile = remember { File(context.cacheDir, "photos/checkin.jpg").apply { parentFile?.mkdirs() } }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val completionId = ui.checkIn?.completionId
+        if (saved && completionId != null) vm.uploadPhoto(completionId, photoFile)
+    }
+    fun takePhoto() {
+        // 카메라 앱이 없는 기기에서는 launch가 예외를 던짐
+        runCatching { cameraLauncher.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", photoFile)) }
+            .onFailure { vm.photoFailed("카메라를 열 수 없어요.") }
+    }
 
     // 시스템 권한 창을 더 띄울 수 없으면(두 번 거부한 뒤 등) [허용] 대신 [설정 열기]를 보여줌.
     // 띄울 수 있는지 미리 알 방법이 없어서, 요청이 거부로 끝났는데
@@ -361,6 +431,7 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
                     checkInBlocker(it, coarse, fine, myLocation?.distanceTo(LatLng.from(place.lat, place.lng)))
                 },
                 onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
+                onTakePhoto = ::takePhoto,
             )
         }
     }
@@ -386,7 +457,7 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
  * blocker = [도착 완료]를 누를 수 없는 이유(누를 수 있으면 null)
  */
 @Composable
-private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn: () -> Unit) {
+private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn: () -> Unit, onTakePhoto: () -> Unit) {
     val uriHandler = LocalUriHandler.current
     val detail = ui.detail
     val error = ui.detailError
@@ -409,13 +480,37 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
                 if (detail.completedCount > 0) {
                     Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                val done = ui.checkIn
+                // 이 장소에서 방금 인증에 성공했으면 결과와 [사진 올리기]를 보여줌
+                val done = ui.checkIn?.takeIf { it.placeId == detail.placeId }
+                val photo = ui.photo?.takeIf { it.completionId == done?.completionId }
                 if (done != null) {
                     Text(
                         "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요! " +
-                            "지금까지 모은 점수는 ${done.totalPoint}점이에요.",
+                            "지금까지 모은 점수는 ${photo?.totalPoint ?: done.totalPoint}점이에요.",
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    if (photo != null) {
+                        Text(
+                            if (photo.bonusPoint > 0) "사진 보너스 ${photo.bonusPoint}점도 받았어요!" else "사진을 올렸어요.",
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (ui.uploadingPhoto) "사진 올리는 중..." else "사진 올리기")
+                        }
+                        if (ui.photoError != null) {
+                            Text(ui.photoError, color = MaterialTheme.colorScheme.error)
+                        } else {
+                            Text(
+                                if (done.photoBonusPoint > 0) {
+                                    "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
+                                } else {
+                                    "사진을 올리면 활동 일지에 남아요."
+                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 } else {
                     Button(
                         onClick = onCheckIn,

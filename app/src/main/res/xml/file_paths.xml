@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 카메라 앱이 사진을 써 넣을 수 있게 열어 주는 폴더 (앱 캐시의 photos/) -->
+<paths>
+    <cache-path name="photos" path="photos/" />
+</paths>

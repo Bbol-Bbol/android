@@ -21,6 +21,14 @@ class PlaceDetailTest {
         assertEquals("오늘 인증 완료", pointText(revisit.copy(isCompleted = true)))
     }
 
+    @Test
+    fun photoIsShrunkUntilLongSideFitsIn1920() {
+        assertEquals(1, sampleSizeFor(1920)) // 그대로
+        assertEquals(2, sampleSizeFor(1921))
+        assertEquals(3, sampleSizeFor(4000)) // 4000x3000 -> 1333x1000
+        assertEquals(5, sampleSizeFor(8160))
+    }
+
     // 경복궁의 인증 반경은 300m
     @Test
     fun checkInIsAllowedOnlyInsideRadiusWithPreciseLocation() {
