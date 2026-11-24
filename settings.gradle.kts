@@ -19,6 +19,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // 카카오맵 SDK는 카카오 저장소에만 있음
+        maven("https://devrepo.kakao.com/nexus/repository/kakaomap-releases/") {
+            content { includeGroup("com.kakao.maps.open") }
+        }
     }
 }
 
