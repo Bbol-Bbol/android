@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -65,10 +67,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.BuildConfig
+import com.bbolbbol.app.data.CompletionRequest
+import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.apiCall
+import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
@@ -91,6 +97,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 // 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치이기도 함
 private val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
@@ -108,7 +116,14 @@ data class MapUiState(
     val selected: Place? = null, // 마커를 눌러 고른 장소. null이 아니면 바텀시트를 띄움
     val detail: PlaceDetail? = null, // selected의 상세. 불러오는 중이거나 실패했으면 null
     val detailError: String? = null,
-)
+    val checkingIn: Boolean = false, // 도착 인증 요청 중
+    val checkIn: CompletionResponse? = null, // 방금 성공한 도착 인증 결과
+    val checkInError: String? = null,
+) {
+    /** 바텀시트와 관련된 값을 모두 비움 */
+    fun withoutSheet() =
+        copy(selected = null, detail = null, detailError = null, checkingIn = false, checkIn = null, checkInError = null)
+}
 
 class MapViewModel : ViewModel() {
     private val _ui = MutableStateFlow(MapUiState())
@@ -135,7 +150,7 @@ class MapViewModel : ViewModel() {
     /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
     fun selectPlace(place: Place) {
         detailJob?.cancel() // 먼저 누른 장소의 응답이 늦게 도착해서 지금 장소를 덮어쓰지 않게
-        _ui.update { it.copy(selected = place, detail = null, detailError = null) }
+        _ui.update { it.withoutSheet().copy(selected = place) }
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(place.placeId) }
                 .onSuccess { data -> _ui.update { it.copy(detail = data) } }
@@ -145,11 +160,49 @@ class MapViewModel : ViewModel() {
 
     fun closePlace() {
         detailJob?.cancel()
-        _ui.update { it.copy(selected = null, detail = null, detailError = null) }
+        _ui.update { it.withoutSheet() }
+    }
+
+    /**
+     * [도착 완료]를 누르면 부름. freshLocation으로 누른 시점의 위치를 받아 서버에 보냄.
+     * 반경 안인지는 서버가 다시 확인함 (화면의 버튼 활성화는 안내용)
+     */
+    fun checkIn(placeId: Long, freshLocation: suspend () -> Location?) {
+        _ui.update { it.copy(checkingIn = true, checkIn = null, checkInError = null) }
+        viewModelScope.launch {
+            val location = freshLocation()
+            val result = if (location == null) {
+                Result.failure(Exception("지금 위치를 찾지 못했어요. 잠시 후 다시 시도해 주세요."))
+            } else {
+                val body = CompletionRequest(
+                    lat = location.latitude,
+                    lng = location.longitude,
+                    accuracy = location.accuracy.toDouble(),
+                    isMockLocation = LocationCompat.isMock(location),
+                )
+                apiCall { Network.api.complete(placeId, body) }
+            }
+            _ui.update { ui ->
+                // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
+                val marked = if (result.isFailure) ui else ui.copy(
+                    places = ui.places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
+                )
+                // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 결과를 띄우지 않음
+                if (ui.selected?.placeId != placeId) return@update marked
+                marked.copy(
+                    checkingIn = false,
+                    checkIn = result.getOrNull(),
+                    checkInError = result.exceptionOrNull()?.message,
+                    detail = if (result.isFailure) ui.detail else ui.detail?.let {
+                        it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
+                    },
+                )
+            }
+        }
     }
 }
 
-// TODO(강성준): 바텀시트에 [도착 완료] 버튼과 도착 인증(권한이 없거나 대략적인 위치면 막기), 사진 업로드
+// TODO(강성준): 도착 인증 뒤 사진 업로드(첫 방문이면 1시간 안에 올려서 보너스 50점)
 @SuppressLint("MissingPermission") // 위치 요청은 권한이 있을 때만 함 (if (coarse))
 @OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
 @Composable
@@ -168,6 +221,7 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
     var myLocation by remember { mutableStateOf<Location?>(null) }
     val outside = myLocation?.let { it.distanceTo(JONGNO) > SERVICE_RADIUS_M } ?: false
 
+    val locationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
     val prefs = remember { context.getSharedPreferences("map", Context.MODE_PRIVATE) }
 
     // 시스템 권한 창을 더 띄울 수 없으면(두 번 거부한 뒤 등) [허용] 대신 [설정 열기]를 보여줌.
@@ -204,7 +258,7 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
         coarse = context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)
         fine = context.granted(Manifest.permission.ACCESS_FINE_LOCATION)
         gpsOn = LocationManagerCompat.isLocationEnabled(context.getSystemService(LocationManager::class.java))
-        val client = LocationServices.getFusedLocationProviderClient(context)
+        val client = locationClient
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 myLocation = result.lastLocation
@@ -300,7 +354,14 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
 
     ui.selected?.let { place ->
         ModalBottomSheet(onDismissRequest = vm::closePlace) {
-            PlaceSheet(place.name, ui.detail, ui.detailError)
+            PlaceSheet(
+                name = place.name,
+                ui = ui,
+                blocker = ui.detail?.let {
+                    checkInBlocker(it, coarse, fine, myLocation?.distanceTo(LatLng.from(place.lat, place.lng)))
+                },
+                onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
+            )
         }
     }
 
@@ -320,10 +381,15 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
     }
 }
 
-/** 마커를 눌렀을 때 뜨는 장소 상세. 이름은 바로 보여주고, 나머지는 detail이 도착하면 보여줌 */
+/**
+ * 마커를 눌렀을 때 뜨는 장소 상세. 이름은 바로 보여주고, 나머지는 상세(ui.detail)가 도착하면 보여줌.
+ * blocker = [도착 완료]를 누를 수 없는 이유(누를 수 있으면 null)
+ */
 @Composable
-private fun PlaceSheet(name: String, detail: PlaceDetail?, error: String?) {
+private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn: () -> Unit) {
     val uriHandler = LocalUriHandler.current
+    val detail = ui.detail
+    val error = ui.detailError
     Column(
         Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -343,6 +409,26 @@ private fun PlaceSheet(name: String, detail: PlaceDetail?, error: String?) {
                 if (detail.completedCount > 0) {
                     Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                val done = ui.checkIn
+                if (done != null) {
+                    Text(
+                        "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요! " +
+                            "지금까지 모은 점수는 ${done.totalPoint}점이에요.",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    Button(
+                        onClick = onCheckIn,
+                        enabled = blocker == null && !ui.checkingIn,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (ui.checkingIn) "인증하는 중..." else "도착 완료") }
+                    // 인증에 실패했으면 그 이유를, 아니면 버튼을 누를 수 없는 이유를 보여줌
+                    if (ui.checkInError != null) {
+                        Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
+                    } else if (blocker != null) {
+                        Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
                 OutlinedButton(
                     onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
@@ -361,6 +447,20 @@ internal fun pointText(detail: PlaceDetail): String = when {
     else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 50점" else ""
 }
 
+/**
+ * [도착 완료]를 누를 수 없는 이유. 누를 수 있으면 null.
+ * distance = 내 위치에서 장소까지의 거리(m). 내 위치를 아직 모르면 null
+ */
+internal fun checkInBlocker(detail: PlaceDetail, coarse: Boolean, fine: Boolean, distance: Float?): String? = when {
+    detail.isCompleted -> "오늘은 이미 인증했어요. 내일 다시 인증할 수 있어요."
+    !coarse -> "위치 권한을 허용하면 도착을 인증할 수 있어요."
+    !fine -> "정확한 위치를 허용해야 도착을 인증할 수 있어요."
+    distance == null -> "내 위치를 찾고 있어요."
+    distance > detail.radius ->
+        "장소에서 ${distance.toInt()}m 떨어져 있어요. ${detail.radius}m 안으로 오면 인증할 수 있어요."
+    else -> null
+}
+
 /** 지도 위에 띄울 위치 안내 문구. 안내할 게 없으면 null */
 internal fun locationNotice(coarse: Boolean, fine: Boolean, gpsOn: Boolean, outside: Boolean): String? = when {
     !coarse -> "위치 권한이 없어서 종로구를 둘러보고 있어요."
@@ -374,6 +474,18 @@ private fun Context.granted(permission: String) =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
 private fun Location.toLatLng(): LatLng = LatLng.from(latitude, longitude)
+
+/** 지금 위치를 새로 받음. 10초 안에 못 받으면 null */
+@SuppressLint("MissingPermission") // [도착 완료]는 정확한 위치 권한이 있을 때만 누를 수 있음
+private suspend fun FusedLocationProviderClient.freshLocation(): Location? = suspendCancellableCoroutine { continuation ->
+    val request = CurrentLocationRequest.Builder()
+        .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+        .setMaxUpdateAgeMillis(0) // 0 = 몇 초 전에 받아 둔 위치를 다시 쓰지 않음 (기본값은 다시 씀)
+        .setDurationMillis(10_000)
+        .build()
+    getCurrentLocation(request, null)
+        .addOnCompleteListener { task -> continuation.resume(task.takeIf { it.isSuccessful }?.result) }
+}
 
 private fun Location.distanceTo(point: LatLng): Float =
     FloatArray(1).also { Location.distanceBetween(latitude, longitude, point.latitude, point.longitude, it) }[0]
