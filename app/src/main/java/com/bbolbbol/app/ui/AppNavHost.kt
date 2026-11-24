@@ -24,7 +24,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.bbolbbol.app.data.TokenStore
+import com.bbolbbol.app.ui.login.StartScreen
 import com.bbolbbol.app.ui.login.LoginScreen
+import com.bbolbbol.app.ui.login.SignUpScreen
 import com.bbolbbol.app.ui.map.MapScreen
 import com.bbolbbol.app.ui.mypage.MyPageScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
@@ -37,7 +39,9 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 sealed interface Route {
+    @Serializable data object Start : Route
     @Serializable data object Login : Route
+    @Serializable data object SignUp : Route
     @Serializable data object Onboarding : Route
     @Serializable data object Map : Route
     @Serializable data object Ranking : Route
@@ -63,8 +67,8 @@ fun AppNavHost() {
 
     // 로그아웃하거나 refresh token이 만료돼서 토큰이 지워지면, 어느 화면에 있든 로그인 화면으로
     LaunchedEffect(isLoggedIn) {
-        if (!isLoggedIn && nav.currentDestination?.hasRoute(Route.Login::class) != true) {
-            nav.navigateClearingBackStack(Route.Login)
+        if (!isLoggedIn && nav.currentDestination?.hasRoute(Route.Start::class) != true) {
+            nav.navigateClearingBackStack(Route.Start)
         }
     }
 
@@ -94,6 +98,13 @@ fun AppNavHost() {
         },
     ) { padding ->
         NavHost(nav, startDestination = start, modifier = Modifier.padding(padding)) {
+            composable<Route.Start> {
+                StartScreen(
+                    onKakaoLogin = { /* TODO(김세원) */ },
+                    onSignUp = { nav.navigate(Route.SignUp) },
+                    onLogin = { nav.navigate(Route.Login) },
+                )
+            }
             composable<Route.Login> {
                 LoginScreen(onLoggedIn = { isNewUser ->
                     nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding else Route.Map)
@@ -101,6 +112,9 @@ fun AppNavHost() {
             }
             composable<Route.Onboarding> {
                 OnboardingScreen(onDone = { nav.navigateClearingBackStack(Route.Map) })
+            }
+            composable<Route.SignUp>{
+                //TODO(김세원): 회원가입 화면
             }
             composable<Route.Map> { MapScreen() }
             composable<Route.Ranking> { RankingScreen() }
