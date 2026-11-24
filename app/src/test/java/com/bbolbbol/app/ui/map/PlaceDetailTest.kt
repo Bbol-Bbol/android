@@ -4,6 +4,7 @@ import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceDetail
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaceDetailTest {
@@ -18,5 +19,32 @@ class PlaceDetailTest {
         val revisit = first.copy(visitedBefore = true, expectedPoint = 150, photoBonusAvailable = false)
         assertEquals("재방문 150점", pointText(revisit))
         assertEquals("오늘 인증 완료", pointText(revisit.copy(isCompleted = true)))
+    }
+
+    @Test
+    fun photoIsShrunkUntilLongSideFitsIn1920() {
+        assertEquals(1, sampleSizeFor(1920)) // 그대로
+        assertEquals(2, sampleSizeFor(1921))
+        assertEquals(3, sampleSizeFor(4000)) // 4000x3000 -> 1333x1000
+        assertEquals(5, sampleSizeFor(8160))
+    }
+
+    // 경복궁의 인증 반경은 300m
+    @Test
+    fun checkInIsAllowedOnlyInsideRadiusWithPreciseLocation() {
+        val place = Network.json.decodeFromString<ApiResponse<PlaceDetail>>(body).data!!
+        assertNull(checkInBlocker(place, coarse = true, fine = true, distance = 300f))
+        assertEquals(
+            "장소에서 301m 떨어져 있어요. 300m 안으로 오면 인증할 수 있어요.",
+            checkInBlocker(place, coarse = true, fine = true, distance = 301.4f),
+        )
+        assertEquals("내 위치를 찾고 있어요.", checkInBlocker(place, coarse = true, fine = true, distance = null))
+        assertEquals("정확한 위치를 허용해야 도착을 인증할 수 있어요.", checkInBlocker(place, coarse = true, fine = false, distance = 10f))
+        assertEquals("위치 권한을 허용하면 도착을 인증할 수 있어요.", checkInBlocker(place, coarse = false, fine = false, distance = null))
+        // 오늘 이미 인증했으면 가까이 있어도 막음
+        assertEquals(
+            "오늘은 이미 인증했어요. 내일 다시 인증할 수 있어요.",
+            checkInBlocker(place.copy(isCompleted = true), coarse = true, fine = true, distance = 10f),
+        )
     }
 }
