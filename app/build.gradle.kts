@@ -14,7 +14,9 @@ android {
         // 카카오 디벨로퍼스에 등록할 패키지명
         applicationId = "com.bbolbbol.app"
         minSdk = 26
-        targetSdk = 37
+        // 37로 올리면 Android 17에서 내 PC 서버(10.0.2.2, 192.168.x.x) 접속이 막힘.
+        // 올리려면 ACCESS_LOCAL_NETWORK 권한을 선언하고 실행 중에 허용받아야 함
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
     }
