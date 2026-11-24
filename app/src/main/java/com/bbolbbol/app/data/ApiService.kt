@@ -98,6 +98,32 @@ data class PhotoUploadResponse(
     val totalPoint: Long, // 받은 뒤 내 누적 점수
 )
 
+/** 유저 포인트 랭킹. me = 내 순위(상위권 밖이어도 옴). 기간 동안 받은 포인트가 없으면 null */
+@Serializable
+data class UserRankingResponse(val rankings: List<UserRank>, val me: UserRank? = null)
+
+@Serializable
+data class UserRank(
+    val rank: Int, // 점수가 같으면 같은 순위이고 다음 순위는 건너뜀 (1, 2, 2, 4)
+    val nickname: String,
+    val point: Long, // 기간 동안 받은 포인트
+    val completionCount: Long, // 기간 동안의 도착 인증 횟수
+    val isMe: Boolean = false, // 목록에서 내 줄이면 true. me에는 이 필드가 오지 않음
+)
+
+@Serializable
+data class PlaceRankingResponse(val rankings: List<PlaceRank>)
+
+/** 인기 장소 랭킹의 한 줄 */
+@Serializable
+data class PlaceRank(
+    val rank: Int,
+    val placeId: Long,
+    val placeName: String,
+    val address: String,
+    val completionCount: Long, // 기간 동안 이 장소가 인증된 횟수
+)
+
 /**
  * 노션 API 명세서의 API를 여기에 하나씩 추가하면 됨.
  * 경로 앞에 /를 붙이지 않기 (BASE_URL 뒤에 그대로 이어 붙음).
@@ -140,4 +166,12 @@ interface ApiService {
         @Path("completionId") completionId: Long,
         @Part photo: MultipartBody.Part,
     ): ApiResponse<PhotoUploadResponse>
+
+    /** 포인트 상위 50명과 내 순위. period = DAY(오늘), WEEK(이번 주), MONTH(이번 달) */
+    @GET("rankings/users")
+    suspend fun userRanking(@Query("period") period: String): ApiResponse<UserRankingResponse>
+
+    /** 도착 인증이 많은 장소 상위 10곳. period는 위와 같음 */
+    @GET("rankings/places")
+    suspend fun placeRanking(@Query("period") period: String): ApiResponse<PlaceRankingResponse>
 }
