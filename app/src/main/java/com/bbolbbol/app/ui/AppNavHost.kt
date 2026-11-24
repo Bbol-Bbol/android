@@ -26,7 +26,6 @@ import androidx.navigation.compose.rememberNavController
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.ui.login.StartScreen
 import com.bbolbbol.app.ui.login.LoginScreen
-import com.bbolbbol.app.ui.login.SignUpScreen
 import com.bbolbbol.app.ui.map.MapScreen
 import com.bbolbbol.app.ui.mypage.MyPageScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
