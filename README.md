@@ -5,8 +5,14 @@
 ## 실행하기
 
 1. Android Studio로 이 폴더를 엽니다 (Gradle 동기화는 자동으로 됨).
-2. 서버를 내 PC에서 띄웁니다 ([Bbol-Bbol/server](https://github.com/Bbol-Bbol/server) README 참고).
-3. 에뮬레이터에서 ▶ 실행. 에뮬레이터는 `10.0.2.2:8080`으로 내 PC의 서버에 접속합니다.
+2. 카카오 키를 넣습니다 (지도에 필요, 처음 한 번만).
+   - `local.properties`에 `KAKAO_NATIVE_APP_KEY=팀원에게_받은_네이티브_앱_키` 한 줄을 추가합니다. 이 파일은 git에 올라가지 않습니다.
+   - 내 PC의 키 해시를 카카오 디벨로퍼스 앱의 Android 플랫폼에 등록합니다. 등록하지 않으면 지도 화면에 401 오류가 뜹니다.
+     ```bash
+     keytool -exportcert -alias androiddebugkey -keystore ~/.android/debug.keystore -storepass android -keypass android | openssl sha1 -binary | openssl base64
+     ```
+3. 서버를 내 PC에서 띄웁니다 ([Bbol-Bbol/server](https://github.com/Bbol-Bbol/server) README 참고).
+4. 에뮬레이터에서 ▶ 실행. 에뮬레이터는 `10.0.2.2:8080`으로 내 PC의 서버에 접속합니다.
    실제 폰으로 테스트할 때는 `data/Network.kt`의 `BASE_URL`을 PC의 와이파이 IP로 바꾸세요.
 
 ## 폴더 구조

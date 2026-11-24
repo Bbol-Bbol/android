@@ -34,6 +34,14 @@ class ApiCallTest {
         assertEquals("잠시 후 다시 시도해 주세요.", e.message)
     }
 
+    // 서버(local 프로파일)가 실제로 준 GET /places 응답. 서버가 필드 이름을 바꾸면 여기서 먼저 깨짐
+    @Test
+    fun placesResponseFromServerDecodes() {
+        val body = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"places":[{"placeId":1,"name":"경복궁","category":"HERITAGE","lat":37.5796,"lng":126.977,"distance":0,"radius":300,"notifyRadius":400,"rewardPoint":300,"expectedPoint":300,"isHot":true,"hotType":"CURATED","visitedBefore":false,"isCompleted":false}]}}"""
+        val place = Network.json.decodeFromString<ApiResponse<PlaceListResponse>>(body).data!!.places.single()
+        assertEquals(Place(placeId = 1, name = "경복궁", lat = 37.5796, lng = 126.977, isHot = true, isCompleted = false), place)
+    }
+
     @Test
     fun networkErrorShowsConnectionMessage() {
         val e = failureOf { throw IOException("timeout") }
