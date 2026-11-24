@@ -3,6 +3,10 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- 내 위치 표시와 도착 인증에 사용. 앱을 쓰는 동안에만 받음 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
     <!-- usesCleartextTraffic: 로컬 개발 서버가 http라서 허용. 배포 서버가 https가 되면 지우기 -->
     <application
         android:name=".BbolApp"
