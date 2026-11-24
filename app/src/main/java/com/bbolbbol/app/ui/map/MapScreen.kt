@@ -1,35 +1,65 @@
 package com.bbolbbol.app.ui.map
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.location.Location
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Looper
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -37,25 +67,36 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.BuildConfig
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.Place
+import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.apiCall
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.kakao.vectormap.KakaoMap
 import com.kakao.vectormap.KakaoMapReadyCallback
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.MapLifeCycleCallback
 import com.kakao.vectormap.MapView
+import com.kakao.vectormap.camera.CameraUpdateFactory
 import com.kakao.vectormap.label.CompetitionType
 import com.kakao.vectormap.label.LabelLayerOptions
 import com.kakao.vectormap.label.LabelOptions
 import com.kakao.vectormap.label.LabelStyle
 import com.kakao.vectormap.label.LabelStyles
 import com.kakao.vectormap.label.LabelTextBuilder
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-// 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치로도 쓸 예정
+// 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치이기도 함
 private val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
+
+// ponytail: 경복궁에서 6km 안이면 종로구로 봄(종로구 전체 + 주변 조금). 서비스 지역이 늘어나면 서버에서 받기
+private const val SERVICE_RADIUS_M = 6000
 
 // ponytail: 검색 반경 고정(서버 최대 5000). 지도를 많이 축소해서 쓰게 되면 화면에 보이는 범위로 계산하기
 private const val SEARCH_RADIUS_M = 2000
@@ -64,11 +105,16 @@ data class MapUiState(
     val places: List<Place> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
+    val selected: Place? = null, // 마커를 눌러 고른 장소. null이 아니면 바텀시트를 띄움
+    val detail: PlaceDetail? = null, // selected의 상세. 불러오는 중이거나 실패했으면 null
+    val detailError: String? = null,
 )
 
 class MapViewModel : ViewModel() {
     private val _ui = MutableStateFlow(MapUiState())
     val ui = _ui.asStateFlow()
+    private var loadJob: Job? = null
+    private var detailJob: Job? = null
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -76,27 +122,117 @@ class MapViewModel : ViewModel() {
 
     /** (lat, lng) 주변 장소를 불러옴. 처음 들어올 때와 [이 지역 재검색]을 누를 때 부름 */
     fun loadPlaces(lat: Double, lng: Double) {
+        loadJob?.cancel() // 먼저 보낸 요청이 늦게 도착해서 새 결과를 덮어쓰지 않게
         _ui.update { it.copy(loading = true, error = null) }
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             apiCall { Network.api.places(lat, lng, SEARCH_RADIUS_M) }
                 .onSuccess { data -> _ui.update { it.copy(places = data.places) } }
                 .onFailure { e -> _ui.update { it.copy(error = e.message) } }
             _ui.update { it.copy(loading = false) }
         }
     }
+
+    /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
+    fun selectPlace(place: Place) {
+        detailJob?.cancel() // 먼저 누른 장소의 응답이 늦게 도착해서 지금 장소를 덮어쓰지 않게
+        _ui.update { it.copy(selected = place, detail = null, detailError = null) }
+        detailJob = viewModelScope.launch {
+            apiCall { Network.api.place(place.placeId) }
+                .onSuccess { data -> _ui.update { it.copy(detail = data) } }
+                .onFailure { e -> _ui.update { it.copy(detailError = e.message) } }
+        }
+    }
+
+    fun closePlace() {
+        detailJob?.cancel()
+        _ui.update { it.copy(selected = null, detail = null, detailError = null) }
+    }
 }
 
-// TODO(강성준): 위치 권한(거부 시 종로구 둘러보기), 마커를 누르면 장소 상세 바텀시트, 도착 인증, 사진 업로드
+// TODO(강성준): 바텀시트에 [도착 완료] 버튼과 도착 인증(권한이 없거나 대략적인 위치면 막기), 사진 업로드
+@SuppressLint("MissingPermission") // 위치 요청은 권한이 있을 때만 함 (if (coarse))
+@OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
 @Composable
 fun MapScreen(vm: MapViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val activity = LocalActivity.current
     val density = LocalDensity.current.density
     var map by remember { mutableStateOf<KakaoMap?>(null) }
     var mapError by remember { mutableStateOf<String?>(null) }
 
+    // 위치 권한: coarse = 대략적인 위치 이상, fine = 정확한 위치. 정확한 위치를 허용하면 둘 다 true
+    var coarse by remember { mutableStateOf(context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)) }
+    var fine by remember { mutableStateOf(context.granted(Manifest.permission.ACCESS_FINE_LOCATION)) }
+    var gpsOn by remember { mutableStateOf(true) }
+    var myLocation by remember { mutableStateOf<Location?>(null) }
+    val outside = myLocation?.let { it.distanceTo(JONGNO) > SERVICE_RADIUS_M } ?: false
+
+    val prefs = remember { context.getSharedPreferences("map", Context.MODE_PRIVATE) }
+
+    // 시스템 권한 창을 더 띄울 수 없으면(두 번 거부한 뒤 등) [허용] 대신 [설정 열기]를 보여줌.
+    // 띄울 수 있는지 미리 알 방법이 없어서, 요청이 거부로 끝났는데
+    // shouldShowRequestPermissionRationale이 false면 그런 상태로 봄
+    var needSettings by remember { mutableStateOf(prefs.getBoolean("locationNeedSettings", false)) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        needSettings = result[Manifest.permission.ACCESS_FINE_LOCATION] != true &&
+            activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) != true
+        prefs.edit().putBoolean("locationNeedSettings", needSettings).apply()
+    }
+    fun requestPermission() {
+        if (needSettings) {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+            )
+        } else {
+            permissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+            )
+        }
+    }
+
+    // 처음 지도에 들어오면 왜 필요한지 먼저 설명하고 권한을 요청 (설명은 한 번만 보여줌)
+    var showExplain by rememberSaveable { mutableStateOf(!coarse && !prefs.getBoolean("locationExplained", false)) }
+    fun closeExplain() {
+        showExplain = false
+        prefs.edit().putBoolean("locationExplained", true).apply()
+    }
+
+    // 화면이 보일 때마다(권한 창·설정에서 돌아올 때 포함) 권한과 GPS 상태를 다시 확인하고,
+    // 권한이 있으면 화면이 보이는 동안 5초마다 내 위치를 받음
+    LifecycleResumeEffect(Unit) {
+        coarse = context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        fine = context.granted(Manifest.permission.ACCESS_FINE_LOCATION)
+        gpsOn = LocationManagerCompat.isLocationEnabled(context.getSystemService(LocationManager::class.java))
+        val client = LocationServices.getFusedLocationProviderClient(context)
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                myLocation = result.lastLocation
+            }
+        }
+        if (coarse) {
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000).build()
+            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        }
+        onPauseOrDispose { client.removeLocationUpdates(callback) }
+    }
+
     // 지도가 준비됐을 때, 그리고 장소 목록이 바뀔 때마다 마커를 다시 그림
     LaunchedEffect(map, ui.places) {
         map?.let { showMarkers(it, ui.places, density) }
+    }
+    // 내 위치가 바뀔 때마다 파란 점을 옮김
+    LaunchedEffect(map, myLocation) {
+        val location = myLocation ?: return@LaunchedEffect
+        map?.let { showMyLocation(it, location.toLatLng(), density) }
+    }
+    // 내 위치를 처음 알게 되면 그곳으로 지도를 옮기고 주변 장소를 불러옴. 종로구 밖이면 종로구를 그대로 보여줌
+    LaunchedEffect(map, myLocation == null) {
+        val readyMap = map ?: return@LaunchedEffect
+        val location = myLocation ?: return@LaunchedEffect
+        if (outside) return@LaunchedEffect
+        readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng()))
+        vm.loadPlaces(location.latitude, location.longitude)
     }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -109,7 +245,18 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
             return@Box
         }
 
-        KakaoMapView(Modifier.fillMaxSize(), onReady = { map = it }, onError = { mapError = it })
+        KakaoMapView(
+            Modifier.fillMaxSize(),
+            onReady = { readyMap ->
+                // 장소 마커를 누르면 상세를 띄움. 마커에 붙여 둔 tag(Place)로 어떤 장소인지 앎
+                readyMap.setOnLabelClickListener { _, _, label ->
+                    (label.tag as? Place)?.let(vm::selectPlace)
+                    true
+                }
+                map = readyMap
+            },
+            onError = { mapError = it },
+        )
 
         Column(
             Modifier.align(Alignment.TopCenter).padding(12.dp),
@@ -130,8 +277,121 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
                     Text(message, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                 }
             }
+            locationNotice(coarse, fine, gpsOn, outside)?.let { message ->
+                Surface(shape = MaterialTheme.shapes.small, shadowElevation = 2.dp) {
+                    Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(message, Modifier.weight(1f).padding(vertical = 8.dp))
+                        if (!fine) TextButton(onClick = ::requestPermission) { Text(if (needSettings) "설정 열기" else "허용") }
+                    }
+                }
+            }
+        }
+
+        myLocation?.let { location ->
+            FloatingActionButton(
+                onClick = { map?.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng())) },
+                // 아래 여백을 넉넉히 줘서 지도 오른쪽 아래의 카카오 로고를 가리지 않게 함
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 40.dp),
+            ) {
+                Icon(Icons.Default.LocationOn, contentDescription = "내 위치로 이동")
+            }
         }
     }
+
+    ui.selected?.let { place ->
+        ModalBottomSheet(onDismissRequest = vm::closePlace) {
+            PlaceSheet(place.name, ui.detail, ui.detailError)
+        }
+    }
+
+    if (showExplain) {
+        AlertDialog(
+            onDismissRequest = ::closeExplain,
+            title = { Text("위치 권한이 필요해요") },
+            text = { Text("내 주변 장소를 보여주고 도착을 인증할 때 위치를 써요. 허용하지 않아도 종로구를 둘러볼 수 있어요.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    closeExplain()
+                    requestPermission()
+                }) { Text("계속") }
+            },
+            dismissButton = { TextButton(onClick = ::closeExplain) { Text("나중에") } },
+        )
+    }
+}
+
+/** 마커를 눌렀을 때 뜨는 장소 상세. 이름은 바로 보여주고, 나머지는 detail이 도착하면 보여줌 */
+@Composable
+private fun PlaceSheet(name: String, detail: PlaceDetail?, error: String?) {
+    val uriHandler = LocalUriHandler.current
+    Column(
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(name, style = MaterialTheme.typography.titleLarge)
+        when {
+            error != null -> Text(error, color = MaterialTheme.colorScheme.error)
+            detail == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            else -> {
+                Text(
+                    if (detail.isHot) "${detail.categoryName} · 뽈뽈 추천" else detail.categoryName,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(pointText(detail), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(detail.roadAddress ?: detail.address)
+                detail.phone?.let { Text(it) }
+                if (detail.completedCount > 0) {
+                    Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
+                OutlinedButton(
+                    onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("카카오맵에서 보기") }
+            }
+        }
+    }
+}
+
+/** 바텀시트의 점수 문구. 예: "첫 방문 300점 + 사진 보너스 50점", "재방문 150점" */
+internal fun pointText(detail: PlaceDetail): String = when {
+    detail.isCompleted -> "오늘 인증 완료"
+    detail.visitedBefore -> "재방문 ${detail.expectedPoint}점"
+    // 사진 보너스 점수는 서버가 주지 않아서 명세에 적힌 50점을 그대로 씀
+    else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 50점" else ""
+}
+
+/** 지도 위에 띄울 위치 안내 문구. 안내할 게 없으면 null */
+internal fun locationNotice(coarse: Boolean, fine: Boolean, gpsOn: Boolean, outside: Boolean): String? = when {
+    !coarse -> "위치 권한이 없어서 종로구를 둘러보고 있어요."
+    !fine -> "대략적인 위치만 허용돼 있어요. 도착 인증을 하려면 정확한 위치가 필요해요."
+    !gpsOn -> "기기의 위치(GPS)가 꺼져 있어요. 켜면 내 위치를 볼 수 있어요."
+    outside -> "지금 종로구 밖에 계세요. 장소는 종로구에만 있어요."
+    else -> null
+}
+
+private fun Context.granted(permission: String) =
+    ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+private fun Location.toLatLng(): LatLng = LatLng.from(latitude, longitude)
+
+private fun Location.distanceTo(point: LatLng): Float =
+    FloatArray(1).also { Location.distanceBetween(latitude, longitude, point.latitude, point.longitude, it) }[0]
+
+/** 내 위치에 파란 점을 표시. 이미 있으면 옮기기만 함 */
+private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
+    val manager = map.labelManager ?: return
+    // 장소 마커와 다른 레이어에 둬야 재검색할 때 같이 지워지지 않음.
+    // zOrder가 클수록 위에 그려짐. 레이어 기본값이 10001이라서 장소 마커보다 위에 오도록 하나 크게 줌
+    val layer = manager.getLayer("me")
+        ?: manager.addLayer(LabelLayerOptions.from("me").setZOrder(10002))
+        ?: return
+    layer.getLabel("me")?.moveTo(position)
+        ?: layer.addLabel(
+            LabelOptions.from("me", position)
+                .setStyles(markerStyle(map, "me", 0xFF1A73E8.toInt(), density))
+                .setClickable(false), // 장소 위에 서 있어도 아래의 장소 마커가 눌리게
+        )
 }
 
 /** 지도 위 마커를 지금 장소 목록으로 바꿈. 주황 = 뽈뽈 추천, 회색 = 오늘 인증 완료, 초록 = 그 밖의 장소 */
@@ -151,7 +411,8 @@ private fun showMarkers(map: KakaoMap, places: List<Place>, density: Float) {
         layer.addLabel(
             LabelOptions.from(LatLng.from(place.lat, place.lng))
                 .setStyles(style)
-                .setTexts(LabelTextBuilder().setTexts(place.name)),
+                .setTexts(LabelTextBuilder().setTexts(place.name))
+                .setTag(place), // 눌렀을 때 어떤 장소인지 알려고 붙여 둠
         )
     }
 }
