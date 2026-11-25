@@ -108,6 +108,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -457,13 +458,25 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
         // 화면 배치가 자리를 잡은 뒤에 지도를 만듦. 앱을 켠 첫 프레임에는 상태 바 여백이 아직 0이라서
         // 지도 자리가 위에 붙어 있다가 내려오는데, 그 순간에 지도를 만들면 가끔 옛 자리에 그려져서 아래쪽이 비어 보임
         var settled by remember { mutableStateOf(false) }
+        var startAt by remember { mutableStateOf(JONGNO) }
         LaunchedEffect(Unit) {
             repeat(2) { withFrameNanos { } }
+            // 앱을 켠 직후면 기기가 기억하는 마지막 위치에서 지도를 시작함. 경복궁으로 떴다가 몇 초 뒤 옮겨지지 않게.
+            // 이 위치는 조금 오래됐을 수 있어서, 새 위치를 받으면 그때 다시 맞춤 (위의 첫 위치 처리)
+            if (coarse && !vm.cameraPlaced && !cameFromRanking) {
+                // 0.5초 안에 못 받으면 기다리지 않고 경복궁에서 시작
+                val last = withTimeoutOrNull(500) { locationClient.lastKnownLocation() }
+                if (last != null && last.distanceTo(JONGNO) <= SERVICE_RADIUS_M) {
+                    startAt = last.toLatLng()
+                    vm.loadPlaces(last.latitude, last.longitude)
+                }
+            }
             settled = true
         }
         if (settled) KakaoMapView(
             Modifier.fillMaxSize(),
-            start = vm.lastCamera,
+            startPosition = vm.lastCamera?.position ?: startAt,
+            startZoom = vm.lastCamera?.zoomLevel ?: 15,
             onReady = { readyMap ->
                 // 지도를 옮길 때마다 자리를 기억해 둠 (손으로 옮기든 코드로 옮기든 불림)
                 readyMap.setOnCameraMoveEndListener { _, position, _ -> vm.lastCamera = position }
@@ -671,6 +684,12 @@ private fun Context.granted(permission: String) =
 
 private fun Location.toLatLng(): LatLng = LatLng.from(latitude, longitude)
 
+/** 기기가 기억하고 있는 마지막 위치. 새로 재지 않아서 바로 돌아옴. 없으면 null */
+@SuppressLint("MissingPermission") // 위치 권한이 있을 때만 부름
+private suspend fun FusedLocationProviderClient.lastKnownLocation(): Location? = suspendCancellableCoroutine { continuation ->
+    lastLocation.addOnCompleteListener { task -> continuation.resume(task.takeIf { it.isSuccessful }?.result) }
+}
+
 /** 지금 위치를 새로 받음. 10초 안에 못 받으면 null */
 @SuppressLint("MissingPermission") // [도착 완료]는 정확한 위치 권한이 있을 때만 누를 수 있음
 private suspend fun FusedLocationProviderClient.freshLocation(): Location? = suspendCancellableCoroutine { continuation ->
@@ -778,7 +797,8 @@ private fun dotBitmap(color: Int, density: Float): Bitmap {
 @Composable
 private fun KakaoMapView(
     modifier: Modifier,
-    start: CameraPosition?, // 처음 보여줄 자리. null이면 경복궁
+    startPosition: LatLng, // 처음 보여줄 자리
+    startZoom: Int,
     onReady: (KakaoMap) -> Unit,
     onError: (String) -> Unit,
 ) {
@@ -816,9 +836,9 @@ private fun KakaoMapView(
                     object : KakaoMapReadyCallback() {
                         override fun onMapReady(map: KakaoMap) = onReady(map)
 
-                        override fun getPosition(): LatLng = start?.position ?: JONGNO
+                        override fun getPosition(): LatLng = startPosition
 
-                        override fun getZoomLevel(): Int = start?.zoomLevel ?: 15
+                        override fun getZoomLevel(): Int = startZoom
                     },
                 )
             }
