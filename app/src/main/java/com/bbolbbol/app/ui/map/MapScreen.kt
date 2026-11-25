@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -453,7 +454,14 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
             return@Box
         }
 
-        KakaoMapView(
+        // 화면 배치가 자리를 잡은 뒤에 지도를 만듦. 앱을 켠 첫 프레임에는 상태 바 여백이 아직 0이라서
+        // 지도 자리가 위에 붙어 있다가 내려오는데, 그 순간에 지도를 만들면 가끔 옛 자리에 그려져서 아래쪽이 비어 보임
+        var settled by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            repeat(2) { withFrameNanos { } }
+            settled = true
+        }
+        if (settled) KakaoMapView(
             Modifier.fillMaxSize(),
             start = vm.lastCamera,
             onReady = { readyMap ->
