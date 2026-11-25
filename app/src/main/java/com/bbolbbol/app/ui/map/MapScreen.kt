@@ -89,6 +89,7 @@ import com.kakao.vectormap.KakaoMapReadyCallback
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.MapLifeCycleCallback
 import com.kakao.vectormap.MapView
+import com.kakao.vectormap.camera.CameraPosition
 import com.kakao.vectormap.camera.CameraUpdateFactory
 import com.kakao.vectormap.label.CompetitionType
 import com.kakao.vectormap.label.LabelLayerOptions
@@ -149,6 +150,11 @@ class MapViewModel : ViewModel() {
     val ui = _ui.asStateFlow()
     private var loadJob: Job? = null
     private var detailJob: Job? = null
+
+    // 다른 탭에 갔다 오면 지도 화면이 새로 만들어지므로, 돌아왔을 때 이어서 보여줄 것을 여기에 남겨 둠
+    var lastCamera: CameraPosition? = null // 마지막으로 보던 자리와 확대 정도
+    var lastLocation: Location? = null // 마지막으로 받은 내 위치
+    var cameraPlaced = false // 지도를 내 위치나 고른 장소로 한 번이라도 옮겼는지. 옮긴 뒤로는 보던 자리를 그대로 둠
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -304,7 +310,7 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
     var coarse by remember { mutableStateOf(context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)) }
     var fine by remember { mutableStateOf(context.granted(Manifest.permission.ACCESS_FINE_LOCATION)) }
     var gpsOn by remember { mutableStateOf(true) }
-    var myLocation by remember { mutableStateOf<Location?>(null) }
+    var myLocation by remember { mutableStateOf(vm.lastLocation) }
     val outside = myLocation?.let { it.distanceTo(JONGNO) > SERVICE_RADIUS_M } ?: false
 
     val locationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
@@ -360,6 +366,7 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 myLocation = result.lastLocation
+                vm.lastLocation = result.lastLocation
             }
         }
         if (coarse) {
@@ -381,11 +388,13 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
     // 랭킹에서 장소를 골라 넘어왔으면 그 장소를 보여줘야 하므로, 이번에는 내 위치로 지도를 옮기지 않음
     val cameFromRanking = remember { placeToOpen != null }
 
-    // 내 위치를 처음 알게 되면 그곳으로 지도를 옮기고 주변 장소를 불러옴. 종로구 밖이면 종로구를 그대로 보여줌
+    // 내 위치를 처음 알게 되면 그곳으로 지도를 옮기고 주변 장소를 불러옴. 종로구 밖이면 종로구를 그대로 보여줌.
+    // 앱을 켜고 한 번만 함. 그 뒤에 지도 탭으로 돌아오면 보던 자리를 그대로 보여줌 (vm.lastCamera)
     LaunchedEffect(map, myLocation == null) {
         val readyMap = map ?: return@LaunchedEffect
         val location = myLocation ?: return@LaunchedEffect
-        if (outside || cameFromRanking) return@LaunchedEffect
+        if (outside || cameFromRanking || vm.cameraPlaced) return@LaunchedEffect
+        vm.cameraPlaced = true
         readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng()))
         vm.loadPlaces(location.latitude, location.longitude)
     }
@@ -403,6 +412,7 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
         val place = ui.moveTo ?: return@LaunchedEffect
         readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(place.lat, place.lng)))
         vm.loadPlaces(place.lat, place.lng)
+        vm.cameraPlaced = true
         vm.moved()
     }
 
@@ -418,7 +428,10 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
 
         KakaoMapView(
             Modifier.fillMaxSize(),
+            start = vm.lastCamera,
             onReady = { readyMap ->
+                // 지도를 옮길 때마다 자리를 기억해 둠 (손으로 옮기든 코드로 옮기든 불림)
+                readyMap.setOnCameraMoveEndListener { _, position, _ -> vm.lastCamera = position }
                 // 장소 마커를 누르면 상세를 띄움. 마커에 붙여 둔 tag(Place)로 어떤 장소인지 앎
                 readyMap.setOnLabelClickListener { _, _, label ->
                     (label.tag as? Place)?.let(vm::selectPlace)
@@ -699,7 +712,12 @@ private fun dotBitmap(color: Int, density: Float): Bitmap {
 
 /** 카카오맵은 Compose용이 없어서, 기존 View인 MapView를 AndroidView로 감싸서 씀 */
 @Composable
-private fun KakaoMapView(modifier: Modifier, onReady: (KakaoMap) -> Unit, onError: (String) -> Unit) {
+private fun KakaoMapView(
+    modifier: Modifier,
+    start: CameraPosition?, // 처음 보여줄 자리. null이면 경복궁
+    onReady: (KakaoMap) -> Unit,
+    onError: (String) -> Unit,
+) {
     val context = LocalContext.current
     val mapView = remember { MapView(context) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -734,9 +752,9 @@ private fun KakaoMapView(modifier: Modifier, onReady: (KakaoMap) -> Unit, onErro
                     object : KakaoMapReadyCallback() {
                         override fun onMapReady(map: KakaoMap) = onReady(map)
 
-                        override fun getPosition(): LatLng = JONGNO
+                        override fun getPosition(): LatLng = start?.position ?: JONGNO
 
-                        override fun getZoomLevel(): Int = 15
+                        override fun getZoomLevel(): Int = start?.zoomLevel ?: 15
                     },
                 )
             }
