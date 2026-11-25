@@ -1,6 +1,7 @@
 package com.bbolbbol.app.ui.ranking
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -88,9 +89,10 @@ class RankingViewModel : ViewModel() {
     }
 }
 
-// TODO(강성준): 인기 장소를 누르면 지도 탭에서 그 장소 상세 열기, 연속 참여 랭킹(선택)
+// TODO(강성준): 연속 참여 랭킹(선택)
+/** onPlaceClick = 인기 장소를 눌렀을 때. 지도 탭으로 가서 그 장소를 엶 (AppNavHost) */
 @Composable
-fun RankingScreen(vm: RankingViewModel = viewModel()) {
+fun RankingScreen(onPlaceClick: (placeId: Long) -> Unit = {}, vm: RankingViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.load() }
 
@@ -121,7 +123,9 @@ fun RankingScreen(vm: RankingViewModel = viewModel()) {
                 empty && ui.loading -> Text("불러오는 중...")
                 empty -> Text("${ui.period.word} 순위가 아직 없어요.")
                 ui.showPlaces -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(ui.places) { RankRow(it.rank, it.placeName, it.address, "${it.completionCount}회 인증") }
+                    items(ui.places) {
+                        RankRow(it.rank, it.placeName, it.address, "${it.completionCount}회 인증", onClick = { onPlaceClick(it.placeId) })
+                    }
                 }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     items(ui.users) {
@@ -148,12 +152,20 @@ internal fun myRankText(me: UserRank?, period: Period): String =
         "내 순위 ${me.rank}위 · ${me.point}점 · 인증 ${me.completionCount}회"
     }
 
-/** 랭킹 한 줄: 순위, 이름(아래에 작은 설명), 오른쪽에 값. highlight = 내 줄 */
+/** 랭킹 한 줄: 순위, 이름(아래에 작은 설명), 오른쪽에 값. highlight = 내 줄, onClick이 있으면 누를 수 있음 */
 @Composable
-private fun RankRow(rank: Int, title: String, subtitle: String, value: String, highlight: Boolean = false) {
+private fun RankRow(
+    rank: Int,
+    title: String,
+    subtitle: String,
+    value: String,
+    highlight: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .background(if (highlight) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

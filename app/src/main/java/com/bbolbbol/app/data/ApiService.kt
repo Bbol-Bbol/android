@@ -59,6 +59,8 @@ data class PlaceDetail(
     val categoryName: String,
     val address: String, // 지번 주소
     val roadAddress: String? = null, // 도로명 주소
+    val lat: Double,
+    val lng: Double,
     val phone: String? = null,
     val radius: Int, // 인증 반경(m). 이 안에 있어야 도착 인증을 할 수 있음
     val kakaoPlaceUrl: String,
