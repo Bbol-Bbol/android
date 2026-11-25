@@ -110,6 +110,8 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.coroutines.resume
 
 // 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치이기도 함
@@ -130,18 +132,20 @@ data class MapUiState(
     val detailError: String? = null,
     val moveTo: Place? = null, // 지도를 이 장소로 옮겨야 함(랭킹에서 장소를 골랐을 때). 옮기고 나면 null
     val checkingIn: Boolean = false, // 도착 인증 요청 중
+    val checkIn: CompletionResponse? = null, // 이 시트에서 방금 성공한 도착 인증
     val checkInError: String? = null,
+    // 사진을 올릴 수 있는 인증의 completionId(오늘 이 장소에서 한 인증 중 아직 사진이 없는 것). 없으면 null.
+    // 방금 인증했으면 그 인증이고, 이미 인증해 둔 장소를 열었으면 활동 일지에서 찾음 (앱을 껐다 켜도 올릴 수 있게)
+    val photoFor: Long? = null,
     val uploadingPhoto: Boolean = false,
+    val photo: PhotoUploadResponse? = null, // 이 시트에서 방금 올린 사진
     val photoError: String? = null,
-    // 가장 최근에 성공한 도착 인증과 거기에 올린 사진. 시트를 닫았다가 같은 장소를 다시 열어도 사진을 올릴 수 있게 남겨 둠
-    // ponytail: 앱을 껐다 켜면 사라짐. 나중에라도 올릴 수 있게 하려면 활동 일지(GET /users/me/completions)에서 completionId를 찾기
-    val checkIn: CompletionResponse? = null,
-    val photo: PhotoUploadResponse? = null,
 ) {
-    /** 바텀시트를 닫거나 다른 장소를 열 때 시트에만 쓰는 값을 비움 */
+    /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움 */
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
-        checkingIn = false, checkInError = null, uploadingPhoto = false, photoError = null,
+        checkingIn = false, checkIn = null, checkInError = null,
+        photoFor = null, uploadingPhoto = false, photo = null, photoError = null,
     )
 }
 
@@ -178,8 +182,24 @@ class MapViewModel : ViewModel() {
         _ui.update { it.withoutSheet().copy(selected = place) }
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(place.placeId) }
-                .onSuccess { data -> _ui.update { it.copy(detail = data) } }
+                .onSuccess { data ->
+                    _ui.update { it.copy(detail = data) }
+                    findPhotoTarget(data)
+                }
                 .onFailure { e -> _ui.update { it.copy(detailError = e.message) } }
+        }
+    }
+
+    /**
+     * 오늘 이미 인증한 장소면, 그 인증에 아직 사진이 없는지 활동 일지에서 찾아서 [사진 올리기]를 보여줌.
+     * 찾지 못하거나 요청이 실패하면 버튼만 안 보임
+     */
+    private suspend fun findPhotoTarget(detail: PlaceDetail) {
+        if (!detail.isCompleted) return
+        val today = LocalDate.now(ZoneId.of("Asia/Seoul")).toString() // 서버의 "오늘"은 한국 시간 기준
+        apiCall { Network.api.myCompletions(from = today, to = today) }.onSuccess { log ->
+            val target = log.completions.firstOrNull { it.placeId == detail.placeId && it.photoUrl == null }
+            _ui.update { it.copy(photoFor = target?.completionId) }
         }
     }
 
@@ -202,6 +222,7 @@ class MapViewModel : ViewModel() {
                         isCompleted = detail.isCompleted,
                     )
                     _ui.update { it.copy(selected = place, detail = detail, moveTo = place) }
+                    findPhotoTarget(detail)
                 }
                 .onFailure { e -> _ui.update { it.copy(error = e.message) } }
         }
@@ -235,17 +256,17 @@ class MapViewModel : ViewModel() {
                 apiCall { Network.api.complete(placeId, body) }
             }
             _ui.update { ui ->
-                // 성공했으면 결과를 기억하고 마커를 회색(오늘 인증 완료)으로 바꿈
-                val saved = if (result.isFailure) ui else ui.copy(
-                    checkIn = result.getOrNull(),
-                    photo = null,
+                // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
+                val marked = if (result.isFailure) ui else ui.copy(
                     places = ui.places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
                 )
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
-                if (ui.selected?.placeId != placeId) return@update saved
-                saved.copy(
+                if (ui.selected?.placeId != placeId) return@update marked
+                marked.copy(
                     checkingIn = false,
+                    checkIn = result.getOrNull(),
                     checkInError = result.exceptionOrNull()?.message,
+                    photoFor = result.getOrNull()?.completionId,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
                         it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
                     },
@@ -269,10 +290,14 @@ class MapViewModel : ViewModel() {
                 onFailure = { Result.failure(Exception("사진을 읽지 못했어요. 다시 찍어 주세요.")) },
             )
             _ui.update { ui ->
-                val saved = if (result.isFailure) ui else ui.copy(photo = result.getOrNull())
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
-                if (ui.checkIn?.completionId != completionId || ui.selected?.placeId != ui.checkIn.placeId) return@update saved
-                saved.copy(uploadingPhoto = false, photoError = result.exceptionOrNull()?.message)
+                if (ui.photoFor != completionId) return@update ui
+                ui.copy(
+                    uploadingPhoto = false,
+                    photo = result.getOrNull(),
+                    photoError = result.exceptionOrNull()?.message,
+                    photoFor = if (result.isSuccess) null else completionId, // 올렸으면 버튼을 치움
+                )
             }
         }
     }
@@ -319,7 +344,7 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
     // 인증 사진: 카메라 앱을 열어서 찍고, 저장되면 바로 올림. 카메라 앱에 맡기므로 카메라 권한은 필요 없음
     val photoFile = remember { File(context.cacheDir, "photos/checkin.jpg").apply { parentFile?.mkdirs() } }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val completionId = ui.checkIn?.completionId
+        val completionId = ui.photoFor
         if (saved && completionId != null) vm.uploadPhoto(completionId, photoFile)
     }
     fun takePhoto() {
@@ -540,37 +565,14 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
                 if (detail.completedCount > 0) {
                     Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                // 이 장소에서 방금 인증에 성공했으면 결과와 [사진 올리기]를 보여줌
-                val done = ui.checkIn?.takeIf { it.placeId == detail.placeId }
-                val photo = ui.photo?.takeIf { it.completionId == done?.completionId }
+                // 방금 인증에 성공했으면 결과를, 아니면 [도착 완료]를 보여줌
+                val done = ui.checkIn
                 if (done != null) {
                     Text(
                         "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요! " +
-                            "지금까지 모은 점수는 ${photo?.totalPoint ?: done.totalPoint}점이에요.",
+                            "지금까지 모은 점수는 ${done.totalPoint}점이에요.",
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    if (photo != null) {
-                        Text(
-                            if (photo.bonusPoint > 0) "사진 보너스 ${photo.bonusPoint}점도 받았어요!" else "사진을 올렸어요.",
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (ui.uploadingPhoto) "사진 올리는 중..." else "사진 올리기")
-                        }
-                        if (ui.photoError != null) {
-                            Text(ui.photoError, color = MaterialTheme.colorScheme.error)
-                        } else {
-                            Text(
-                                if (done.photoBonusPoint > 0) {
-                                    "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
-                                } else {
-                                    "사진을 올리면 활동 일지에 남아요."
-                                },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
                 } else {
                     Button(
                         onClick = onCheckIn,
@@ -582,6 +584,27 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
                         Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
                     } else if (blocker != null) {
                         Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                // 사진: 방금 올렸으면 결과를, 올릴 수 있는 인증이 있으면 [사진 올리기]를 보여줌
+                val photo = ui.photo
+                if (photo != null) {
+                    Text(
+                        if (photo.bonusPoint > 0) {
+                            "사진 보너스 ${photo.bonusPoint}점을 받아서 모두 ${photo.totalPoint}점이 됐어요."
+                        } else {
+                            "사진을 올렸어요."
+                        },
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else if (ui.photoFor != null) {
+                    Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (ui.uploadingPhoto) "사진 올리는 중..." else "사진 올리기")
+                    }
+                    if (ui.photoError != null) {
+                        Text(ui.photoError, color = MaterialTheme.colorScheme.error)
+                    } else {
+                        Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
@@ -600,6 +623,14 @@ internal fun pointText(detail: PlaceDetail): String = when {
     detail.visitedBefore -> "재방문 ${detail.expectedPoint}점"
     // 사진 보너스 점수는 서버가 주지 않아서 명세에 적힌 50점을 그대로 씀
     else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 50점" else ""
+}
+
+/** [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null */
+internal fun photoHint(done: CompletionResponse?): String = when {
+    // 일지에는 첫 방문인지가 없어서, 보너스를 받을 수 있는지는 올려 봐야 앎
+    done == null -> "오늘 인증에 사진을 올릴 수 있어요. 첫 방문 보너스는 인증하고 1시간 안에 올려야 받아요."
+    done.photoBonusPoint > 0 -> "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
+    else -> "사진을 올리면 활동 일지에 남아요."
 }
 
 /**
