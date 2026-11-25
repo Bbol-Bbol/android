@@ -92,11 +92,13 @@ import com.kakao.vectormap.MapView
 import com.kakao.vectormap.camera.CameraPosition
 import com.kakao.vectormap.camera.CameraUpdateFactory
 import com.kakao.vectormap.label.CompetitionType
+import com.kakao.vectormap.label.CompetitionUnit
 import com.kakao.vectormap.label.LabelLayerOptions
 import com.kakao.vectormap.label.LabelOptions
 import com.kakao.vectormap.label.LabelStyle
 import com.kakao.vectormap.label.LabelStyles
 import com.kakao.vectormap.label.LabelTextBuilder
+import com.kakao.vectormap.label.OrderingType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -692,25 +694,47 @@ private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
         )
 }
 
-/** 지도 위 마커를 지금 장소 목록으로 바꿈. 주황 = 뽈뽈 추천, 회색 = 오늘 인증 완료, 초록 = 그 밖의 장소 */
+/**
+ * 지도 위 마커를 지금 장소 목록으로 바꿈. 주황 = 뽈뽈 추천, 회색 = 오늘 인증 완료, 초록 = 그 밖의 장소.
+ * 동그라미와 이름을 다른 레이어에 그림: 동그라미는 항상 다 보여주고, 이름은 서로 겹치면 한쪽을 숨김.
+ * (한 레이어에서 겹침을 막으면 가까이 붙은 장소는 동그라미까지 사라짐)
+ */
 private fun showMarkers(map: KakaoMap, places: List<Place>, density: Float) {
     val manager = map.labelManager ?: return
-    // 전용 레이어를 한 번만 만듦. Lower = 우리 마커와 겹치는 카카오 기본 장소 이름을 숨김
-    val layer = manager.getLayer("places")
+    // 레이어는 한 번만 만듦. Lower = 우리 마커와 겹치는 카카오 기본 장소 이름을 숨김
+    val dots = manager.getLayer("places")
         ?: manager.addLayer(LabelLayerOptions.from("places").setCompetitionType(CompetitionType.Lower))
         ?: return
-    layer.removeAll()
+    // SameLower = 위에 더해, 이름끼리 겹치면 rank가 낮은 쪽을 숨김. IconFirst = 숨길 때 글자만 따로 판단함.
+    // zOrder는 동그라미 레이어(기본값 10001)보다 낮게 따로 줘야 함. 같은 값이면 겹침을 막지 못했음.
+    // 이렇게 하면 이름이 다른 장소의 동그라미를 가릴 때도 이름 쪽이 숨겨짐
+    val names = manager.getLayer("placeNames")
+        ?: manager.addLayer(
+            LabelLayerOptions.from("placeNames")
+                .setCompetitionType(CompetitionType.SameLower)
+                .setCompetitionUnit(CompetitionUnit.IconFirst)
+                .setOrderingType(OrderingType.Rank)
+                .setZOrder(10000),
+        )
+        ?: return
+    dots.removeAll()
+    names.removeAll()
     places.forEach { place ->
-        val style = when {
+        val position = LatLng.from(place.lat, place.lng)
+        val dot = when {
             place.isCompleted -> markerStyle(map, "completed", 0xFF9AA0A6.toInt(), density)
             place.isHot -> markerStyle(map, "hot", 0xFFF2711C.toInt(), density)
             else -> markerStyle(map, "normal", 0xFF1B7461.toInt(), density)
         }
-        layer.addLabel(
-            LabelOptions.from(LatLng.from(place.lat, place.lng))
-                .setStyles(style)
+        // tag = 눌렀을 때 어떤 장소인지 알려고 붙여 둠. 동그라미를 눌러도 이름을 눌러도 열림
+        dots.addLabel(LabelOptions.from(position).setStyles(dot).setTag(place))
+        names.addLabel(
+            LabelOptions.from(position)
+                .setStyles(markerStyle(map, "name", Color.TRANSPARENT, density)) // 투명한 동그라미 아래에 이름만 보임
                 .setTexts(LabelTextBuilder().setTexts(place.name))
-                .setTag(place), // 눌렀을 때 어떤 장소인지 알려고 붙여 둠
+                // 이름끼리 겹치면 rank가 큰 쪽을 남김: 추천 장소 > 그 밖의 장소 > 오늘 인증한 장소
+                .setRank(if (place.isCompleted) 0 else if (place.isHot) 2 else 1)
+                .setTag(place),
         )
     }
 }
@@ -731,6 +755,7 @@ private fun markerStyle(map: KakaoMap, id: String, color: Int, density: Float): 
 private fun dotBitmap(color: Int, density: Float): Bitmap {
     val size = (22 * density).toInt()
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    if (color == Color.TRANSPARENT) return bitmap // 이름 라벨용: 자리만 차지하는 투명한 그림
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val center = size / 2f
