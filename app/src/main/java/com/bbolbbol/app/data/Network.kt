@@ -18,10 +18,6 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.IOException
 
 object Network {
-    // 에뮬레이터에서 10.0.2.2 = 내 PC의 localhost.
-    // 실제 폰으로 테스트할 때는 서버를 띄운 PC의 와이파이 IP(예: http://192.168.0.10:8080/)로 바꾸기
-    private const val BASE_URL = "http://10.0.2.2:8080/"
-
     val json = Json { ignoreUnknownKeys = true }
 
     private val client = OkHttpClient.Builder()
@@ -38,8 +34,9 @@ object Network {
         }
         .build()
 
+    // 서버 주소는 local.properties의 SERVER_URL. 안 적으면 에뮬레이터용 주소(http://10.0.2.2:8080/)를 씀 (README "실행하기" 참고)
     val api: ApiService = Retrofit.Builder()
-        .baseUrl(BASE_URL)
+        .baseUrl(BuildConfig.SERVER_URL)
         .client(client)
         .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
         .build()

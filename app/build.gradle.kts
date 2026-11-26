@@ -6,10 +6,16 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// 카카오 네이티브 앱 키는 git에 올리지 않고 각자 local.properties에 넣음 (README "실행하기" 참고)
-val kakaoNativeAppKey: String = Properties().apply {
+// git에 올리지 않고 각자 local.properties에 넣는 값 (README "실행하기" 참고)
+val localProperties = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
-}.getProperty("KAKAO_NATIVE_APP_KEY", "")
+}
+val kakaoNativeAppKey: String = localProperties.getProperty("KAKAO_NATIVE_APP_KEY", "")
+
+// 앱이 접속할 서버 주소. 안 적으면 에뮬레이터에서 내 PC의 서버로 접속함 (10.0.2.2 = 에뮬레이터에서 본 PC의 localhost).
+// Retrofit은 주소가 /로 끝나지 않으면 앱이 죽어서, 끝의 /는 여기서 맞춰 줌
+val serverUrl: String = localProperties.getProperty("SERVER_URL", "").trim()
+    .ifEmpty { "http://10.0.2.2:8080" }.trimEnd('/') + "/"
 
 android {
     namespace = "com.bbolbbol.app"
@@ -27,6 +33,7 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "KAKAO_NATIVE_APP_KEY", "\"$kakaoNativeAppKey\"")
+        buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
     }
 
     buildTypes {

@@ -13,7 +13,9 @@
      ```
 3. 서버를 내 PC에서 띄웁니다 ([Bbol-Bbol/server](https://github.com/Bbol-Bbol/server) README 참고).
 4. 에뮬레이터에서 ▶ 실행. 에뮬레이터는 `10.0.2.2:8080`으로 내 PC의 서버에 접속합니다.
-   실제 폰으로 테스트할 때는 `data/Network.kt`의 `BASE_URL`을 PC의 와이파이 IP로 바꾸세요.
+   - 실제 폰이나 다른 서버에 붙일 때는 `local.properties`에 `SERVER_URL=주소` 한 줄을 추가하고 다시 빌드합니다. 이 줄을 지우면 에뮬레이터용 주소로 돌아갑니다.
+   - 실제 폰에서 내 PC의 서버에 붙일 때: `SERVER_URL=http://PC의_와이파이_IP:8080`. 폰과 PC가 같은 와이파이에 연결돼 있어야 합니다.
+     PC의 와이파이 IP는 Mac은 `ipconfig getifaddr en0`, Windows는 `ipconfig`의 IPv4 주소로 확인합니다.
 5. 에뮬레이터의 내 위치를 종로구로 맞춥니다. 에뮬레이터 옆 메뉴의 ⋮ > Location에서 경복궁 근처를 찍고 Set Location.
    기본 위치는 미국이라서, 그대로 두면 지도에 "지금 종로구 밖에 계세요" 안내가 뜨고 내 위치로 이동하지 않습니다.
 
