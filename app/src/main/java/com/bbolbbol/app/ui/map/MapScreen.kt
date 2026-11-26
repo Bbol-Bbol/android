@@ -127,6 +127,7 @@ data class MapUiState(
     val selected: Place? = null, // 마커를 눌러 고른 장소. null이 아니면 바텀시트를 띄움
     val detail: PlaceDetail? = null, // selected의 상세. 불러오는 중이거나 실패했으면 null
     val detailError: String? = null,
+    val moveTo: Place? = null, // 지도를 이 장소로 옮겨야 함(랭킹에서 장소를 골랐을 때). 옮기고 나면 null
     val checkingIn: Boolean = false, // 도착 인증 요청 중
     val checkInError: String? = null,
     val uploadingPhoto: Boolean = false,
@@ -175,6 +176,33 @@ class MapViewModel : ViewModel() {
                 .onFailure { e -> _ui.update { it.copy(detailError = e.message) } }
         }
     }
+
+    /**
+     * 랭킹에서 고른 장소를 엶. 지금 지도에 없는 장소일 수 있어서,
+     * 상세를 먼저 불러온 다음 시트를 띄우고 지도를 그 장소로 옮기게 함
+     */
+    fun openPlace(placeId: Long) {
+        detailJob?.cancel()
+        _ui.update { it.withoutSheet() }
+        detailJob = viewModelScope.launch {
+            apiCall { Network.api.place(placeId) }
+                .onSuccess { detail ->
+                    val place = Place(
+                        placeId = detail.placeId,
+                        name = detail.name,
+                        lat = detail.lat,
+                        lng = detail.lng,
+                        isHot = detail.isHot,
+                        isCompleted = detail.isCompleted,
+                    )
+                    _ui.update { it.copy(selected = place, detail = detail, moveTo = place) }
+                }
+                .onFailure { e -> _ui.update { it.copy(error = e.message) } }
+        }
+    }
+
+    /** 지도를 moveTo로 옮긴 뒤 부름 */
+    fun moved() = _ui.update { it.copy(moveTo = null) }
 
     fun closePlace() {
         detailJob?.cancel()
@@ -264,7 +292,7 @@ private fun File.toUploadJpeg(): ByteArray {
 @SuppressLint("MissingPermission") // 위치 요청은 권한이 있을 때만 함 (if (coarse))
 @OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
 @Composable
-fun MapScreen(vm: MapViewModel = viewModel()) {
+fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: MapViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -350,13 +378,32 @@ fun MapScreen(vm: MapViewModel = viewModel()) {
         val location = myLocation ?: return@LaunchedEffect
         map?.let { showMyLocation(it, location.toLatLng(), density) }
     }
+    // 랭킹에서 장소를 골라 넘어왔으면 그 장소를 보여줘야 하므로, 이번에는 내 위치로 지도를 옮기지 않음
+    val cameFromRanking = remember { placeToOpen != null }
+
     // 내 위치를 처음 알게 되면 그곳으로 지도를 옮기고 주변 장소를 불러옴. 종로구 밖이면 종로구를 그대로 보여줌
     LaunchedEffect(map, myLocation == null) {
         val readyMap = map ?: return@LaunchedEffect
         val location = myLocation ?: return@LaunchedEffect
-        if (outside) return@LaunchedEffect
+        if (outside || cameFromRanking) return@LaunchedEffect
         readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng()))
         vm.loadPlaces(location.latitude, location.longitude)
+    }
+
+    // 랭킹에서 장소를 골라 넘어왔으면 그 장소의 상세를 엶
+    LaunchedEffect(placeToOpen) {
+        placeToOpen?.let {
+            vm.openPlace(it)
+            onPlaceOpened()
+        }
+    }
+    // 그 장소의 위치를 알게 되면 지도를 그곳으로 옮기고 주변 장소를 불러옴
+    LaunchedEffect(map, ui.moveTo) {
+        val readyMap = map ?: return@LaunchedEffect
+        val place = ui.moveTo ?: return@LaunchedEffect
+        readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(place.lat, place.lng)))
+        vm.loadPlaces(place.lat, place.lng)
+        vm.moved()
     }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -13,7 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,6 +78,18 @@ fun AppNavHost() {
     val entry by nav.currentBackStackEntryAsState()
     fun isCurrent(route: Route) = entry?.destination?.hasRoute(route::class) == true
 
+    /** 아래 탭 이동. 탭마다 보던 상태를 저장해 두었다가 돌아오면 되살림 */
+    fun openTab(route: Route) {
+        nav.navigate(route) {
+            popUpTo(Route.Map) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    // 랭킹에서 고른 장소. 지도 탭이 받아서 그 장소를 열고 나면 null로 되돌림
+    var placeToOpen by remember { mutableStateOf<Long?>(null) }
+
     Scaffold(
         bottomBar = {
             if (tabs.any { isCurrent(it.route) }) {
@@ -83,13 +97,7 @@ fun AppNavHost() {
                     tabs.forEach { tab ->
                         NavigationBarItem(
                             selected = isCurrent(tab.route),
-                            onClick = {
-                                nav.navigate(tab.route) {
-                                    popUpTo(Route.Map) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { openTab(tab.route) },
                             icon = { Icon(tab.icon, contentDescription = null) },
                             label = { Text(tab.label) },
                         )
@@ -117,8 +125,15 @@ fun AppNavHost() {
             composable<Route.SignUp>{
                 //TODO(김세원): 회원가입 화면
             }
-            composable<Route.Map> { MapScreen() }
-            composable<Route.Ranking> { RankingScreen() }
+            composable<Route.Map> {
+                MapScreen(placeToOpen = placeToOpen, onPlaceOpened = { placeToOpen = null })
+            }
+            composable<Route.Ranking> {
+                RankingScreen(onPlaceClick = { placeId ->
+                    placeToOpen = placeId
+                    openTab(Route.Map)
+                })
+            }
             composable<Route.MyPage> { MyPageScreen() }
         }
     }
