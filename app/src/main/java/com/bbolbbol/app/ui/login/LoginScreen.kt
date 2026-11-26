@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
 
 // 화면 하나 = UiState + ViewModel + Screen. 다른 화면도 이 모양을 따라 만들면 됨.
 
@@ -63,7 +67,7 @@ class LoginViewModel : ViewModel() {
 }
 
 @Composable
-fun LoginScreen(onLoggedIn: (isNewUser: Boolean) -> Unit, vm: LoginViewModel = viewModel()) {
+fun LoginScreen(onLoggedIn: (isNewUser: Boolean) -> Unit, onForgotPassword: () -> Unit = {}, vm: LoginViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
 
     Column(
@@ -97,5 +101,19 @@ fun LoginScreen(onLoggedIn: (isNewUser: Boolean) -> Unit, vm: LoginViewModel = v
             Text(if (ui.loading) "로그인 중..." else "로그인")
         }
         // TODO(김세원): 회원가입, 카카오 로그인, 비밀번호 찾기 버튼
+        
+        TextButton(
+            onClick = onForgotPassword,
+            contentPadding = PaddingValues(horizontal = 4.dp),
+            modifier = Modifier
+                .align(Alignment.Start)
+                .offset(y = (-16).dp)
+        ){
+            Text(
+                "비밀번호를 잊으셨나요?",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

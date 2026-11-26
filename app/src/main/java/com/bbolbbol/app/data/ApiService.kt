@@ -137,6 +137,42 @@ data class PlaceRank(
     val completionCount: Long, // 기간 동안 이 장소가 인증된 횟수
 )
 
+/** 이메일 인증 코드 발송 요청. 가입과 비밀번호 재설정에서 같이 씀 */
+@Serializable
+data class EmailSendRequest(
+    val email: String, 
+    val purpose: String, //SIGNUP 또는 PASSWORD_RESET
+)
+
+/** 인증 코드 발송 결과. PASSWORD_RESET은 가입 안 된 이메일에도 같은 응답이 옴 */
+@Serializable
+data class EmailSendResponse(
+    val expiresIn: Long, //코드 유효시간, 기본 600초
+    val resendAvailableIn: Long, //코드를 다시 보낼 수 있을 때까지 남은 시간, 기본 60초
+)
+
+/** 받은 인증 코드 확인 요청. email과 purpose는 코드를 받을 때와 같아야 함 */
+@Serializable
+data class EmailConfirmRequest(
+    val email: String, 
+    val purpose: String, //SIGNUP 또는 PASSWORD_RESET
+    val code: String, //숫자 여섯자리
+)
+
+/** 코드 확인 결과. verificationToken은 가입(auth/signup)이나 비밀번호 재설정(auth/password-reset)에 씀 */
+@Serializable
+data class EmailConfirmResponse(
+    val verificationToken: String, //요청한 purpose에만 한번만 쓸 수 있음
+    val expiresIn: Long, //토큰 유효 간, 기본 1800초
+)
+
+/** 비밀번호 재설정 요청. 성공하면 모든 기기에서 로그아웃됨 */
+@Serializable
+data class PasswordResetRequest(
+    val verificationToken: String, 
+    val newPassword: String,
+)
+
 /**
  * 노션 API 명세서의 API를 여기에 하나씩 추가하면 됨.
  * 경로 앞에 /를 붙이지 않기 (BASE_URL 뒤에 그대로 이어 붙음).
@@ -195,4 +231,16 @@ interface ApiService {
     /** 도착 인증이 많은 장소 상위 10곳. period는 위와 같음 */
     @GET("rankings/places")
     suspend fun placeRanking(@Query("period") period: String): ApiResponse<PlaceRankingResponse>
+
+    /** 인증 코드 발송. 1분에 1번, 하루 5번 넘으면 EMAIL429 */
+    @POST("auth/email-verifications")
+    suspend fun sendEmailCode(@Body body: EmailSendRequest): ApiResponse<EmailSendResponse>
+
+    /** 코드 확인. 틀리면 EMAIL4001, 만료·5번 틀림이면 EMAIL4002 */
+    @POST("auth/email-verifications/confirm")
+    suspend fun confirmEmailCode(@Body body: EmailConfirmRequest): ApiResponse<EmailConfirmResponse>
+
+    /** 토큰 만료·재사용이면 EMAIL4003 */
+    @POST("auth/password-reset")
+    suspend fun resetPassword(@Body body: PasswordResetRequest): ApiResponse<Unit>
 }
