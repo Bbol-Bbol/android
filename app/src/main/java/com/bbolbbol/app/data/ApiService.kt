@@ -175,7 +175,7 @@ data class PasswordResetRequest(
 
 /**
  * 노션 API 명세서의 API를 여기에 하나씩 추가하면 됨.
- * 경로 앞에 /를 붙이지 않기 (BASE_URL 뒤에 그대로 이어 붙음).
+ * 경로 앞에 /를 붙이지 않기 (서버 주소 뒤에 그대로 이어 붙음).
  * 화면에서는 apiCall { Network.api.xxx() } 로 감싸서 호출.
  */
 interface ApiService {
