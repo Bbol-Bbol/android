@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -89,13 +90,16 @@ import com.kakao.vectormap.KakaoMapReadyCallback
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.MapLifeCycleCallback
 import com.kakao.vectormap.MapView
+import com.kakao.vectormap.camera.CameraPosition
 import com.kakao.vectormap.camera.CameraUpdateFactory
 import com.kakao.vectormap.label.CompetitionType
+import com.kakao.vectormap.label.CompetitionUnit
 import com.kakao.vectormap.label.LabelLayerOptions
 import com.kakao.vectormap.label.LabelOptions
 import com.kakao.vectormap.label.LabelStyle
 import com.kakao.vectormap.label.LabelStyles
 import com.kakao.vectormap.label.LabelTextBuilder
+import com.kakao.vectormap.label.OrderingType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,6 +113,8 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.coroutines.resume
 
 // 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치이기도 함
@@ -129,18 +135,20 @@ data class MapUiState(
     val detailError: String? = null,
     val moveTo: Place? = null, // 지도를 이 장소로 옮겨야 함(랭킹에서 장소를 골랐을 때). 옮기고 나면 null
     val checkingIn: Boolean = false, // 도착 인증 요청 중
+    val checkIn: CompletionResponse? = null, // 이 시트에서 방금 성공한 도착 인증
     val checkInError: String? = null,
+    // 사진을 올릴 수 있는 인증의 completionId(오늘 이 장소에서 한 인증 중 아직 사진이 없는 것). 없으면 null.
+    // 방금 인증했으면 그 인증이고, 이미 인증해 둔 장소를 열었으면 활동 일지에서 찾음 (앱을 껐다 켜도 올릴 수 있게)
+    val photoFor: Long? = null,
     val uploadingPhoto: Boolean = false,
+    val photo: PhotoUploadResponse? = null, // 이 시트에서 방금 올린 사진
     val photoError: String? = null,
-    // 가장 최근에 성공한 도착 인증과 거기에 올린 사진. 시트를 닫았다가 같은 장소를 다시 열어도 사진을 올릴 수 있게 남겨 둠
-    // ponytail: 앱을 껐다 켜면 사라짐. 나중에라도 올릴 수 있게 하려면 활동 일지(GET /users/me/completions)에서 completionId를 찾기
-    val checkIn: CompletionResponse? = null,
-    val photo: PhotoUploadResponse? = null,
 ) {
-    /** 바텀시트를 닫거나 다른 장소를 열 때 시트에만 쓰는 값을 비움 */
+    /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움 */
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
-        checkingIn = false, checkInError = null, uploadingPhoto = false, photoError = null,
+        checkingIn = false, checkIn = null, checkInError = null,
+        photoFor = null, uploadingPhoto = false, photo = null, photoError = null,
     )
 }
 
@@ -149,6 +157,11 @@ class MapViewModel : ViewModel() {
     val ui = _ui.asStateFlow()
     private var loadJob: Job? = null
     private var detailJob: Job? = null
+
+    // 다른 탭에 갔다 오면 지도 화면이 새로 만들어지므로, 돌아왔을 때 이어서 보여줄 것을 여기에 남겨 둠
+    var lastCamera: CameraPosition? = null // 마지막으로 보던 자리와 확대 정도
+    var lastLocation: Location? = null // 마지막으로 받은 내 위치
+    var cameraPlaced = false // 지도를 내 위치나 고른 장소로 한 번이라도 옮겼는지. 옮긴 뒤로는 보던 자리를 그대로 둠
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -172,8 +185,24 @@ class MapViewModel : ViewModel() {
         _ui.update { it.withoutSheet().copy(selected = place) }
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(place.placeId) }
-                .onSuccess { data -> _ui.update { it.copy(detail = data) } }
+                .onSuccess { data ->
+                    _ui.update { it.copy(detail = data) }
+                    findPhotoTarget(data)
+                }
                 .onFailure { e -> _ui.update { it.copy(detailError = e.message) } }
+        }
+    }
+
+    /**
+     * 오늘 이미 인증한 장소면, 그 인증에 아직 사진이 없는지 활동 일지에서 찾아서 [사진 올리기]를 보여줌.
+     * 찾지 못하거나 요청이 실패하면 버튼만 안 보임
+     */
+    private suspend fun findPhotoTarget(detail: PlaceDetail) {
+        if (!detail.isCompleted) return
+        val today = LocalDate.now(ZoneId.of("Asia/Seoul")).toString() // 서버의 "오늘"은 한국 시간 기준
+        apiCall { Network.api.myCompletions(from = today, to = today) }.onSuccess { log ->
+            val target = log.completions.firstOrNull { it.placeId == detail.placeId && it.photoUrl == null }
+            _ui.update { it.copy(photoFor = target?.completionId) }
         }
     }
 
@@ -196,6 +225,7 @@ class MapViewModel : ViewModel() {
                         isCompleted = detail.isCompleted,
                     )
                     _ui.update { it.copy(selected = place, detail = detail, moveTo = place) }
+                    findPhotoTarget(detail)
                 }
                 .onFailure { e -> _ui.update { it.copy(error = e.message) } }
         }
@@ -229,17 +259,17 @@ class MapViewModel : ViewModel() {
                 apiCall { Network.api.complete(placeId, body) }
             }
             _ui.update { ui ->
-                // 성공했으면 결과를 기억하고 마커를 회색(오늘 인증 완료)으로 바꿈
-                val saved = if (result.isFailure) ui else ui.copy(
-                    checkIn = result.getOrNull(),
-                    photo = null,
+                // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
+                val marked = if (result.isFailure) ui else ui.copy(
                     places = ui.places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
                 )
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
-                if (ui.selected?.placeId != placeId) return@update saved
-                saved.copy(
+                if (ui.selected?.placeId != placeId) return@update marked
+                marked.copy(
                     checkingIn = false,
+                    checkIn = result.getOrNull(),
                     checkInError = result.exceptionOrNull()?.message,
+                    photoFor = result.getOrNull()?.completionId,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
                         it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
                     },
@@ -263,10 +293,14 @@ class MapViewModel : ViewModel() {
                 onFailure = { Result.failure(Exception("사진을 읽지 못했어요. 다시 찍어 주세요.")) },
             )
             _ui.update { ui ->
-                val saved = if (result.isFailure) ui else ui.copy(photo = result.getOrNull())
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
-                if (ui.checkIn?.completionId != completionId || ui.selected?.placeId != ui.checkIn.placeId) return@update saved
-                saved.copy(uploadingPhoto = false, photoError = result.exceptionOrNull()?.message)
+                if (ui.photoFor != completionId) return@update ui
+                ui.copy(
+                    uploadingPhoto = false,
+                    photo = result.getOrNull(),
+                    photoError = result.exceptionOrNull()?.message,
+                    photoFor = if (result.isSuccess) null else completionId, // 올렸으면 버튼을 치움
+                )
             }
         }
     }
@@ -304,7 +338,7 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
     var coarse by remember { mutableStateOf(context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)) }
     var fine by remember { mutableStateOf(context.granted(Manifest.permission.ACCESS_FINE_LOCATION)) }
     var gpsOn by remember { mutableStateOf(true) }
-    var myLocation by remember { mutableStateOf<Location?>(null) }
+    var myLocation by remember { mutableStateOf(vm.lastLocation) }
     val outside = myLocation?.let { it.distanceTo(JONGNO) > SERVICE_RADIUS_M } ?: false
 
     val locationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
@@ -313,7 +347,7 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
     // 인증 사진: 카메라 앱을 열어서 찍고, 저장되면 바로 올림. 카메라 앱에 맡기므로 카메라 권한은 필요 없음
     val photoFile = remember { File(context.cacheDir, "photos/checkin.jpg").apply { parentFile?.mkdirs() } }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val completionId = ui.checkIn?.completionId
+        val completionId = ui.photoFor
         if (saved && completionId != null) vm.uploadPhoto(completionId, photoFile)
     }
     fun takePhoto() {
@@ -360,6 +394,7 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 myLocation = result.lastLocation
+                vm.lastLocation = result.lastLocation
             }
         }
         if (coarse) {
@@ -381,11 +416,13 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
     // 랭킹에서 장소를 골라 넘어왔으면 그 장소를 보여줘야 하므로, 이번에는 내 위치로 지도를 옮기지 않음
     val cameFromRanking = remember { placeToOpen != null }
 
-    // 내 위치를 처음 알게 되면 그곳으로 지도를 옮기고 주변 장소를 불러옴. 종로구 밖이면 종로구를 그대로 보여줌
+    // 내 위치를 처음 알게 되면 그곳으로 지도를 옮기고 주변 장소를 불러옴. 종로구 밖이면 종로구를 그대로 보여줌.
+    // 앱을 켜고 한 번만 함. 그 뒤에 지도 탭으로 돌아오면 보던 자리를 그대로 보여줌 (vm.lastCamera)
     LaunchedEffect(map, myLocation == null) {
         val readyMap = map ?: return@LaunchedEffect
         val location = myLocation ?: return@LaunchedEffect
-        if (outside || cameFromRanking) return@LaunchedEffect
+        if (outside || cameFromRanking || vm.cameraPlaced) return@LaunchedEffect
+        vm.cameraPlaced = true
         readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng()))
         vm.loadPlaces(location.latitude, location.longitude)
     }
@@ -403,6 +440,7 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
         val place = ui.moveTo ?: return@LaunchedEffect
         readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(place.lat, place.lng)))
         vm.loadPlaces(place.lat, place.lng)
+        vm.cameraPlaced = true
         vm.moved()
     }
 
@@ -416,9 +454,19 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
             return@Box
         }
 
-        KakaoMapView(
+        // 화면 배치가 자리를 잡은 뒤에 지도를 만듦. 앱을 켠 첫 프레임에는 상태 바 여백이 아직 0이라서
+        // 지도 자리가 위에 붙어 있다가 내려오는데, 그 순간에 지도를 만들면 가끔 옛 자리에 그려져서 아래쪽이 비어 보임
+        var settled by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            repeat(2) { withFrameNanos { } }
+            settled = true
+        }
+        if (settled) KakaoMapView(
             Modifier.fillMaxSize(),
+            start = vm.lastCamera,
             onReady = { readyMap ->
+                // 지도를 옮길 때마다 자리를 기억해 둠 (손으로 옮기든 코드로 옮기든 불림)
+                readyMap.setOnCameraMoveEndListener { _, position, _ -> vm.lastCamera = position }
                 // 장소 마커를 누르면 상세를 띄움. 마커에 붙여 둔 tag(Place)로 어떤 장소인지 앎
                 readyMap.setOnLabelClickListener { _, _, label ->
                     (label.tag as? Place)?.let(vm::selectPlace)
@@ -527,37 +575,14 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
                 if (detail.completedCount > 0) {
                     Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                // 이 장소에서 방금 인증에 성공했으면 결과와 [사진 올리기]를 보여줌
-                val done = ui.checkIn?.takeIf { it.placeId == detail.placeId }
-                val photo = ui.photo?.takeIf { it.completionId == done?.completionId }
+                // 방금 인증에 성공했으면 결과를, 아니면 [도착 완료]를 보여줌
+                val done = ui.checkIn
                 if (done != null) {
                     Text(
                         "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요! " +
-                            "지금까지 모은 점수는 ${photo?.totalPoint ?: done.totalPoint}점이에요.",
+                            "지금까지 모은 점수는 ${done.totalPoint}점이에요.",
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    if (photo != null) {
-                        Text(
-                            if (photo.bonusPoint > 0) "사진 보너스 ${photo.bonusPoint}점도 받았어요!" else "사진을 올렸어요.",
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (ui.uploadingPhoto) "사진 올리는 중..." else "사진 올리기")
-                        }
-                        if (ui.photoError != null) {
-                            Text(ui.photoError, color = MaterialTheme.colorScheme.error)
-                        } else {
-                            Text(
-                                if (done.photoBonusPoint > 0) {
-                                    "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
-                                } else {
-                                    "사진을 올리면 활동 일지에 남아요."
-                                },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
                 } else {
                     Button(
                         onClick = onCheckIn,
@@ -569,6 +594,27 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
                         Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
                     } else if (blocker != null) {
                         Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                // 사진: 방금 올렸으면 결과를, 올릴 수 있는 인증이 있으면 [사진 올리기]를 보여줌
+                val photo = ui.photo
+                if (photo != null) {
+                    Text(
+                        if (photo.bonusPoint > 0) {
+                            "사진 보너스 ${photo.bonusPoint}점을 받아서 모두 ${photo.totalPoint}점이 됐어요."
+                        } else {
+                            "사진을 올렸어요."
+                        },
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else if (ui.photoFor != null) {
+                    Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (ui.uploadingPhoto) "사진 올리는 중..." else "사진 올리기")
+                    }
+                    if (ui.photoError != null) {
+                        Text(ui.photoError, color = MaterialTheme.colorScheme.error)
+                    } else {
+                        Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
@@ -587,6 +633,14 @@ internal fun pointText(detail: PlaceDetail): String = when {
     detail.visitedBefore -> "재방문 ${detail.expectedPoint}점"
     // 사진 보너스 점수는 서버가 주지 않아서 명세에 적힌 50점을 그대로 씀
     else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 50점" else ""
+}
+
+/** [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null */
+internal fun photoHint(done: CompletionResponse?): String = when {
+    // 일지에는 첫 방문인지가 없어서, 보너스를 받을 수 있는지는 올려 봐야 앎
+    done == null -> "오늘 인증에 사진을 올릴 수 있어요. 첫 방문 보너스는 인증하고 1시간 안에 올려야 받아요."
+    done.photoBonusPoint > 0 -> "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
+    else -> "사진을 올리면 활동 일지에 남아요."
 }
 
 /**
@@ -648,25 +702,47 @@ private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
         )
 }
 
-/** 지도 위 마커를 지금 장소 목록으로 바꿈. 주황 = 뽈뽈 추천, 회색 = 오늘 인증 완료, 초록 = 그 밖의 장소 */
+/**
+ * 지도 위 마커를 지금 장소 목록으로 바꿈. 주황 = 뽈뽈 추천, 회색 = 오늘 인증 완료, 초록 = 그 밖의 장소.
+ * 동그라미와 이름을 다른 레이어에 그림: 동그라미는 항상 다 보여주고, 이름은 서로 겹치면 한쪽을 숨김.
+ * (한 레이어에서 겹침을 막으면 가까이 붙은 장소는 동그라미까지 사라짐)
+ */
 private fun showMarkers(map: KakaoMap, places: List<Place>, density: Float) {
     val manager = map.labelManager ?: return
-    // 전용 레이어를 한 번만 만듦. Lower = 우리 마커와 겹치는 카카오 기본 장소 이름을 숨김
-    val layer = manager.getLayer("places")
+    // 레이어는 한 번만 만듦. Lower = 우리 마커와 겹치는 카카오 기본 장소 이름을 숨김
+    val dots = manager.getLayer("places")
         ?: manager.addLayer(LabelLayerOptions.from("places").setCompetitionType(CompetitionType.Lower))
         ?: return
-    layer.removeAll()
+    // SameLower = 위에 더해, 이름끼리 겹치면 rank가 낮은 쪽을 숨김. IconFirst = 숨길 때 글자만 따로 판단함.
+    // zOrder는 동그라미 레이어(기본값 10001)보다 낮게 따로 줘야 함. 같은 값이면 겹침을 막지 못했음.
+    // 이렇게 하면 이름이 다른 장소의 동그라미를 가릴 때도 이름 쪽이 숨겨짐
+    val names = manager.getLayer("placeNames")
+        ?: manager.addLayer(
+            LabelLayerOptions.from("placeNames")
+                .setCompetitionType(CompetitionType.SameLower)
+                .setCompetitionUnit(CompetitionUnit.IconFirst)
+                .setOrderingType(OrderingType.Rank)
+                .setZOrder(10000),
+        )
+        ?: return
+    dots.removeAll()
+    names.removeAll()
     places.forEach { place ->
-        val style = when {
+        val position = LatLng.from(place.lat, place.lng)
+        val dot = when {
             place.isCompleted -> markerStyle(map, "completed", 0xFF9AA0A6.toInt(), density)
             place.isHot -> markerStyle(map, "hot", 0xFFF2711C.toInt(), density)
             else -> markerStyle(map, "normal", 0xFF1B7461.toInt(), density)
         }
-        layer.addLabel(
-            LabelOptions.from(LatLng.from(place.lat, place.lng))
-                .setStyles(style)
+        // tag = 눌렀을 때 어떤 장소인지 알려고 붙여 둠. 동그라미를 눌러도 이름을 눌러도 열림
+        dots.addLabel(LabelOptions.from(position).setStyles(dot).setTag(place))
+        names.addLabel(
+            LabelOptions.from(position)
+                .setStyles(markerStyle(map, "name", Color.TRANSPARENT, density)) // 투명한 동그라미 아래에 이름만 보임
                 .setTexts(LabelTextBuilder().setTexts(place.name))
-                .setTag(place), // 눌렀을 때 어떤 장소인지 알려고 붙여 둠
+                // 이름끼리 겹치면 rank가 큰 쪽을 남김: 추천 장소 > 그 밖의 장소 > 오늘 인증한 장소
+                .setRank(if (place.isCompleted) 0 else if (place.isHot) 2 else 1)
+                .setTag(place),
         )
     }
 }
@@ -687,6 +763,7 @@ private fun markerStyle(map: KakaoMap, id: String, color: Int, density: Float): 
 private fun dotBitmap(color: Int, density: Float): Bitmap {
     val size = (22 * density).toInt()
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    if (color == Color.TRANSPARENT) return bitmap // 이름 라벨용: 자리만 차지하는 투명한 그림
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val center = size / 2f
@@ -699,7 +776,12 @@ private fun dotBitmap(color: Int, density: Float): Bitmap {
 
 /** 카카오맵은 Compose용이 없어서, 기존 View인 MapView를 AndroidView로 감싸서 씀 */
 @Composable
-private fun KakaoMapView(modifier: Modifier, onReady: (KakaoMap) -> Unit, onError: (String) -> Unit) {
+private fun KakaoMapView(
+    modifier: Modifier,
+    start: CameraPosition?, // 처음 보여줄 자리. null이면 경복궁
+    onReady: (KakaoMap) -> Unit,
+    onError: (String) -> Unit,
+) {
     val context = LocalContext.current
     val mapView = remember { MapView(context) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -734,9 +816,9 @@ private fun KakaoMapView(modifier: Modifier, onReady: (KakaoMap) -> Unit, onErro
                     object : KakaoMapReadyCallback() {
                         override fun onMapReady(map: KakaoMap) = onReady(map)
 
-                        override fun getPosition(): LatLng = JONGNO
+                        override fun getPosition(): LatLng = start?.position ?: JONGNO
 
-                        override fun getZoomLevel(): Int = 15
+                        override fun getZoomLevel(): Int = start?.zoomLevel ?: 15
                     },
                 )
             }

@@ -100,6 +100,17 @@ data class PhotoUploadResponse(
     val totalPoint: Long, // 받은 뒤 내 누적 점수
 )
 
+/** 활동 일지(내 도착 인증 기록). 지금은 오늘 한 인증에 사진을 올릴 수 있는지 볼 때만 써서, 필요한 필드만 적음 */
+@Serializable
+data class CompletionLogPage(val completions: List<CompletionLogItem>)
+
+@Serializable
+data class CompletionLogItem(
+    val completionId: Long,
+    val placeId: Long,
+    val photoUrl: String? = null, // 사진을 아직 안 올렸으면 null
+)
+
 /** 유저 포인트 랭킹. me = 내 순위(상위권 밖이어도 옴). 기간 동안 받은 포인트가 없으면 null */
 @Serializable
 data class UserRankingResponse(val rankings: List<UserRank>, val me: UserRank? = null)
@@ -168,6 +179,14 @@ interface ApiService {
         @Path("completionId") completionId: Long,
         @Part photo: MultipartBody.Part,
     ): ApiResponse<PhotoUploadResponse>
+
+    /** 내 도착 인증 기록, 최신순. from과 to는 날짜(2026-11-25). 한국 시간 기준이고 to는 그날 끝까지 포함 */
+    @GET("users/me/completions")
+    suspend fun myCompletions(
+        @Query("from") from: String,
+        @Query("to") to: String,
+        @Query("size") size: Int = 50,
+    ): ApiResponse<CompletionLogPage>
 
     /** 포인트 상위 50명과 내 순위. period = DAY(오늘), WEEK(이번 주), MONTH(이번 달) */
     @GET("rankings/users")

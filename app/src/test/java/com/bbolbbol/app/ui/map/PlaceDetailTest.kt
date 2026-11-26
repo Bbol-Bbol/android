@@ -1,6 +1,7 @@
 package com.bbolbbol.app.ui.map
 
 import com.bbolbbol.app.data.ApiResponse
+import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceDetail
 import org.junit.Assert.assertEquals
@@ -19,6 +20,15 @@ class PlaceDetailTest {
         val revisit = first.copy(visitedBefore = true, expectedPoint = 150, photoBonusAvailable = false)
         assertEquals("재방문 150점", pointText(revisit))
         assertEquals("오늘 인증 완료", pointText(revisit.copy(isCompleted = true)))
+    }
+
+    @Test
+    fun photoHintDependsOnWhatIsKnownAboutTheCheckIn() {
+        val first = CompletionResponse(completionId = 1, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 300, photoBonusPoint = 50)
+        assertEquals("1시간 안에 사진을 올리면 50점을 더 받아요.", photoHint(first))
+        assertEquals("사진을 올리면 활동 일지에 남아요.", photoHint(first.copy(isFirstVisit = false, photoBonusPoint = 0)))
+        // 앱을 껐다 켠 뒤처럼 방금 한 인증이 아니면 보너스 여부를 모름
+        assertEquals("오늘 인증에 사진을 올릴 수 있어요. 첫 방문 보너스는 인증하고 1시간 안에 올려야 받아요.", photoHint(null))
     }
 
     @Test
