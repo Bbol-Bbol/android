@@ -163,7 +163,7 @@ data class EmailConfirmRequest(
 @Serializable
 data class EmailConfirmResponse(
     val verificationToken: String, //요청한 purpose에만 한번만 쓸 수 있음
-    val expiresIn: Long, //토큰 유효 간, 기본 1800초
+    val expiresIn: Long, //토큰 유효 시간, 기본 1800초
 )
 
 /** 비밀번호 재설정 요청. 성공하면 모든 기기에서 로그아웃됨 */
@@ -172,6 +172,13 @@ data class PasswordResetRequest(
     val verificationToken: String, 
     val newPassword: String,
 )
+
+@Serializable
+data class SignupRequest(val verificationToken: String, val password: String, val nickname: String)
+
+//닉네임, 이메일의 사용가능 여부 확인
+@Serializable
+data class AvailabilityResult(val available: Boolean, val reason: String? = null)
 
 /**
  * 노션 API 명세서의 API를 여기에 하나씩 추가하면 됨.
@@ -243,4 +250,16 @@ interface ApiService {
     /** 토큰 만료·재사용이면 EMAIL4003 */
     @POST("auth/password-reset")
     suspend fun resetPassword(@Body body: PasswordResetRequest): ApiResponse<Unit>
+
+    /** 성공하면 HTTP 201. 응답 모양이 로그인과 같아서 LoginResponse 재사용 */
+    @POST("auth/signup")
+    suspend fun signup(@Body body: SignupRequest): ApiResponse<LoginResponse>
+
+    /** 이메일 중복 확인 **/
+    @GET("auth/email-availability")
+    suspend fun emailAvailability(@Query("email") email: String): ApiResponse<AvailabilityResult>
+
+    /** 닉네임 사용 가능 여부 확인 **/
+    @GET("auth/nickname-availability")
+    suspend fun nicknameAvailability(@Query("nickname") nickname: String): ApiResponse<AvailabilityResult>
 }

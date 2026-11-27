@@ -2,12 +2,13 @@ package com.bbolbbol.app.ui.login
 
 import android.util.Patterns
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -43,6 +43,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 //   1. 이메일 입력 → [인증 코드 받기]        POST /auth/email-verifications (purpose=PASSWORD_RESET)
 //   2. (codeSent)  인증 코드 입력창이 아래에 나옴 → [확인]   POST /auth/email-verifications/confirm → verificationToken
@@ -97,7 +100,8 @@ class ResetPasswordViewModel : ViewModel() {
 
     private var resendTimer: Job? = null
 
-    fun onEmailChange(value: String) = _ui.update { it.copy(email = value, error = null) }
+    fun onEmailChange(value: String) =
+        _ui.update { it.copy(email = value, error = null) }
 
     fun onCodeChange(value: String) =
         _ui.update { it.copy(code = value.filter(Char::isDigit).take(6), error = null) }
@@ -116,7 +120,12 @@ class ResetPasswordViewModel : ViewModel() {
                     _ui.update { it.copy(codeSent = true, code = "") }
                     startResendTimer(res.resendAvailableIn.toInt())
                 }
-                .onFailure { e -> _ui.update { it.copy(error = e.message) } }
+                .onFailure { e ->
+                    val limited = (e as? ApiException)?.code == "EMAIL429"
+                    _ui.update {
+                        it.copy(error = sendErrorMessage(e))
+                    }
+                }
             _ui.update { it.copy(loading = false) }
         }
     }
@@ -131,7 +140,7 @@ class ResetPasswordViewModel : ViewModel() {
                     resendTimer?.cancel()
                     _ui.update { it.copy(verified = true, verificationToken = res.verificationToken, resendIn = 0) }
                 }
-                .onFailure { e -> _ui.update { it.copy(code = "", error = e.message) } }
+                .onFailure { e -> _ui.update { it.copy(code = "", error = confirmErrorMessage(e)) } }
             _ui.update { it.copy(loading = false) }
         }
     }
@@ -163,6 +172,24 @@ class ResetPasswordViewModel : ViewModel() {
         }
     }
 
+    /** EMAIL429(코드 발송) **/
+    private fun sendErrorMessage(e: Throwable): String? = when ((e as? ApiException)?.code) {
+        "EMAIL429" -> "조금 전에 보낸 코드가 있을 수 있어요. 1분 뒤에 다시 시도해 주세요."
+        else -> e.message
+    }
+
+    /** EMAIL4001, EMAIL4002, EMAIL429(코드 확인) **/
+    private fun confirmErrorMessage(e: Throwable): String? = when ((e as? ApiException)?.code) {
+        "EMAIL4001" -> {
+            val remaining = ((e as ApiException).data as? JsonObject)
+                ?.get("remainingAttempts")?.jsonPrimitive?.intOrNull
+            if (remaining != null) "인증 코드가 일치하지 않아요. (남은 횟수 ${remaining}번)" else "인증 코드가 일치하지 않아요."
+        }
+        "EMAIL4002" -> "인증 코드가 만료됐거나 입력 횟수를 넘었어요. 코드를 다시 받아 주세요."
+        "EMAIL429" -> "인증 시도가 너무 많아요. 잠시 후 다시 시도해 주세요."
+        else -> e.message
+    }
+
     /** 이메일을 잘못 적었을 때. 코드·비밀번호 입력창을 닫고 이메일부터 다시 */
     fun changeEmail() {
         resendTimer?.cancel()
@@ -190,13 +217,26 @@ fun ResetPasswordScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        // 뒤로가기는 스크롤 영역 밖에 고정. 내용은 이 아래에서만 스크롤돼서 겹치지 않음
+        if (!ui.done) {
+            IconButton(onClick = onBack, modifier = Modifier.padding(8.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+            }
+        } else {
+            Spacer(Modifier.height(64.dp)) // 버튼이 있을 때와 같은 높이로 맞춤
+        }
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
+                .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 72.dp, bottom = 24.dp),
+                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("비밀번호 재설정", style = MaterialTheme.typography.headlineMedium)
@@ -207,17 +247,6 @@ fun ResetPasswordScreen(
                 EmailSection(ui, vm)
                 if (ui.codeSent) CodeSection(ui, vm)
                 if (ui.verified) PasswordSection(ui, vm)
-            }
-        }
-
-        if (!ui.done) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
             }
         }
     }

@@ -29,6 +29,7 @@ import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.ui.login.StartScreen
 import com.bbolbbol.app.ui.login.LoginScreen
 import com.bbolbbol.app.ui.login.ResetPasswordScreen
+import com.bbolbbol.app.ui.login.SignUpScreen
 import com.bbolbbol.app.ui.map.MapScreen
 import com.bbolbbol.app.ui.mypage.MyPageScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
@@ -120,8 +121,8 @@ fun AppNavHost() {
                 LoginScreen(onLoggedIn = { isNewUser ->
                     nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding else Route.Map)
                 },
-                           onForgotPassword = {nav.navigate(Route.ResetPassword)},
-                            )
+                    onForgotPassword = {nav.navigate(Route.ResetPassword)},
+                    )
             }
             composable<Route.ResetPassword> {
                 ResetPasswordScreen(onBack = { nav.popBackStack() })
@@ -130,7 +131,10 @@ fun AppNavHost() {
                 OnboardingScreen(onDone = { nav.navigateClearingBackStack(Route.Map) })
             }
             composable<Route.SignUp>{
-                //TODO(김세원): 회원가입 화면
+                SignUpScreen(
+                    onBack = { nav.popBackStack() },
+                    onSignedUp = { nav.navigateClearingBackStack(Route.Onboarding) },
+                )
             }
             composable<Route.Map> {
                 MapScreen(placeToOpen = placeToOpen, onPlaceOpened = { placeToOpen = null })
