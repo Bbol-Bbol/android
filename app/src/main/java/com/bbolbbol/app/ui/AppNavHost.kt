@@ -112,7 +112,10 @@ fun AppNavHost() {
         NavHost(nav, startDestination = start, modifier = Modifier.padding(padding)) {
             composable<Route.Start> {
                 StartScreen(
-                    onKakaoLogin = { /* TODO(김세원) */ },
+                    onKakaoLogin = { isNewUser ->
+                        // 이메일 로그인과 똑같이: 온보딩 전이면 온보딩, 아니면 지도. 뒤로가기로 시작 화면에 못 돌아오게 스택 비움
+                        nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding else Route.Map)
+                    },
                     onSignUp = { nav.navigate(Route.SignUp) },
                     onLogin = { nav.navigate(Route.Login) },
                 )

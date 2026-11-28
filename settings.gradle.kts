@@ -23,6 +23,10 @@ dependencyResolutionManagement {
         maven("https://devrepo.kakao.com/nexus/repository/kakaomap-releases/") {
             content { includeGroup("com.kakao.maps.open") }
         }
+        // 카카오 로그인 SDK. 다른 라이브러리는 여기서 찾지 않도록 그룹을 제한함
+        maven("https://devrepo.kakao.com/nexus/content/groups/public/") {
+            content { includeGroup("com.kakao.sdk") }
+        }
     }
 }
 

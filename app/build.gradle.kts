@@ -12,6 +12,10 @@ val localProperties = Properties().apply {
 }
 val kakaoNativeAppKey: String = localProperties.getProperty("KAKAO_NATIVE_APP_KEY", "")
 
+// 로컬 서버(FakeKakaoClient) 테스트용 가짜 카카오 토큰. 예) DEV-KAKAO|1001|kakao1@example.com|bbolTester
+// 비워 두면(줄이 없으면) 진짜 카카오 SDK로 로그인. 디버그 빌드에서만 쓰임 (KakaoLogin.kt)
+val kakaoDevToken: String = localProperties.getProperty("KAKAO_DEV_TOKEN", "")
+
 // 앱이 접속할 서버 주소. 안 적으면 에뮬레이터에서 내 PC의 서버로 접속함 (10.0.2.2 = 에뮬레이터에서 본 PC의 localhost).
 // Retrofit은 주소가 /로 끝나지 않으면 앱이 죽어서, 끝의 /는 여기서 맞춰 줌
 val serverUrl: String = localProperties.getProperty("SERVER_URL", "").trim()
@@ -33,7 +37,9 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "KAKAO_NATIVE_APP_KEY", "\"$kakaoNativeAppKey\"")
+        buildConfigField("String", "KAKAO_DEV_TOKEN", "\"$kakaoDevToken\"")
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
+        manifestPlaceholders["KAKAO_NATIVE_APP_KEY"] = kakaoNativeAppKey
     }
 
     buildTypes {
@@ -70,6 +76,7 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kakao.map)
+    implementation(libs.kakao.user)
     implementation(libs.play.services.location)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

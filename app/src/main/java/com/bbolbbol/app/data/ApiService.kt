@@ -208,6 +208,23 @@ data class OnboardingRequest(
 @Serializable
 data class OnboardingResult(val onboardingCompleted: Boolean)
 
+/** 카카오 로그인 요청. 카카오 SDK가 준 access token을 그대로 보냄 */
+@Serializable
+data class KakaoLoginRequest(val kakaoAccessToken: String)
+
+/**
+ * 카카오 로그인 결과. LoginResponse에 suggestedNickname이 더해진 모양.
+ * isNewUser가 true면 온보딩 전 (카카오 가입자는 온보딩에서 닉네임을 정함)
+ */
+@Serializable
+data class KakaoLoginResponse(
+    val userId: Long,
+    val accessToken: String,
+    val refreshToken: String,
+    val isNewUser: Boolean,
+    val suggestedNickname: String? = null, // 카카오 닉네임을 규칙에 맞게 다듬은 추천값. 못 쓰면 null
+)
+
 /**
  * 노션 API 명세서의 API를 여기에 하나씩 추가하면 됨.
  * 경로 앞에 /를 붙이지 않기 (서버 주소 뒤에 그대로 이어 붙음).
@@ -302,4 +319,7 @@ interface ApiService {
     @PATCH("users/me/onboarding")
     suspend fun saveOnboarding(@Body body: OnboardingRequest): ApiResponse<OnboardingResult>
 
+    /** 카카오 로그인(처음이면 자동 가입). 토큰 무효 KAKAO401, 카카오 장애 KAKAO502, 이미 이메일 가입된 이메일 USER4093 */
+    @POST("auth/kakao")
+    suspend fun kakaoLogin(@Body body: KakaoLoginRequest): ApiResponse<KakaoLoginResponse>
 }

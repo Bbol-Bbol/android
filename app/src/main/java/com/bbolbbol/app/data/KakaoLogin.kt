@@ -1,0 +1,73 @@
+package com.bbolbbol.app.data
+
+import android.content.Context
+import com.bbolbbol.app.BuildConfig
+import com.kakao.sdk.auth.model.OAuthToken
+import com.kakao.sdk.common.model.ClientError
+import com.kakao.sdk.common.model.ClientErrorCause
+import com.kakao.sdk.user.UserApiClient
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** 사용자가 카카오 로그인 창을 닫거나 취소함. 에러 문구를 띄우지 않으려고 따로 구분 */
+class KakaoLoginCancelledException : Exception("카카오 로그인을 취소했어요.")
+
+/**
+ * 카카오 SDK로 로그인해서 "카카오 access token"을 받아 오는 곳.
+ * 이 토큰을 서버 POST /auth/kakao 로 보내면 우리 서버 토큰(accessToken, refreshToken)을 받음 (StartViewModel 참고).
+ *
+ * context는 Activity여야 함 (카카오톡/웹 로그인 화면을 띄우기 때문).
+ * Compose에서는 LocalContext.current를 넘기면 됨.
+ */
+object KakaoLogin {
+
+    private val DEV_TOKEN: String = BuildConfig.KAKAO_DEV_TOKEN
+
+    /** 카카오 access token을 돌려줌. 취소하면 KakaoLoginCancelledException, 그 밖의 실패는 카카오 SDK 예외 */
+    suspend fun accessToken(context: Context): String {
+        // 디버그 빌드 + 가짜 토큰이 있으면 카카오 SDK를 건너뜀
+        if (BuildConfig.DEBUG && DEV_TOKEN.isNotBlank()) return DEV_TOKEN
+
+        val client = UserApiClient.instance
+        // 카카오톡 앱이 깔려 있으면 카카오톡으로 먼저 시도
+        if (client.isKakaoTalkLoginAvailable(context)) {
+            try {
+                return loginWithKakaoTalk(context).accessToken
+            } catch (e: Exception) {
+                if (e is ClientError && e.reason == ClientErrorCause.Cancelled) throw KakaoLoginCancelledException()
+                // 그 밖의 경우는 아래 카카오계정 웹 로그인으로 다시 시도
+            }
+        }
+        return loginWithKakaoAccount(context).accessToken
+    }
+
+    /** 카카오톡 앱으로 로그인 (카카오 SDK의 콜백 방식을 suspend 함수로 바꿈) */
+    private suspend fun loginWithKakaoTalk(context: Context): OAuthToken =
+        suspendCancellableCoroutine { cont ->
+            UserApiClient.instance.loginWithKakaoTalk(context) { token, error ->
+                when {
+                    error != null -> cont.resumeWithException(error)
+                    token != null -> cont.resume(token)
+                    else -> cont.resumeWithException(IllegalStateException("카카오 토큰이 없습니다."))
+                }
+            }
+        }
+
+    /**
+     * 카카오계정(웹 브라우저)으로 로그인.
+     * 로그인 후 앱으로 돌아올 때 AndroidManifest의 AuthCodeHandlerActivity를 거침 (없으면 돌아오지 못함)
+     */
+    private suspend fun loginWithKakaoAccount(context: Context): OAuthToken =
+        suspendCancellableCoroutine { cont ->
+            UserApiClient.instance.loginWithKakaoAccount(context) { token, error ->
+                when {
+                    error is ClientError && error.reason == ClientErrorCause.Cancelled ->
+                        cont.resumeWithException(KakaoLoginCancelledException())
+                    error != null -> cont.resumeWithException(error)
+                    token != null -> cont.resume(token)
+                    else -> cont.resumeWithException(IllegalStateException("카카오 토큰이 없습니다."))
+                }
+            }
+        }
+}
