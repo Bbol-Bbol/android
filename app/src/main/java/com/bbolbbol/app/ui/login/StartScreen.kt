@@ -71,7 +71,7 @@ fun StartScreen(
             contentPadding = PaddingValues(horizontal = 4.dp),
             modifier = Modifier
                 .align(Alignment.Start)
-                .offset(y = (-8).dp),
+                .offset(y = (-12).dp),
         ) {
             Text(
                 "로그인하기",

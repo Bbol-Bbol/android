@@ -1,13 +1,13 @@
 package com.bbolbbol.app.ui.login
 
-import android.util.Patterns
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -19,10 +19,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -32,13 +30,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.data.ApiException
-import com.bbolbbol.app.data.EmailConfirmRequest
-import com.bbolbbol.app.data.EmailSendRequest
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PasswordResetRequest
 import com.bbolbbol.app.data.apiCall
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -86,7 +80,6 @@ data class ResetPasswordUiState(
     val loading: Boolean = false,
     val error: String? = null,
 ) {
-    val isEmailValid get() = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
     val passwordRules get() = PasswordRules.of(newPassword)
     val passwordsMatch get() = newPassword == confirmPassword
 }
@@ -95,43 +88,45 @@ class ResetPasswordViewModel : ViewModel() {
     private val _ui = MutableStateFlow(ResetPasswordUiState())
     val ui = _ui.asStateFlow()
 
-    private var resendTimer: Job? = null
+    private val resendTimer = ResendTimer(viewModelScope) { left -> _ui.update { it.copy(resendIn = left) } }
 
-    fun onEmailChange(value: String) = _ui.update { it.copy(email = value, error = null) }
+    fun onEmailChange(value: String) =
+        _ui.update { it.copy(email = value, error = null) }
 
     fun onCodeChange(value: String) =
-        _ui.update { it.copy(code = value.filter(Char::isDigit).take(6), error = null) }
+        _ui.update { it.copy(code = sanitizeEmailCode(value), error = null) }
 
     fun onNewPasswordChange(value: String) = _ui.update { it.copy(newPassword = value, error = null) }
 
     fun onConfirmPasswordChange(value: String) = _ui.update { it.copy(confirmPassword = value, error = null) }
 
-    /** 처음 보낼 때와 [코드 다시 받기] 둘 다 이걸 부름. 1분에 1번, 하루 5번 넘으면 EMAIL429 */
+    /** 처음 보낼 때와 [코드 다시 받기] 둘 다 이걸 부름. 발송·EMAIL429 처리는 EmailVerification.kt의 sendEmailCode */
     fun sendCode() {
         val email = _ui.value.email.trim()
         _ui.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            apiCall { Network.api.sendEmailCode(EmailSendRequest(email, PURPOSE)) }
-                .onSuccess { res ->
-                    _ui.update { it.copy(codeSent = true, code = "") }
-                    startResendTimer(res.resendAvailableIn.toInt())
-                }
-                .onFailure { e -> _ui.update { it.copy(error = e.message) } }
+            val r = sendEmailCode(email, PURPOSE, resendTimer, ::sendErrorMessage)
+            _ui.update {
+                if (r.sent) it.copy(codeSent = true, code = "")
+                else it.copy(codeSent = it.codeSent || r.openCodeInput, error = r.error)
+            }
             _ui.update { it.copy(loading = false) }
         }
     }
 
-    /** 틀리면 EMAIL4001, 5번 틀리거나 10분이 지나면 EMAIL4002(코드를 다시 받아야 함) */
+    /** 확인을 누르면 부름. 확인 API 호출·실패 문구는 EmailVerification.kt의 confirmEmailCode */
     fun confirmCode() {
         val state = _ui.value
         _ui.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            apiCall { Network.api.confirmEmailCode(EmailConfirmRequest(state.email.trim(), PURPOSE, state.code)) }
-                .onSuccess { res ->
-                    resendTimer?.cancel()
-                    _ui.update { it.copy(verified = true, verificationToken = res.verificationToken, resendIn = 0) }
+            val r = confirmEmailCode(state.email.trim(), PURPOSE, state.code, resendTimer)
+            _ui.update {
+                if (r.verificationToken != null) {
+                    it.copy(verified = true, verificationToken = r.verificationToken, resendIn = 0)
+                } else {
+                    it.copy(code = "", error = r.error) // 틀린 코드는 지워서 바로 다시 입력할 수 있게
                 }
-                .onFailure { e -> _ui.update { it.copy(code = "", error = e.message) } }
+            }
             _ui.update { it.copy(loading = false) }
         }
     }
@@ -163,21 +158,17 @@ class ResetPasswordViewModel : ViewModel() {
         }
     }
 
-    /** 이메일을 잘못 적었을 때. 코드·비밀번호 입력창을 닫고 이메일부터 다시 */
-    fun changeEmail() {
-        resendTimer?.cancel()
-        _ui.update {
-            ResetPasswordUiState(email = it.email)
-        }
+    /** EMAIL429(코드 발송) **/
+    private fun sendErrorMessage(e: Throwable): String? = when ((e as? ApiException)?.code) {
+        "EMAIL429" -> "조금 전에 받은 코드가 있다면 입력해 주세요. 새 코드는 1분 뒤에 받을 수 있어요."
+        else -> e.message
     }
 
-    private fun startResendTimer(seconds: Int) {
-        resendTimer?.cancel()
-        resendTimer = viewModelScope.launch {
-            for (left in seconds downTo 0) {
-                _ui.update { it.copy(resendIn = left) }
-                if (left > 0) delay(1_000)
-            }
+    /** 이메일을 잘못 적었을 때. 코드·비밀번호 입력창을 닫고 이메일부터 다시 */
+    fun changeEmail() {
+        resendTimer.cancel()
+        _ui.update {
+            ResetPasswordUiState(email = it.email)
         }
     }
 }
@@ -190,13 +181,26 @@ fun ResetPasswordScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        // 뒤로가기는 스크롤 영역 밖에 고정. 내용은 이 아래에서만 스크롤돼서 겹치지 않음
+        if (!ui.done) {
+            IconButton(onClick = onBack, modifier = Modifier.padding(8.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+            }
+        } else {
+            Spacer(Modifier.height(64.dp)) // 버튼이 있을 때와 같은 높이로 맞춤
+        }
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
+                .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 72.dp, bottom = 24.dp),
+                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("비밀번호 재설정", style = MaterialTheme.typography.headlineMedium)
@@ -209,86 +213,38 @@ fun ResetPasswordScreen(
                 if (ui.verified) PasswordSection(ui, vm)
             }
         }
-
-        if (!ui.done) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
-            }
-        }
     }
 }
 
 @Composable
 private fun EmailSection(ui: ResetPasswordUiState, vm: ResetPasswordViewModel) {
-    Text(
-        "가입한 이메일을 입력하면 인증 코드를 보내 드려요.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    EmailInputSection(
+        intro = "가입한 이메일을 입력하면 인증 코드를 보내 드려요.",
+        email = ui.email,
+        codeSent = ui.codeSent,
+        verified = ui.verified,
+        loading = ui.loading,
+        error = ui.error,
+        onEmailChange = vm::onEmailChange,
+        onSendCode = vm::sendCode,
+        onChangeEmail = vm::changeEmail,
     )
-    OutlinedTextField(
-        value = ui.email,
-        onValueChange = vm::onEmailChange,
-        label = { Text("이메일") },
-        singleLine = true,
-        enabled = !ui.codeSent, // 코드를 보낸 뒤에는 잠금. 바꾸려면 [이메일 변경]
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    if (!ui.codeSent) {
-        ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            onClick = vm::sendCode,
-            enabled = !ui.loading && ui.isEmailValid,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (ui.loading) "보내는 중..." else "인증 코드 받기")
-        }
-    } else if (!ui.verified) {
-        TextButton(onClick = vm::changeEmail, enabled = !ui.loading) {
-            Text("이메일 변경")
-        }
-    }
 }
 
 @Composable
 private fun CodeSection(ui: ResetPasswordUiState, vm: ResetPasswordViewModel) {
     // 가입 여부를 숨기려고 서버는 가입 안 된 이메일에도 성공을 줌(메일은 안 감). 그래서 "가입된 이메일이라면"이라고 씀
-    Text(
-        if (ui.verified) "✓ 이메일 인증이 완료됐어요."
-        else "가입된 이메일이라면 6자리 인증 코드를 보냈어요. 10분 안에 입력해 주세요.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (ui.verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    EmailCodeSection(
+        sentMessage = "가입된 이메일이라면 6자리 인증 코드를 보냈어요. 10분 안에 입력해 주세요.",
+        code = ui.code,
+        verified = ui.verified,
+        resendIn = ui.resendIn,
+        loading = ui.loading,
+        error = ui.error,
+        onCodeChange = vm::onCodeChange,
+        onConfirm = vm::confirmCode,
+        onResend = vm::sendCode,
     )
-    if (ui.verified) return
-
-    OutlinedTextField(
-        value = ui.code,
-        onValueChange = vm::onCodeChange,
-        label = { Text("인증 코드 6자리") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(
-        onClick = vm::confirmCode,
-        enabled = !ui.loading && ui.code.length == 6,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(if (ui.loading) "확인 중..." else "확인")
-    }
-    TextButton(
-        onClick = vm::sendCode,
-        enabled = !ui.loading && ui.resendIn == 0,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(if (ui.resendIn > 0) "코드 다시 받기 (${ui.resendIn}초)" else "코드 다시 받기")
-    }
 }
 
 @Composable
@@ -361,4 +317,3 @@ private fun DoneSection(onDone: () -> Unit) {
         Text("로그인하러 가기")
     }
 }
-

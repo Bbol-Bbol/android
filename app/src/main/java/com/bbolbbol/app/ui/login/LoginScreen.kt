@@ -33,7 +33,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-
 // 화면 하나 = UiState + ViewModel + Screen. 다른 화면도 이 모양을 따라 만들면 됨.
 
 data class LoginUiState(
@@ -100,14 +99,13 @@ fun LoginScreen(onLoggedIn: (isNewUser: Boolean) -> Unit, onForgotPassword: () -
         ) {
             Text(if (ui.loading) "로그인 중..." else "로그인")
         }
-        // TODO(김세원): 회원가입, 카카오 로그인, 비밀번호 찾기 버튼
         
         TextButton(
             onClick = onForgotPassword,
             contentPadding = PaddingValues(horizontal = 4.dp),
             modifier = Modifier
                 .align(Alignment.Start)
-                .offset(y = (-16).dp)
+                .offset(y = (-12).dp)
         ){
             Text(
                 "비밀번호를 잊으셨나요?",

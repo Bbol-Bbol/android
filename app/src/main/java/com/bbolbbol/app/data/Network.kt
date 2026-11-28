@@ -44,7 +44,7 @@ object Network {
 }
 
 /** 실패했을 때 화면에 그대로 보여줄 문구(message)와 서버 에러 코드(code) */
-class ApiException(val code: String, message: String) : Exception(message)
+class ApiException(val code: String, message: String, val data: JsonElement? = null) : Exception(message)
 
 /**
  * 모든 API 호출은 이걸로 감싸기.
@@ -59,7 +59,7 @@ suspend fun <T> apiCall(call: suspend () -> ApiResponse<T>): Result<T> = try {
 } catch (e: HttpException) {
     val err = parseError(e.response()?.errorBody()?.string())
     val message = if (err == null || err.code == "COMMON500") "잠시 후 다시 시도해 주세요." else err.message
-    Result.failure(ApiException(err?.code ?: "HTTP${e.code()}", message))
+    Result.failure(ApiException(err?.code ?: "HTTP${e.code()}", message, err?.data))
 } catch (e: IOException) {
     Result.failure(ApiException("NETWORK", "인터넷 연결을 확인해 주세요."))
 }
