@@ -22,13 +22,6 @@ class KakaoLoginCancelledException : Exception("카카오 로그인을 취소했
  */
 object KakaoLogin {
 
-    /**
-     * 로컬 서버 테스트용 가짜 카카오 토큰.
-     * 로컬 서버(local 프로파일)는 진짜 카카오 토큰을 받지 않고 "DEV-KAKAO|kakaoId|이메일|닉네임" 형식만 받음 (서버 docs/local-demo.md).
-     * - 로컬 서버로 테스트할 때: 아래 값을 예) "DEV-KAKAO|1001|kakao1@example.com|bbolTester" 로 바꾸기
-     * - 진짜 카카오로 테스트할 때: null 로 두기
-     * 디버그 빌드에서만 쓰이고, 릴리스 빌드에서는 값이 있어도 무시됨.
-     */
     private val DEV_TOKEN: String = BuildConfig.KAKAO_DEV_TOKEN
 
     /** 카카오 access token을 돌려줌. 취소하면 KakaoLoginCancelledException, 그 밖의 실패는 카카오 SDK 예외 */

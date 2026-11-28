@@ -76,8 +76,8 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kakao.map)
+    implementation(libs.kakao.user)
     implementation(libs.play.services.location)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
-    implementation("com.kakao.sdk:v2-user:2.26.0")
 }

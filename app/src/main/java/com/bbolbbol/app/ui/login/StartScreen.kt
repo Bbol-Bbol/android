@@ -151,6 +151,7 @@ fun StartScreen(
             }
         }
         Button(
+            enabled = !ui.loading,
             onClick = { vm.kakaoLogin(context, onKakaoLogin) },
             shape = buttonShape,
             colors = ButtonDefaults.buttonColors(
