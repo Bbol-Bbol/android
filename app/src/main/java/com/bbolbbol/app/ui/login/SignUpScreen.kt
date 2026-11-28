@@ -1,6 +1,5 @@
 package com.bbolbbol.app.ui.login
 
-import android.util.Patterns
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,7 +20,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -35,21 +33,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.data.ApiException
-import com.bbolbbol.app.data.EmailConfirmRequest
-import com.bbolbbol.app.data.EmailSendRequest
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.SignupRequest
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 //   1. 이메일 입력 → [인증 코드 받기]
 //        GET /auth/email-availability (카카오 가입 여부까지 알려주려고 먼저 확인)
@@ -80,7 +71,6 @@ data class SignupUiState(
     val loading: Boolean = false,
     val error: String? = null,
 ) {
-    val isEmailValid get() = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
     val passwordRules get() = PasswordRules.of(password) // ResetPasswordScreen.kt에 있는 것 재사용
     val passwordsMatch get() = password == confirmPassword
     val isNicknameFormatValid get() = NICKNAME_REGEX.matches(nickname)
@@ -95,13 +85,13 @@ class SignupViewModel : ViewModel() {
     private val _ui = MutableStateFlow(SignupUiState())
     val ui = _ui.asStateFlow()
 
-    private var resendTimer: Job? = null
+    private val resendTimer = ResendTimer(viewModelScope) { left -> _ui.update { it.copy(resendIn = left) } }
 
     fun onEmailChange(value: String) =
         _ui.update { it.copy(email = value, error = null) }
 
     fun onCodeChange(value: String) =
-        _ui.update { it.copy(code = value.filter(Char::isDigit).take(6), error = null) }
+        _ui.update { it.copy(code = sanitizeEmailCode(value), error = null) }
 
     fun onPasswordChange(value: String) = _ui.update { it.copy(password = value, error = null) }
 
@@ -110,7 +100,7 @@ class SignupViewModel : ViewModel() {
     fun onNicknameChange(value: String) =
         _ui.update { it.copy(nickname = value, nicknameError = null, error = null) }
 
-    /** 처음 보낼 때와 [코드 다시 받기] 둘 다 이걸 부름. 1분에 1번, 하루 5번 넘으면 EMAIL429 */
+    /** 처음 보낼 때와 [코드 다시 받기] 둘 다 이걸 부름. 발송·EMAIL429 처리는 EmailVerification.kt의 sendEmailCode */
     fun sendCode() {
         val email = _ui.value.email.trim()
         _ui.update { it.copy(loading = true, error = null) }
@@ -123,31 +113,28 @@ class SignupViewModel : ViewModel() {
                 return@launch
             }
 
-            apiCall { Network.api.sendEmailCode(EmailSendRequest(email, SIGNUP_PURPOSE)) }
-                .onSuccess { res ->
-                    _ui.update { it.copy(codeSent = true, code = "") }
-                    startResendTimer(res.resendAvailableIn.toInt())
-                }
-                .onFailure { e ->
-                    _ui.update {
-                        it.copy(error = sendErrorMessage(e))
-                    }
-                }
+            val r = sendEmailCode(email, SIGNUP_PURPOSE, resendTimer, ::sendErrorMessage)
+            _ui.update {
+                if (r.sent) it.copy(codeSent = true, code = "")
+                else it.copy(codeSent = it.codeSent || r.openCodeInput, error = r.error)
+            }
             _ui.update { it.copy(loading = false) }
         }
     }
 
-    /** 틀리면 EMAIL4001, 5번 틀리거나 10분이 지나면 EMAIL4002(코드를 다시 받아야 함) */
+    /** [확인]을 누르면 부름. 확인 API 호출·실패 문구는 EmailVerification.kt의 confirmEmailCode */
     fun confirmCode() {
         val state = _ui.value
         _ui.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            apiCall { Network.api.confirmEmailCode(EmailConfirmRequest(state.email.trim(), SIGNUP_PURPOSE, state.code)) }
-                .onSuccess { res ->
-                    resendTimer?.cancel()
-                    _ui.update { it.copy(verified = true, verificationToken = res.verificationToken, resendIn = 0) }
+            val r = confirmEmailCode(state.email.trim(), SIGNUP_PURPOSE, state.code, resendTimer)
+            _ui.update {
+                if (r.verificationToken != null) {
+                    it.copy(verified = true, verificationToken = r.verificationToken, resendIn = 0)
+                } else {
+                    it.copy(code = "", error = r.error) // 틀린 코드는 지워서 바로 다시 입력할 수 있게
                 }
-                .onFailure { e -> _ui.update { it.copy(code = "", error = confirmErrorMessage(e)) } }
+            }
             _ui.update { it.copy(loading = false) }
         }
     }
@@ -204,7 +191,7 @@ class SignupViewModel : ViewModel() {
     }
 
     private fun backToEmailStep(message: String) {
-        resendTimer?.cancel()
+        resendTimer.cancel()
         _ui.update {
             it.copy(
                 code = "",
@@ -219,7 +206,7 @@ class SignupViewModel : ViewModel() {
 
     /** 이메일을 잘못 적었을 때. 코드 입력창을 닫고 이메일부터 다시 */
     fun changeEmail() {
-        resendTimer?.cancel()
+        resendTimer.cancel()
         _ui.update { SignupUiState(email = it.email) }
     }
 
@@ -229,22 +216,11 @@ class SignupViewModel : ViewModel() {
         else -> "이미 가입된 이메일이에요. 로그인해 주세요."
     }
 
-    // EMAIL429는 발송과 코드 확인 둘 다에서 오고 응답만으로는 구분이 안 돼서, 호출하는 곳마다 따로 바꿈
+    // EMAIL429는 발송과 코드 확인 둘 다에서 오고 응답만으로는 구분이 안 돼서, 발송 문구는 여기서 따로 바꿈 (확인 문구는 EmailVerification.kt)
     private fun sendErrorMessage(e: Throwable): String? = when ((e as? ApiException)?.code) {
         "USER409" -> "이미 가입된 이메일이에요. 로그인해 주세요."
-        "EMAIL429" -> "조금 전에 보낸 코드가 있을 수 있어요. 1분 뒤에 다시 받아 주세요."
+        "EMAIL429" -> "조금 전에 받은 코드가 있다면 입력해 주세요. 새 코드는 1분 뒤에 받을 수 있어요."
         "EMAIL502" -> "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요."
-        else -> e.message
-    }
-
-    private fun confirmErrorMessage(e: Throwable): String? = when ((e as? ApiException)?.code) {
-        "EMAIL4001" -> {
-            val remaining = ((e as ApiException).data as? JsonObject)
-                ?.get("remainingAttempts")?.jsonPrimitive?.intOrNull
-            if (remaining != null) "인증 코드가 일치하지 않아요. (남은 횟수 ${remaining}번)" else "인증 코드가 일치하지 않아요."
-        }
-        "EMAIL4002" -> "인증 코드가 만료됐거나 입력 횟수를 넘었어요. 코드를 다시 받아 주세요."
-        "EMAIL429" -> "인증 시도가 너무 많아요. 잠시 후 다시 시도해 주세요."
         else -> e.message
     }
 
@@ -253,16 +229,6 @@ class SignupViewModel : ViewModel() {
         "FORBIDDEN_WORD" -> "쓸 수 없는 단어가 들어 있어요."
         "DUPLICATED" -> "이미 사용 중인 닉네임이에요."
         else -> "쓸 수 없는 닉네임이에요."
-    }
-
-    private fun startResendTimer(seconds: Int) {
-        resendTimer?.cancel()
-        resendTimer = viewModelScope.launch {
-            for (left in seconds downTo 0) {
-                _ui.update { it.copy(resendIn = left) }
-                if (left > 0) delay(1_000)
-            }
-        }
     }
 }
 
@@ -303,69 +269,32 @@ fun SignUpScreen(
 
 @Composable
 private fun EmailSection(ui: SignupUiState, vm: SignupViewModel) {
-    Text(
-        "가입할 이메일을 입력하면 인증 코드를 보내 드려요.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    EmailInputSection(
+        intro = "가입할 이메일을 입력하면 인증 코드를 보내 드려요.",
+        email = ui.email,
+        codeSent = ui.codeSent,
+        verified = ui.verified,
+        loading = ui.loading,
+        error = ui.error,
+        onEmailChange = vm::onEmailChange,
+        onSendCode = vm::sendCode,
+        onChangeEmail = vm::changeEmail,
     )
-    OutlinedTextField(
-        value = ui.email,
-        onValueChange = vm::onEmailChange,
-        label = { Text("이메일") },
-        singleLine = true,
-        enabled = !ui.codeSent, // 코드를 보낸 뒤에는 잠금. 바꾸려면 [이메일 변경]
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    if (!ui.codeSent) {
-        ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            onClick = vm::sendCode,
-            enabled = !ui.loading && ui.isEmailValid,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (ui.loading) "보내는 중..." else "인증 코드 받기")
-        }
-    } else if (!ui.verified) {
-        TextButton(onClick = vm::changeEmail, enabled = !ui.loading) {
-            Text("이메일 변경")
-        }
-    }
 }
 
 @Composable
 private fun CodeSection(ui: SignupUiState, vm: SignupViewModel) {
-    Text(
-        if (ui.verified) "✓ 이메일 인증이 완료됐어요."
-        else "6자리 인증 코드를 보냈어요. 10분 안에 입력해 주세요.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (ui.verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    EmailCodeSection(
+        sentMessage = "6자리 인증 코드를 보냈어요. 10분 안에 입력해 주세요.",
+        code = ui.code,
+        verified = ui.verified,
+        resendIn = ui.resendIn,
+        loading = ui.loading,
+        error = ui.error,
+        onCodeChange = vm::onCodeChange,
+        onConfirm = vm::confirmCode,
+        onResend = vm::sendCode,
     )
-    if (ui.verified) return
-
-    OutlinedTextField(
-        value = ui.code,
-        onValueChange = vm::onCodeChange,
-        label = { Text("인증 코드 6자리") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(
-        onClick = vm::confirmCode,
-        enabled = !ui.loading && ui.code.length == 6,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(if (ui.loading) "확인 중..." else "확인")
-    }
-    TextButton(
-        onClick = vm::sendCode,
-        enabled = !ui.loading && ui.resendIn == 0,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(if (ui.resendIn > 0) "코드 다시 받기 (${ui.resendIn}초)" else "코드 다시 받기")
-    }
 }
 
 @Composable

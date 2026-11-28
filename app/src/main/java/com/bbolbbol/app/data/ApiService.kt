@@ -10,6 +10,7 @@ import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.PATCH
 
 /** 서버의 모든 응답이 이 모양으로 옴: { success, code, message, data } */
 @Serializable
@@ -169,7 +170,7 @@ data class EmailConfirmResponse(
 /** 비밀번호 재설정 요청. 성공하면 모든 기기에서 로그아웃됨 */
 @Serializable
 data class PasswordResetRequest(
-    val verificationToken: String, 
+    val verificationToken: String,
     val newPassword: String,
 )
 
@@ -179,6 +180,33 @@ data class SignupRequest(val verificationToken: String, val password: String, va
 //닉네임, 이메일의 사용가능 여부 확인
 @Serializable
 data class AvailabilityResult(val available: Boolean, val reason: String? = null)
+
+/** 내 정보. nickname이 null이면 온보딩 전인 카카오 가입자 */
+@Serializable
+data class MeResponse(
+    val userId: Long,
+    val email: String? = null,
+    val nickname: String? = null,
+    val loginType: String, // EMAIL 또는 KAKAO
+    val onboardingCompleted: Boolean,
+)
+
+@Serializable data class CategoryListResponse(val categories: List<Category>)
+
+/** 장소 카테고리. code를 온보딩 interests와 다른 API의 category 값으로 씀 */
+@Serializable data class Category(val code: String, val name: String)
+
+/** 보낸 필드만 바뀜. nickname은 카카오 가입자의 첫 온보딩에서만 보냄 (null이면 JSON에서 빠짐) */
+@Serializable
+data class OnboardingRequest(
+    val nickname: String? = null,
+    val ageGroup: String, // TEENS, TWENTIES, THIRTIES, FORTIES, FIFTIES_PLUS, UNDISCLOSED
+    val gender: String, // MALE, FEMALE, UNDISCLOSED
+    val interests: List<String>, // 최대 3개, 통째로 바뀜
+)
+
+@Serializable
+data class OnboardingResult(val onboardingCompleted: Boolean)
 
 /**
  * 노션 API 명세서의 API를 여기에 하나씩 추가하면 됨.
@@ -262,4 +290,16 @@ interface ApiService {
     /** 닉네임 사용 가능 여부 확인 **/
     @GET("auth/nickname-availability")
     suspend fun nicknameAvailability(@Query("nickname") nickname: String): ApiResponse<AvailabilityResult>
+
+    /** 내 정보 조회 **/
+    @GET("users/me")
+    suspend fun me(): ApiResponse<MeResponse>
+
+    @GET("place-categories")
+    suspend fun placeCategories(): ApiResponse<CategoryListResponse>
+
+    /** 닉네임 중복이면 USER4092, 금칙어면 USER4001 */
+    @PATCH("users/me/onboarding")
+    suspend fun saveOnboarding(@Body body: OnboardingRequest): ApiResponse<OnboardingResult>
+
 }

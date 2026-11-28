@@ -33,7 +33,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-
 // 화면 하나 = UiState + ViewModel + Screen. 다른 화면도 이 모양을 따라 만들면 됨.
 
 data class LoginUiState(
