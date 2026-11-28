@@ -1,6 +1,5 @@
 package com.bbolbbol.app.ui.login
 
-import android.util.Log
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -86,8 +85,6 @@ class StartViewModel : ViewModel() {
                     // 사용자가 취소했으면 에러 문구 없이 조용히 끝냄
                     _ui.update { it.copy(loading = false) }
                 } else {
-                    // 실제 원인(카카오 에러 코드, 키 해시 문제 등)은 Logcat에서 "KakaoLogin" 태그로 확인
-                    Log.e("KakaoLogin", "카카오 SDK 로그인 실패", e)
                     _ui.update { it.copy(loading = false, error = "카카오 로그인에 실패했어요. 다시 시도해 주세요.") }
                 }
                 return@launch
