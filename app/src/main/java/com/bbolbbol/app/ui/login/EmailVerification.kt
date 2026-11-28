@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.time.Duration.Companion.seconds
 
 // 회원가입(SignUpScreen)과 비밀번호 재설정(ResetPasswordScreen)이 같이 쓰는 이메일 인증 코드.
 //   1. 이메일 입력 → [인증 코드 받기]   POST /auth/email-verifications
@@ -46,7 +47,7 @@ internal fun sanitizeEmailCode(value: String) = value.filter(Char::isDigit).take
  */
 private fun confirmCodeErrorMessage(e: Throwable): String? = when ((e as? ApiException)?.code) {
     "EMAIL4001" -> {
-        val remaining = ((e as ApiException).data as? JsonObject)
+        val remaining = (e.data as? JsonObject)
             ?.get("remainingAttempts")?.jsonPrimitive?.intOrNull
         if (remaining != null) "인증 코드가 일치하지 않아요. (남은 횟수 ${remaining}번)" else "인증 코드가 일치하지 않아요."
     }
@@ -132,7 +133,7 @@ internal class ResendTimer(
         job = scope.launch {
             for (left in seconds downTo 0) {
                 onTick(left)
-                if (left > 0) delay(1_000)
+                if (left > 0) delay(1.seconds)
             }
         }
     }
