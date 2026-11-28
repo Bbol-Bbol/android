@@ -122,7 +122,7 @@ class SignupViewModel : ViewModel() {
         }
     }
 
-    /** [확인]을 누르면 부름. 확인 API 호출·실패 문구는 EmailVerification.kt의 confirmEmailCode */
+    /** 확인을 누르면 부름. 확인 API 호출·실패 문구는 EmailVerification.kt의 confirmEmailCode */
     fun confirmCode() {
         val state = _ui.value
         _ui.update { it.copy(loading = true, error = null) }

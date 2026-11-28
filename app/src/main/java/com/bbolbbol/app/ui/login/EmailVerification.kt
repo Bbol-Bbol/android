@@ -185,7 +185,7 @@ internal fun EmailInputSection(
     }
 }
 
-/** 인증 코드 입력 + [확인] + [코드 다시 받기]. 인증이 끝나면 완료 문구만 남음 */
+/** 인증 코드 입력 + 확인 + [코드 다시 받기]. 인증이 끝나면 완료 문구만 남음 */
 @Composable
 internal fun EmailCodeSection(
     sentMessage: String,
