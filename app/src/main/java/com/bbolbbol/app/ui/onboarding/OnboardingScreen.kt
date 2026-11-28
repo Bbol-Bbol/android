@@ -21,4 +21,4 @@ fun OnboardingScreen(onDone: () -> Unit) {
         Button(onClick = onDone) { Text("시작하기") }
     }
 }
-}
+
