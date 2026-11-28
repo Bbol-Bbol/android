@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.BuildConfig
+import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.CompletionRequest
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
@@ -269,7 +270,7 @@ class MapViewModel : ViewModel() {
                 marked.copy(
                     checkingIn = false,
                     checkIn = result.getOrNull(),
-                    checkInError = result.exceptionOrNull()?.message,
+                    checkInError = rejectMessage(result.exceptionOrNull()),
                     photoFor = result.getOrNull()?.completionId,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
                         it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
@@ -296,11 +297,13 @@ class MapViewModel : ViewModel() {
             _ui.update { ui ->
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
                 if (ui.photoFor != completionId) return@update ui
+                val error = result.exceptionOrNull()
                 ui.copy(
                     uploadingPhoto = false,
                     photo = result.getOrNull(),
-                    photoError = result.exceptionOrNull()?.message,
-                    photoFor = if (result.isSuccess) null else completionId, // 올렸으면 버튼을 치움
+                    photoError = rejectMessage(error),
+                    // 올렸거나, 다시 해도 안 되는 거절(마감이 지남, 이미 올림)이면 버튼을 치움
+                    photoFor = if (result.isSuccess || photoClosed(error)) null else completionId,
                 )
             }
         }
@@ -620,13 +623,16 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
                         },
                         color = MaterialTheme.colorScheme.primary,
                     )
-                } else if (ui.photoFor != null) {
-                    Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (ui.uploadingPhoto) "사진 올리는 중..." else "사진 올리기")
+                } else {
+                    if (ui.photoFor != null) {
+                        Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (ui.uploadingPhoto) "사진 올리는 중..." else "사진 올리기")
+                        }
                     }
+                    // 버튼을 치운 뒤에도(마감이 지남, 이미 올림) 왜 못 올렸는지는 보여줌
                     if (ui.photoError != null) {
                         Text(ui.photoError, color = MaterialTheme.colorScheme.error)
-                    } else {
+                    } else if (ui.photoFor != null) {
                         Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -650,8 +656,8 @@ internal fun pointText(detail: PlaceDetail): String = when {
 
 /** [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null */
 internal fun photoHint(done: CompletionResponse?): String = when {
-    // 일지에는 첫 방문인지가 없어서, 보너스를 받을 수 있는지는 올려 봐야 앎
-    done == null -> "오늘 인증에 사진을 올릴 수 있어요. 첫 방문 보너스는 인증하고 1시간 안에 올려야 받아요."
+    // 일지에는 첫 방문인지가 없어서, 올릴 수 있는지(첫 방문은 1시간이 지나면 서버가 받지 않음)는 올려 봐야 앎
+    done == null -> "오늘 인증에 사진을 올릴 수 있어요. 첫 방문이었다면 인증하고 1시간 안에 올려야 해요."
     done.photoBonusPoint > 0 -> "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
     else -> "사진을 올리면 활동 일지에 남아요."
 }
@@ -668,6 +674,27 @@ internal fun checkInBlocker(detail: PlaceDetail, coarse: Boolean, fine: Boolean,
     distance > detail.radius ->
         "장소에서 ${distance.toInt()}m 떨어져 있어요. ${detail.radius}m 안으로 오면 인증할 수 있어요."
     else -> null
+}
+
+/**
+ * 도착 인증·사진 업로드가 실패했을 때 보여줄 문구.
+ * 서버 문구는 앱과 말투가 달라서("~습니다"), 서버가 거절한 이유는 앱 말투로 바꿈. 그 밖의 실패는 받은 문구 그대로
+ */
+internal fun rejectMessage(e: Throwable?): String? = when ((e as? ApiException)?.code) {
+    "COMPLETION4001" -> "장소의 인증 반경 밖에 있어요. 조금 더 가까이 가서 다시 시도해 주세요."
+    "COMPLETION4002" -> "위치가 정확하게 잡히지 않았어요. 실외로 나가서 다시 시도해 주세요."
+    "COMPLETION4003" -> "모의 위치로는 도착을 인증할 수 없어요."
+    "COMPLETION409" -> "오늘은 이미 인증했어요. 내일 다시 인증할 수 있어요."
+    "COMPLETION4031" -> "온보딩을 마쳐야 도착을 인증할 수 있어요."
+    "COMPLETION4004" -> "인증한 지 1시간이 지나서 사진을 올릴 수 없어요."
+    "COMPLETION4091" -> "이 인증에는 이미 사진을 올렸어요."
+    else -> e?.message
+}
+
+/** 다시 시도해도 사진을 올릴 수 없는 거절인지 (마감이 지났거나 이미 올림) */
+internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.code) {
+    "COMPLETION4004", "COMPLETION4091" -> true
+    else -> false
 }
 
 /** 지도 위에 띄울 위치 안내 문구. 안내할 게 없으면 null */
