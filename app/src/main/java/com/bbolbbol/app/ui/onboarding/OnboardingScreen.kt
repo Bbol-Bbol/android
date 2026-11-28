@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.bbolbbol.app.data.TokenStore
 
 // 화면 하나 = UiState + ViewModel + Screen. (LoginScreen.kt와 같은 모양)
 // 한 화면에서 아래로 이어짐:
@@ -85,6 +86,7 @@ class OnboardingViewModel : ViewModel() {
     val ui = _ui.asStateFlow()
 
     init {
+        viewModelScope.launch { TokenStore.setOnboardingPending(true) }
         load()
     }
 
@@ -142,7 +144,10 @@ class OnboardingViewModel : ViewModel() {
             )
             apiCall { Network.api.saveOnboarding(request) }
                 .onSuccess { res ->
-                    if (res.onboardingCompleted) onSuccess()
+                    if (res.onboardingCompleted) {
+                        TokenStore.setOnboardingPending(false)
+                        onSuccess()
+                    }
                     else _ui.update { it.copy(error = "저장하지 못했어요. 다시 시도해 주세요.") }
                 }
                 .onFailure(::handleSubmitError)

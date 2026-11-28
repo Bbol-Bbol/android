@@ -65,10 +65,18 @@ fun AppNavHost() {
     // null = 저장된 토큰을 아직 읽는 중 (아주 잠깐). 그동안은 빈 화면
     val loggedIn by TokenStore.isLoggedIn.collectAsStateWithLifecycle(initialValue = null)
     val isLoggedIn = loggedIn ?: return
+    val pending by TokenStore.onboardingPending.collectAsStateWithLifecycle(initialValue = null)
+    val onboardingPending = pending ?: return
 
     val nav = rememberNavController()
-    val start: Route = remember { if (isLoggedIn) Route.Map else Route.Start }
 
+    val start: Route = remember {
+        when {
+            !isLoggedIn -> Route.Start            // 로그인 안 함
+            onboardingPending -> Route.Onboarding // 로그인은 했지만 온보딩을 끝내지 않음
+            else -> Route.Map                     // 로그인 + 온보딩 완료
+        }
+    }
     // 로그아웃하거나 refresh token이 만료돼서 토큰이 지워지면 시작 화면으로.
     // 로그아웃 상태에서 볼 수 있는 화면(시작, 로그인, 회원가입, 비밀번호 재설정)에 있으면 그대로 둠
     val loggedOutScreens = listOf(Route.Start::class, Route.Login::class, Route.SignUp::class, Route.ResetPassword::class)
