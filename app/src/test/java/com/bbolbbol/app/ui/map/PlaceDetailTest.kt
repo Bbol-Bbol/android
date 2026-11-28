@@ -1,11 +1,14 @@
 package com.bbolbbol.app.ui.map
 
+import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceDetail
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaceDetailTest {
@@ -28,7 +31,23 @@ class PlaceDetailTest {
         assertEquals("1시간 안에 사진을 올리면 50점을 더 받아요.", photoHint(first))
         assertEquals("사진을 올리면 활동 일지에 남아요.", photoHint(first.copy(isFirstVisit = false, photoBonusPoint = 0)))
         // 앱을 껐다 켠 뒤처럼 방금 한 인증이 아니면 보너스 여부를 모름
-        assertEquals("오늘 인증에 사진을 올릴 수 있어요. 첫 방문 보너스는 인증하고 1시간 안에 올려야 받아요.", photoHint(null))
+        assertEquals("오늘 인증에 사진을 올릴 수 있어요. 첫 방문이었다면 인증하고 1시간 안에 올려야 해요.", photoHint(null))
+    }
+
+    @Test
+    fun serverRejectionsAreShownInAppWording() {
+        assertEquals(
+            "모의 위치로는 도착을 인증할 수 없어요.",
+            rejectMessage(ApiException("COMPLETION4003", "모의 위치는 사용할 수 없습니다.")),
+        )
+        // 따로 바꾸지 않은 코드와 서버 밖의 실패(위치를 못 찾음, 사진을 못 읽음)는 받은 문구 그대로
+        assertEquals("인터넷 연결을 확인해 주세요.", rejectMessage(ApiException("NETWORK", "인터넷 연결을 확인해 주세요.")))
+        assertEquals("사진을 읽지 못했어요. 다시 찍어 주세요.", rejectMessage(Exception("사진을 읽지 못했어요. 다시 찍어 주세요.")))
+        assertNull(rejectMessage(null))
+        // 마감이 지났거나 이미 올린 인증은 다시 해도 안 되니 [사진 올리기]를 치움
+        assertTrue(photoClosed(ApiException("COMPLETION4004", "사진 업로드 마감 시각이 지났습니다.")))
+        assertTrue(photoClosed(ApiException("COMPLETION4091", "이미 사진을 올렸습니다.")))
+        assertFalse(photoClosed(ApiException("NETWORK", "인터넷 연결을 확인해 주세요.")))
     }
 
     @Test
