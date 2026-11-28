@@ -34,19 +34,16 @@ object KakaoLogin {
     /** 카카오 access token을 돌려줌. 취소하면 KakaoLoginCancelledException, 그 밖의 실패는 카카오 SDK 예외 */
     suspend fun accessToken(context: Context): String {
         // 디버그 빌드 + 가짜 토큰이 있으면 카카오 SDK를 건너뜀
-        if (BuildConfig.DEBUG && !DEV_TOKEN.isNullOrBlank()) return DEV_TOKEN
+        if (BuildConfig.DEBUG && DEV_TOKEN.isNotBlank()) return DEV_TOKEN
 
         val client = UserApiClient.instance
         // 카카오톡 앱이 깔려 있으면 카카오톡으로 먼저 시도
         if (client.isKakaoTalkLoginAvailable(context)) {
             try {
                 return loginWithKakaoTalk(context).accessToken
-            } catch (e: ClientError) {
-                // 카카오톡 로그인 화면에서 사용자가 뒤로가기 → 취소로 처리 (웹 로그인으로 넘어가지 않음)
-                if (e.reason == ClientErrorCause.Cancelled) throw KakaoLoginCancelledException()
-                // 그 밖의 경우(카카오톡에 로그인된 계정이 없는 등)는 아래 카카오계정 웹 로그인으로 다시 시도
             } catch (e: Exception) {
-                // 카카오톡 쪽 다른 오류도 웹 로그인으로 다시 시도
+                if (e is ClientError && e.reason == ClientErrorCause.Cancelled) throw KakaoLoginCancelledException()
+                // 그 밖의 경우는 아래 카카오계정 웹 로그인으로 다시 시도
             }
         }
         return loginWithKakaoAccount(context).accessToken

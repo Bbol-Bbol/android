@@ -81,14 +81,15 @@ class StartViewModel : ViewModel() {
             // 1) 카카오 토큰
             val kakaoToken = try {
                 KakaoLogin.accessToken(context)
-            } catch (e: KakaoLoginCancelledException) {
-                // 사용자가 취소했으면 에러 문구 없이 조용히 끝냄
-                _ui.update { it.copy(loading = false) }
-                return@launch
             } catch (e: Exception) {
-                // 실제 원인(카카오 에러 코드, 키 해시 문제 등)은 Logcat에서 "KakaoLogin" 태그로 확인
-                Log.e("KakaoLogin", "카카오 SDK 로그인 실패", e)
-                _ui.update { it.copy(loading = false, error = "카카오 로그인에 실패했어요. 다시 시도해 주세요.") }
+                if (e is KakaoLoginCancelledException) {
+                    // 사용자가 취소했으면 에러 문구 없이 조용히 끝냄
+                    _ui.update { it.copy(loading = false) }
+                } else {
+                    // 실제 원인(카카오 에러 코드, 키 해시 문제 등)은 Logcat에서 "KakaoLogin" 태그로 확인
+                    Log.e("KakaoLogin", "카카오 SDK 로그인 실패", e)
+                    _ui.update { it.copy(loading = false, error = "카카오 로그인에 실패했어요. 다시 시도해 주세요.") }
+                }
                 return@launch
             }
 
