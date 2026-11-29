@@ -11,6 +11,7 @@ import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.PATCH
+import retrofit2.http.DELETE
 
 /** 서버의 모든 응답이 이 모양으로 옴: { success, code, message, data } */
 @Serializable
@@ -101,15 +102,34 @@ data class PhotoUploadResponse(
     val totalPoint: Long, // 받은 뒤 내 누적 점수
 )
 
-/** 활동 일지(내 도착 인증 기록). 지금은 오늘 한 인증에 사진을 올릴 수 있는지 볼 때만 써서, 필요한 필드만 적음 */
+/**
+ * 활동 일지(내 도착 인증 기록) 한 페이지. GET users/me/completions 의 data.
+ *   - 지도 화면(MapScreen.kt): myCompletions(from, to)로 오늘 기록만 받아서 사진 업로드 가능 여부를 봄
+ *   - 마이페이지(ActivityLogScreen.kt, MyPageScreen.kt): completionLog(cursor, size)로 최신순 20개씩 이어 받음
+ * nextCursor / hasNext 는 커서 페이징용. 지도 화면처럼 기간으로만 받을 때는 안 써서 기본값을 둠
+ */
 @Serializable
-data class CompletionLogPage(val completions: List<CompletionLogItem>)
+data class CompletionLogPage(
+    val completions: List<CompletionLogItem>,
+    val nextCursor: Long? = null, // 다음 페이지를 받을 때 cursor로 그대로 보냄. 마지막 페이지면 null
+    val hasNext: Boolean = false, // 다음 페이지가 더 있는지. false면 끝까지 받은 것
+)
 
+/**
+ * 활동 일지 한 줄 = 도착 인증 한 번(방문 하나).
+ * 지도 화면은 completionId, placeId, photoUrl만 쓰고 나머지는 마이페이지 화면에서 씀.
+ * 기존 지도 화면 호출이 깨지지 않게 새로 추가한 필드에는 기본값을 둠
+ */
 @Serializable
 data class CompletionLogItem(
-    val completionId: Long,
+    val completionId: Long, // 도착 인증 ID (사진 업로드, LazyColumn key에 씀)
     val placeId: Long,
+    val placeName: String = "", // 장소 이름 (활동 일지 카드 제목, 마이페이지 최근 퀘스트)
+    val category: String = "", // 장소 카테고리 코드. 화면에서는 GET place-categories로 받은 이름으로 바꿔 보여줌
+    val address: String = "", // 장소 주소. 비어 있으면 화면에서 줄을 안 그림
+    val earnedPoint: Int = 0, // 이 방문으로 받은 점수 합계 = 기본 점수 + 사진 보너스
     val photoUrl: String? = null, // 사진을 아직 안 올렸으면 null
+    val completedAt: String = "", // 인증 시각. ISO-8601 (예: 2026-11-29T18:05:00). formatDateTime()으로 화면용 변환
 )
 
 /** 유저 포인트 랭킹. me = 내 순위(상위권 밖이어도 옴). 기간 동안 받은 포인트가 없으면 null */
@@ -137,6 +157,10 @@ data class PlaceRank(
     val address: String,
     val completionCount: Long, // 기간 동안 이 장소가 인증된 횟수
 )
+
+/** 카카오 로그인 요청. 카카오 SDK가 준 access token을 그대로 보냄 */
+@Serializable
+data class KakaoLoginRequest(val kakaoAccessToken: String)
 
 /** 이메일 인증 코드 발송 요청. 가입과 비밀번호 재설정에서 같이 씀 */
 @Serializable
@@ -208,9 +232,59 @@ data class OnboardingRequest(
 @Serializable
 data class OnboardingResult(val onboardingCompleted: Boolean)
 
-/** 카카오 로그인 요청. 카카오 SDK가 준 access token을 그대로 보냄 */
 @Serializable
-data class KakaoLoginRequest(val kakaoAccessToken: String)
+data class OnboardingInfo(
+    val ageGroup: String? = null, // TEENS, TWENTIES, ...
+    val gender: String? = null,
+    val interests: List<String> = emptyList(),
+    val onboardingCompleted: Boolean,
+)
+
+@Serializable data class NicknameChangeRequest(val nickname: String)
+
+@Serializable data class NicknameChangeResponse(val nickname: String? = null, val nextChangeableAt: String? = null)
+
+@Serializable
+data class PointSummary(val totalPoint: Long, val todayPoint: Long, val completionCount: Long)
+
+@Serializable
+data class PointHistoryPage(
+    val histories: List<PointHistoryItem>,
+    val nextCursor: Long? = null,
+    val hasNext: Boolean = false,
+)
+
+/** 포인트 적립 한 줄 */
+@Serializable
+data class PointHistoryItem(
+    val historyId: Long,
+    val type: String, // QUEST_COMPLETE 또는 PHOTO_BONUS
+    val point: Int,
+    val completionId: Long,
+    val placeId: Long,
+    val placeName: String,
+    val category: String,
+    val createdAt: String,
+)
+
+/** 기간별 활동 통계. 날짜는 모두 한국 시간 */
+@Serializable
+data class StatsResponse(
+    val period: String, // WEEK, MONTH, YEAR
+    val startDate: String,
+    val endDate: String,
+    val completionCount: Int,
+    val totalPoint: Long,
+    val placeCount: Int,
+    val previous: StatsPrevious,
+    val categories: List<StatsCategory>,
+    val timeline: List<StatsBar>, // 활동 없는 날도 0으로 채워 옴
+)
+@Serializable data class StatsPrevious(val completionCount: Int, val totalPoint: Long)
+@Serializable data class StatsCategory(val category: String, val count: Int, val point: Long)
+
+/** label: WEEK, MONTH는 2026-11-25, YEAR는 2026-11 */
+@Serializable data class StatsBar(val label: String, val count: Int, val point: Long)
 
 /**
  * 카카오 로그인 결과. LoginResponse에 suggestedNickname이 더해진 모양.
@@ -284,6 +358,10 @@ interface ApiService {
     @GET("rankings/places")
     suspend fun placeRanking(@Query("period") period: String): ApiResponse<PlaceRankingResponse>
 
+    /** 카카오 로그인(처음이면 자동 가입). 토큰 무효 KAKAO401, 카카오 장애 KAKAO502, 이미 이메일 가입된 이메일 USER4093 */
+    @POST("auth/kakao")
+    suspend fun kakaoLogin(@Body body: KakaoLoginRequest): ApiResponse<KakaoLoginResponse>
+
     /** 인증 코드 발송. 1분에 1번, 하루 5번 넘으면 EMAIL429 */
     @POST("auth/email-verifications")
     suspend fun sendEmailCode(@Body body: EmailSendRequest): ApiResponse<EmailSendResponse>
@@ -319,7 +397,41 @@ interface ApiService {
     @PATCH("users/me/onboarding")
     suspend fun saveOnboarding(@Body body: OnboardingRequest): ApiResponse<OnboardingResult>
 
-    /** 카카오 로그인(처음이면 자동 가입). 토큰 무효 KAKAO401, 카카오 장애 KAKAO502, 이미 이메일 가입된 이메일 USER4093 */
-    @POST("auth/kakao")
-    suspend fun kakaoLogin(@Body body: KakaoLoginRequest): ApiResponse<KakaoLoginResponse>
+    /** 온보딩에서 고른 연령대·성별·관심 카테고리 */
+    @GET("users/me/onboarding")
+    suspend fun onboarding(): ApiResponse<OnboardingInfo>
+
+    /** 닉네임 변경. 금칙어 USER4001, 30일 안 지남 USER4002(data.nextChangeableAt), 중복 USER4092 */
+    @PATCH("users/me")
+    suspend fun changeNickname(@Body body: NicknameChangeRequest): ApiResponse<NicknameChangeResponse>
+
+    /** 회원 탈퇴. 되돌릴 수 없음. 성공하면 모든 기기에서 로그아웃됨 */
+    @DELETE("users/me")
+    suspend fun withdraw(): ApiResponse<Unit>
+
+    /** 전체·오늘 포인트, 인증 횟수 */
+    @GET("users/me/points")
+    suspend fun pointSummary(): ApiResponse<PointSummary>
+
+    /** 포인트 적립 내역, 최신순. cursor는 이전 응답의 nextCursor. type은 QUEST_COMPLETE 또는 PHOTO_BONUS (null이면 전체) */
+    @GET("users/me/point-histories")
+    suspend fun pointHistories(
+        @Query("cursor") cursor: Long? = null,
+        @Query("size") size: Int = 20,
+        @Query("type") type: String? = null,
+    ): ApiResponse<PointHistoryPage>
+
+    /** 기간별 통계. period = WEEK, MONTH, YEAR. date가 들어 있는 기간을 봄(null이면 오늘) */
+    @GET("users/me/stats")
+    suspend fun stats(
+        @Query("period") period: String,
+        @Query("date") date: String? = null,
+    ): ApiResponse<StatsResponse>
+
+    /** 활동 일지 전체를 페이지로 (기간 제한 없음). cursor는 이전 응답의 nextCursor */
+    @GET("users/me/completions")
+    suspend fun completionLog(
+        @Query("cursor") cursor: Long? = null,
+        @Query("size") size: Int = 20,
+    ): ApiResponse<CompletionLogPage>
 }

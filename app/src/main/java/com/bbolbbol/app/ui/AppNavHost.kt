@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -25,6 +26,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.ui.login.StartScreen
 import com.bbolbbol.app.ui.login.LoginScreen
@@ -32,8 +34,14 @@ import com.bbolbbol.app.ui.login.ResetPasswordScreen
 import com.bbolbbol.app.ui.login.SignUpScreen
 import com.bbolbbol.app.ui.map.MapScreen
 import com.bbolbbol.app.ui.mypage.MyPageScreen
+import com.bbolbbol.app.ui.mypage.ActivityLogScreen
+import com.bbolbbol.app.ui.mypage.SettingScreen
+import com.bbolbbol.app.ui.mypage.PointHistoryScreen
+import com.bbolbbol.app.ui.mypage.ProfileEditScreen
+import com.bbolbbol.app.ui.mypage.StatsScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
 import com.bbolbbol.app.ui.ranking.RankingScreen
+import com.bbolbbol.app.ui.theme.BbolSky
 import kotlinx.serialization.Serializable
 
 /**
@@ -46,10 +54,15 @@ sealed interface Route {
     @Serializable data object Login : Route
     @Serializable data object SignUp : Route
     @Serializable data object ResetPassword : Route
-    @Serializable data object Onboarding : Route
+    @Serializable data class Onboarding(val suggestedNickname: String? = null) : Route
     @Serializable data object Map : Route
     @Serializable data object Ranking : Route
     @Serializable data object MyPage : Route
+    @Serializable data object PersonalInfo : Route
+    @Serializable data object ProfileEdit : Route
+    @Serializable data object PointHistory : Route
+    @Serializable data object ActivityLog : Route
+    @Serializable data object Stats : Route
 }
 
 private data class Tab(val route: Route, val label: String, val icon: ImageVector)
@@ -73,7 +86,7 @@ fun AppNavHost() {
     val start: Route = remember {
         when {
             !isLoggedIn -> Route.Start            // 로그인 안 함
-            onboardingPending -> Route.Onboarding // 로그인은 했지만 온보딩을 끝내지 않음
+            onboardingPending -> Route.Onboarding() // 로그인은 했지만 온보딩을 끝내지 않음
             else -> Route.Map                     // 로그인 + 온보딩 완료
         }
     }
@@ -102,6 +115,8 @@ fun AppNavHost() {
     var placeToOpen by remember { mutableStateOf<Long?>(null) }
 
     Scaffold(
+        // 시작 화면만 하늘색. 상태 바 뒤까지 같은 색이 되도록 여기서 정함
+        containerColor = if (isCurrent(Route.Start)) BbolSky else MaterialTheme.colorScheme.background,
         bottomBar = {
             if (tabs.any { isCurrent(it.route) }) {
                 NavigationBar {
@@ -120,9 +135,10 @@ fun AppNavHost() {
         NavHost(nav, startDestination = start, modifier = Modifier.padding(padding)) {
             composable<Route.Start> {
                 StartScreen(
-                    onKakaoLogin = { isNewUser ->
-                        // 이메일 로그인과 똑같이: 온보딩 전이면 온보딩, 아니면 지도. 뒤로가기로 시작 화면에 못 돌아오게 스택 비움
-                        nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding else Route.Map)
+                    onKakaoLogin = { isNewUser, suggestedNickname ->
+                        nav.navigateClearingBackStack(
+                            if (isNewUser) Route.Onboarding(suggestedNickname) else Route.Map,
+                        )
                     },
                     onSignUp = { nav.navigate(Route.SignUp) },
                     onLogin = { nav.navigate(Route.Login) },
@@ -130,7 +146,7 @@ fun AppNavHost() {
             }
             composable<Route.Login> {
                 LoginScreen(onLoggedIn = { isNewUser ->
-                    nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding else Route.Map)
+                    nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding() else Route.Map)
                 },
                     onForgotPassword = {nav.navigate(Route.ResetPassword)},
                     )
@@ -138,13 +154,17 @@ fun AppNavHost() {
             composable<Route.ResetPassword> {
                 ResetPasswordScreen(onBack = { nav.popBackStack() })
             }
-            composable<Route.Onboarding> {
-                OnboardingScreen(onDone = { nav.navigateClearingBackStack(Route.Map) })
+            composable<Route.Onboarding> { backStackEntry ->
+                val args = backStackEntry.toRoute<Route.Onboarding>()
+                OnboardingScreen(
+                    onDone = { nav.navigateClearingBackStack(Route.Map) },
+                    suggestedNickname = args.suggestedNickname,
+                )
             }
             composable<Route.SignUp>{
                 SignUpScreen(
                     onBack = { nav.popBackStack() },
-                    onSignedUp = { nav.navigateClearingBackStack(Route.Onboarding) },
+                    onSignedUp = { nav.navigateClearingBackStack(Route.Onboarding()) },
                 )
             }
             composable<Route.Map> {
@@ -156,7 +176,34 @@ fun AppNavHost() {
                     openTab(Route.Map)
                 })
             }
-            composable<Route.MyPage> { MyPageScreen() }
+            composable<Route.MyPage> {
+                MyPageScreen(
+                    onOpenPersonalInfo = { nav.navigate(Route.PersonalInfo) },
+                    onOpenPointHistory = { nav.navigate(Route.PointHistory) },
+                    onOpenProfileEdit = { nav.navigate(Route.ProfileEdit) },
+                    onOpenActivityLog = { nav.navigate(Route.ActivityLog) },
+                    onOpenStats = { nav.navigate(Route.Stats) },
+                )
+            }
+            composable<Route.PersonalInfo> {
+                SettingScreen(onBack = { nav.popBackStack() })
+            }
+            composable<Route.ProfileEdit> {
+                // 저장해도, 뒤로 가도 마이페이지로. 마이페이지는 돌아오면 새로 불러와서 바뀐 값이 보임
+                ProfileEditScreen(
+                    onBack = { nav.popBackStack() },
+                    onSaved = { nav.popBackStack() },
+                )
+            }
+            composable<Route.PointHistory> {
+                PointHistoryScreen(onBack = { nav.popBackStack() })
+            }
+            composable<Route.ActivityLog> {
+                ActivityLogScreen(onBack = { nav.popBackStack() })
+            }
+            composable<Route.Stats> {
+                StatsScreen(onBack = { nav.popBackStack() })
+            }
         }
     }
 }
