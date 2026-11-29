@@ -40,7 +40,6 @@ import kotlinx.coroutines.launch
 //   ProfileEditUiState  : 화면 상태 (고르고 있는 성별·나이대·관심 카테고리)
 //   ProfileEditViewModel: 아래 API 호출
 //   ProfileEditScreen   : 화면 (AppNavHost의 composable<Route.ProfileEdit>에서 부름)
-//   ※ 파일 이름은 ProfileScreen.kt지만 안에 있는 화면 이름은 ProfileEditScreen
 //
 // 온보딩에서 입력한 성별, 나이대, 관심 카테고리를 바꿈.
 //   열 때: GET   /users/me/onboarding   지금 저장된 값으로 칩을 채움
