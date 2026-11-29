@@ -2,22 +2,22 @@ package com.bbolbbol.app.ui.ranking
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,6 +37,9 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceRank
 import com.bbolbbol.app.data.UserRank
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.theme.BbolPastels
+import com.bbolbbol.app.ui.theme.PawAvatar
+import com.bbolbbol.app.ui.theme.PillTabs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,24 +101,15 @@ fun RankingScreen(onPlaceClick: (placeId: Long) -> Unit = {}, vm: RankingViewMod
     val ui by vm.ui.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.load() }
 
-    Column(Modifier.fillMaxSize()) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            listOf("유저", "인기 장소").forEachIndexed { index, label ->
-                SegmentedButton(
-                    selected = ui.showPlaces == (index == 1),
-                    onClick = { vm.show(index == 1, ui.period) },
-                    shape = SegmentedButtonDefaults.itemShape(index, 2),
-                ) { Text(label) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("랭킹", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+            PillTabs(Period.entries.map { it.label }, ui.period.ordinal, strong = false) {
+                vm.show(ui.showPlaces, Period.entries[it])
             }
         }
-        TabRow(selectedTabIndex = ui.period.ordinal) {
-            Period.entries.forEach { period ->
-                Tab(
-                    selected = ui.period == period,
-                    onClick = { vm.show(ui.showPlaces, period) },
-                    text = { Text(period.label) },
-                )
-            }
+        PillTabs(listOf("유저", "인기 장소"), if (ui.showPlaces) 1 else 0, strong = true, Modifier.fillMaxWidth()) {
+            vm.show(it == 1, ui.period)
         }
 
         val empty = if (ui.showPlaces) ui.places.isEmpty() else ui.users.isEmpty()
@@ -122,14 +118,20 @@ fun RankingScreen(onPlaceClick: (placeId: Long) -> Unit = {}, vm: RankingViewMod
                 ui.error != null -> Text(ui.error!!, color = MaterialTheme.colorScheme.error)
                 empty && ui.loading -> Text("불러오는 중...")
                 empty -> Text("${ui.period.word} 순위가 아직 없어요.")
-                ui.showPlaces -> LazyColumn(Modifier.fillMaxSize()) {
+                ui.showPlaces -> RankCard(Modifier.align(Alignment.TopCenter)) {
                     items(ui.places) {
                         RankRow(it.rank, it.placeName, it.address, "${it.completionCount}회 인증", onClick = { onPlaceClick(it.placeId) })
                     }
                 }
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(ui.users) {
-                        RankRow(it.rank, it.nickname, "인증 ${it.completionCount}회", "${it.point}점", highlight = it.isMe)
+                else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // 세 명 이상이면 1~3위는 시상대에, 나머지는 아래 목록에 보여줌
+                    val podium = ui.users.size >= 3
+                    if (podium) Podium(ui.users.take(3))
+                    val rest = if (podium) ui.users.drop(3) else ui.users
+                    if (rest.isNotEmpty()) RankCard(Modifier.weight(1f, fill = false)) {
+                        items(rest) {
+                            RankRow(it.rank, it.nickname, "인증 ${it.completionCount}회", "${it.point}점", highlight = it.isMe)
+                        }
                     }
                 }
             }
@@ -137,8 +139,19 @@ fun RankingScreen(onPlaceClick: (placeId: Long) -> Unit = {}, vm: RankingViewMod
 
         // 내 순위는 목록을 스크롤해도 보이게 아래에 고정 (상위권 밖이어도 서버가 알려줌)
         if (!ui.showPlaces && ui.error == null && !(ui.loading && ui.users.isEmpty())) {
-            Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
-                Text(myRankText(ui.me, ui.period), Modifier.padding(16.dp), fontWeight = FontWeight.Medium)
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PawAvatar(MaterialTheme.colorScheme.surface, 36.dp)
+                    Text(myRankText(ui.me, ui.period), fontWeight = FontWeight.Medium)
+                }
             }
         }
     }
@@ -151,6 +164,49 @@ internal fun myRankText(me: UserRank?, period: Period): String =
     } else {
         "내 순위 ${me.rank}위 · ${me.point}점 · 인증 ${me.completionCount}회"
     }
+
+/** 1~3위 시상대. 가운데가 1위 */
+@Composable
+private fun Podium(top: List<UserRank>) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+        // (top에서의 위치, 카드 높이) 순서대로 왼쪽부터: 2위, 1위, 3위
+        listOf(1 to 150, 0 to 184, 2 to 138).forEach { (index, height) ->
+            val user = top[index]
+            val first = index == 0
+            Surface(
+                color = if (first) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.weight(1f).height(height.dp),
+            ) {
+                Column(
+                    Modifier.padding(horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                ) {
+                    PawAvatar(if (first) MaterialTheme.colorScheme.surface else BbolPastels[index + 1], if (first) 56.dp else 46.dp)
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
+                        Text("${user.rank}위", Modifier.padding(horizontal = 10.dp, vertical = 1.dp), style = MaterialTheme.typography.labelMedium)
+                    }
+                    Text(
+                        if (user.isMe) "${user.nickname} (나)" else user.nickname,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text("${user.point}점", style = if (first) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+    }
+}
+
+/** 랭킹 목록을 담는 흰 카드. 줄이 적으면 줄 수만큼만 차지하고, 많으면 카드 안에서 스크롤됨 */
+@Composable
+private fun RankCard(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, modifier = modifier.fillMaxWidth()) {
+        LazyColumn(contentPadding = PaddingValues(vertical = 6.dp), content = content)
+    }
+}
 
 /** 랭킹 한 줄: 순위, 이름(아래에 작은 설명), 오른쪽에 값. highlight = 내 줄, onClick이 있으면 누를 수 있음 */
 @Composable
@@ -167,13 +223,33 @@ private fun RankRow(
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .background(if (highlight) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("$rank", Modifier.width(40.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "$rank",
+            Modifier.width(32.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        PawAvatar(BbolPastels[rank % BbolPastels.size], 36.dp)
         Column(Modifier.weight(1f)) {
-            Text(if (highlight) "$title (나)" else title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (highlight) "$title (나)" else title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Text(value, style = MaterialTheme.typography.titleMedium)
     }

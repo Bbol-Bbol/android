@@ -3,31 +3,36 @@ package com.bbolbbol.app.ui.login
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -39,6 +44,7 @@ import com.bbolbbol.app.data.KakaoLoginRequest
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.theme.PawMascot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -127,67 +133,75 @@ fun StartScreen(
 ){
     val ui by vm.ui.collectAsStateWithLifecycle()
     val context = LocalContext.current // 카카오 로그인 화면을 띄우려면 Activity context가 필요
-    val buttonShape = RoundedCornerShape(12.dp)
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ){
-        Spacer(Modifier.weight(1f))
-        Text("뽈뽈", style = MaterialTheme.typography.displayMedium)
-        Spacer(Modifier.weight(1f))
+    Box(Modifier.fillMaxSize()) {
+        // 하늘의 구름. (x, y) = 화면 크기에 대한 비율, w = 구름 너비의 반(dp)
+        Canvas(Modifier.fillMaxSize()) {
+            fun cloud(x: Float, y: Float, w: Float) {
+                val center = Offset(size.width * x, size.height * y)
+                val u = w.dp.toPx()
+                drawOval(Color.White, center - Offset(u, u * 0.3f), Size(u * 2, u * 0.65f))
+                drawCircle(Color.White, u * 0.48f, center + Offset(-u * 0.3f, -u * 0.2f))
+                drawCircle(Color.White, u * 0.55f, center + Offset(u * 0.3f, -u * 0.35f))
+            }
+            cloud(0.12f, 0.12f, 70f)
+            cloud(0.92f, 0.38f, 64f)
+            cloud(0.06f, 0.6f, 56f)
+        }
 
-        /**
-         *  에러 문구 자리. 문구가 없어도 높이를 항상 차지함
-         *  에러가 떴다 사라질 때 위의 "뽈뽈" 글자와 버튼이 움직이지 않게 함 (두 줄까지 들어가는 높이)
-         */
-        Box(
-            modifier = Modifier.fillMaxWidth().height(40.dp),
-            contentAlignment = Alignment.BottomStart, // 문구를 버튼 바로 위에 붙임
-        ) {
-            // USER4093이면 아래 "로그인하기"로 이메일 로그인 유도
-            ui.error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                "뽈뽈",
+                style = MaterialTheme.typography.displayLarge,
+                fontSize = 80.sp,
+                lineHeight = 88.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text("매일 가던 길이 퀘스트가 돼요", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+
+            // 마스코트가 아래 카드 위에 살짝 올라서 있게 겹침
+            PawMascot(Modifier.size(170.dp).zIndex(1f).offset(y = 16.dp))
+            Surface(shape = MaterialTheme.shapes.extraLarge) {
+                Column(
+                    Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    /**
+                     *  에러 문구 자리. 문구가 없어도 높이를 항상 차지함
+                     *  에러가 떴다 사라질 때 위의 "뽈뽈" 글자와 버튼이 움직이지 않게 함 (두 줄까지 들어가는 높이)
+                     */
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        contentAlignment = Alignment.BottomStart, // 문구를 버튼 바로 위에 붙임
+                    ) {
+                        // USER4093이면 아래 "로그인하기"로 이메일 로그인 유도
+                        ui.error?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Button(
+                        enabled = !ui.loading,
+                        onClick = { vm.kakaoLogin(context, onKakaoLogin) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KakaoYellow,
+                            contentColor = KakaoLabel,
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                    ) {
+                        Text(if (ui.loading) "로그인 중..." else "카카오로 시작하기", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    FilledTonalButton(onClick = onSignUp, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                        Text("이메일로 회원가입", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    TextButton(onClick = onLogin, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("로그인하기", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
-        Button(
-            enabled = !ui.loading,
-            onClick = { vm.kakaoLogin(context, onKakaoLogin) },
-            shape = buttonShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = KakaoYellow,
-                contentColor = KakaoLabel,
-            ),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ){
-            Text(if (ui.loading) "로그인 중..." else "카카오로 시작하기", fontWeight = FontWeight.SemiBold)
-        }
-
-        OutlinedButton(
-            onClick = onSignUp,
-            shape = buttonShape,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ){
-            Text(
-                "이메일로 회원가입",
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        TextButton(
-            onClick = onLogin,
-            contentPadding = PaddingValues(horizontal = 4.dp),
-            modifier = Modifier
-                .align(Alignment.Start)
-                .offset(y = (-12).dp),
-        ) {
-            Text(
-                "로그인하기",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Spacer(Modifier.height(100.dp))
     }
 }

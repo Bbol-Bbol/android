@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -34,6 +35,7 @@ import com.bbolbbol.app.ui.map.MapScreen
 import com.bbolbbol.app.ui.mypage.MyPageScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
 import com.bbolbbol.app.ui.ranking.RankingScreen
+import com.bbolbbol.app.ui.theme.BbolSky
 import kotlinx.serialization.Serializable
 
 /**
@@ -94,6 +96,8 @@ fun AppNavHost() {
     var placeToOpen by remember { mutableStateOf<Long?>(null) }
 
     Scaffold(
+        // 시작 화면만 하늘색. 상태 바 뒤까지 같은 색이 되도록 여기서 정함
+        containerColor = if (isCurrent(Route.Start)) BbolSky else MaterialTheme.colorScheme.background,
         bottomBar = {
             if (tabs.any { isCurrent(it.route) }) {
                 NavigationBar {

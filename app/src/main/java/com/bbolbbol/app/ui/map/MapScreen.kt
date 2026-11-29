@@ -9,7 +9,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
@@ -23,11 +25,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,7 +45,6 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.PathParser
 import androidx.core.location.LocationCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -79,6 +87,9 @@ import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.theme.PawAvatar
+import com.bbolbbol.app.ui.theme.PawIcon
+import com.bbolbbol.app.ui.theme.PawPath
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -505,6 +516,8 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
                 },
                 enabled = map != null && !ui.loading,
             ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(if (ui.loading) "불러오는 중..." else "이 지역 재검색")
             }
             (mapError?.let { "지도를 불러오지 못했어요. ($it)" } ?: ui.error)?.let { message ->
@@ -527,6 +540,9 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
                 onClick = { map?.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng())) },
                 // 아래 여백을 넉넉히 줘서 지도 오른쪽 아래의 카카오 로고를 가리지 않게 함
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 40.dp),
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.primary,
             ) {
                 Icon(Icons.Default.LocationOn, contentDescription = "내 위치로 이동")
             }
@@ -573,21 +589,46 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
     val detail = ui.detail
     val error = ui.detailError
     Column(
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(name, style = MaterialTheme.typography.titleLarge)
+        // 분류 칩. Surface가 글자색을 바탕색에 맞춰 줌 (primaryContainer -> onPrimaryContainer)
+        if (detail != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
+                Text(detail.categoryName, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+            }
+            if (detail.isHot) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = CircleShape) {
+                Text("뽈뽈 추천", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Text(name, style = MaterialTheme.typography.headlineMedium)
         when {
             error != null -> Text(error, color = MaterialTheme.colorScheme.error)
             detail == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             else -> {
-                Text(
-                    if (detail.isHot) "${detail.categoryName} · 뽈뽈 추천" else detail.categoryName,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(pointText(detail), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                Text(detail.roadAddress ?: detail.address)
-                detail.phone?.let { Text(it) }
+                Text(detail.roadAddress ?: detail.address, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                detail.phone?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                // 점수 카드. "첫 방문 300점 + 사진 보너스 50점"은 두 줄로 나눠서 보여줌
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        PawAvatar(MaterialTheme.colorScheme.surface, 40.dp)
+                        Column {
+                            val points = pointText(detail).split(" + ")
+                            Text(points[0], style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            points.getOrNull(1)?.let {
+                                Text("+ $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary)
+                            }
+                        }
+                    }
+                }
                 if (detail.completedCount > 0) {
                     Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -603,8 +644,12 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
                     Button(
                         onClick = onCheckIn,
                         enabled = blocker == null && !ui.checkingIn,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (ui.checkingIn) "인증하는 중..." else "도착 완료") }
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                    ) {
+                        Icon(PawIcon, contentDescription = null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (ui.checkingIn) "인증하는 중..." else "도착 완료", style = MaterialTheme.typography.titleLarge)
+                    }
                     // 인증에 실패했으면 그 이유를, 아니면 버튼을 누를 수 없는 이유를 보여줌
                     if (ui.checkInError != null) {
                         Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
@@ -637,7 +682,7 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
                     }
                 }
                 // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
-                OutlinedButton(
+                TextButton(
                     onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("카카오맵에서 보기") }
@@ -749,9 +794,9 @@ private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
 }
 
 /**
- * 지도 위 마커를 지금 장소 목록으로 바꿈. 주황 = 뽈뽈 추천, 회색 = 오늘 인증 완료, 초록 = 그 밖의 장소.
- * 동그라미와 이름을 다른 레이어에 그림: 동그라미는 항상 다 보여주고, 이름은 서로 겹치면 한쪽을 숨김.
- * (한 레이어에서 겹침을 막으면 가까이 붙은 장소는 동그라미까지 사라짐)
+ * 지도 위 마커를 지금 장소 목록으로 바꿈. 핑크 = 뽈뽈 추천, 회색 = 오늘 인증 완료, 라벤더 = 그 밖의 장소.
+ * 핀과 이름을 다른 레이어에 그림: 핀은 항상 다 보여주고, 이름은 서로 겹치면 한쪽을 숨김.
+ * (한 레이어에서 겹침을 막으면 가까이 붙은 장소는 핀까지 사라짐)
  */
 private fun showMarkers(map: KakaoMap, places: List<Place>, density: Float) {
     val manager = map.labelManager ?: return
@@ -776,15 +821,15 @@ private fun showMarkers(map: KakaoMap, places: List<Place>, density: Float) {
     places.forEach { place ->
         val position = LatLng.from(place.lat, place.lng)
         val dot = when {
-            place.isCompleted -> markerStyle(map, "completed", 0xFF9AA0A6.toInt(), density)
-            place.isHot -> markerStyle(map, "hot", 0xFFF2711C.toInt(), density)
-            else -> markerStyle(map, "normal", 0xFF1B7461.toInt(), density)
+            place.isCompleted -> markerStyle(map, "completed", 0xFFB4B1C8.toInt(), density)
+            place.isHot -> markerStyle(map, "hot", 0xFFFF7FA0.toInt(), density)
+            else -> markerStyle(map, "normal", 0xFF8E7CF8.toInt(), density)
         }
         // tag = 눌렀을 때 어떤 장소인지 알려고 붙여 둠. 동그라미를 눌러도 이름을 눌러도 열림
         dots.addLabel(LabelOptions.from(position).setStyles(dot).setTag(place))
         names.addLabel(
             LabelOptions.from(position)
-                .setStyles(markerStyle(map, "name", Color.TRANSPARENT, density)) // 투명한 동그라미 아래에 이름만 보임
+                .setStyles(markerStyle(map, "name", Color.TRANSPARENT, density)) // 투명한 핀 아래에 이름만 보임
                 .setTexts(LabelTextBuilder().setTexts(place.name))
                 // 이름끼리 겹치면 rank가 큰 쪽을 남김: 추천 장소 > 그 밖의 장소 > 오늘 인증한 장소
                 .setRank(if (place.isCompleted) 0 else if (place.isHot) 2 else 1)
@@ -793,23 +838,55 @@ private fun showMarkers(map: KakaoMap, places: List<Place>, density: Float) {
     }
 }
 
-/** 색깔 동그라미 + 장소 이름 스타일. 같은 id로는 한 번만 만들고 다시 씀 */
+/** 마커 그림 + 장소 이름 스타일. 내 위치("me")는 파란 점, 장소는 발바닥 핀. 같은 id로는 한 번만 만들고 다시 씀 */
 private fun markerStyle(map: KakaoMap, id: String, color: Int, density: Float): LabelStyles? {
     val manager = map.labelManager ?: return null
+    val pin = id != "me"
     return manager.getLabelStyles(id) ?: manager.addLabelStyles(
         LabelStyles.from(
             id,
-            LabelStyle.from(dotBitmap(color, density))
+            LabelStyle.from(if (pin) pinBitmap(color, density) else dotBitmap(color, density))
+                .setAnchorPoint(0.5f, if (pin) 1f else 0.5f) // 핀은 뾰족한 끝이, 점은 한가운데가 그 위치를 가리킴
                 .setApplyDpScale(false) // 크기를 아래에서 직접 화면 밀도에 맞췄음
-                .setTextStyles((12 * density).toInt(), 0xFF202124.toInt(), (2 * density).toInt(), Color.WHITE),
+                .setTextStyles((12 * density).toInt(), 0xFF2A2550.toInt(), (2 * density).toInt(), Color.WHITE),
         ),
     )
+}
+
+/** 물방울 모양 핀 안에 흰 동그라미와 발바닥. 색이 투명이면 이름 라벨용으로 자리만 차지하는 빈 그림 */
+private fun pinBitmap(color: Int, density: Float): Bitmap {
+    val r = 15 * density // 머리(동그란 부분) 반지름
+    val height = 38 * density
+    val bitmap = Bitmap.createBitmap((2 * r).toInt(), height.toInt(), Bitmap.Config.ARGB_8888)
+    if (color == Color.TRANSPARENT) return bitmap
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = color
+    canvas.drawCircle(r, r, r, paint)
+    // 꼬리: 머리 양옆에서 아래 끝으로 모이는 세모
+    canvas.drawPath(
+        Path().apply {
+            moveTo(r * 0.24f, r * 1.65f)
+            lineTo(r, height)
+            lineTo(r * 1.76f, r * 1.65f)
+            close()
+        },
+        paint,
+    )
+    paint.color = Color.WHITE
+    canvas.drawCircle(r, r, r * 0.66f, paint)
+    // 발바닥(24x24 기준 path)을 14dp 크기로 줄여 머리 한가운데에 그림
+    paint.color = color
+    val scale = 14 * density / 24
+    val paw = PathParser.createPathFromPathData(PawPath)
+    paw.transform(Matrix().apply { setScale(scale, scale); postTranslate(r - 12 * scale, r - 11.3f * scale) })
+    canvas.drawPath(paw, paint)
+    return bitmap
 }
 
 private fun dotBitmap(color: Int, density: Float): Bitmap {
     val size = (22 * density).toInt()
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    if (color == Color.TRANSPARENT) return bitmap // 이름 라벨용: 자리만 차지하는 투명한 그림
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val center = size / 2f
