@@ -41,10 +41,9 @@ import kotlinx.coroutines.delay
 // =====================================================================================
 // 개인정보 관리 (마이페이지 닉네임 옆 톱니바퀴 → 이 화면)
 //
-//   PersonalInfoUiState  : 화면 상태 (계정 정보 + 닉네임/탈퇴 다이얼로그)
-//   PersonalInfoViewModel: 아래 API 호출
-//   SettingScreen        : 화면 (AppNavHost의 composable<Route.PersonalInfo>에서 부름)
-//   ※ 파일·화면 이름은 Setting, 상태·ViewModel·라우트 이름은 PersonalInfo로 섞여 있음 (같은 화면임)
+//   SettingUiState  : 화면 상태 (계정 정보 + 닉네임/탈퇴 다이얼로그)
+//   SettingViewModel: 아래 API 호출
+//   SettingScreen        : 화면 (AppNavHost의 composable<Route.Setting>에서 부름)
 //
 // 와이어프레임 메모의 기능 3가지:
 //   1. 닉네임 수정  PATCH  /users/me          (다이얼로그에서 입력)
@@ -62,7 +61,7 @@ private const val NOTICE_SHOW_MILLIS = 4_000L
 /** api-docs 닉네임 규칙: 2~10자 한글·영문·숫자 (회원가입, 온보딩과 같은 규칙) */
 private val NICKNAME_REGEX = Regex("^[가-힣a-zA-Z0-9]{2,10}$")
 
-data class PersonalInfoUiState(
+data class SettingUiState(
     val loading: Boolean = false,
     val error: String? = null, // 불러오기 실패. 화면 가운데에 문구를 보여줌 (다시 열면 새로 받음)
     val notice: String? = null, // 위쪽에 떠 있는 안내 알림 (예: "닉네임을 바꿨어요."). 몇 초 뒤 자동으로 사라짐
@@ -90,8 +89,8 @@ data class PersonalInfoUiState(
     val nicknameValid: Boolean get() = NICKNAME_REGEX.matches(nicknameInput.trim())
 }
 
-class PersonalInfoViewModel : ViewModel() {
-    private val _ui = MutableStateFlow(PersonalInfoUiState())
+class SettingViewModel : ViewModel() {
+    private val _ui = MutableStateFlow(SettingUiState())
     val ui = _ui.asStateFlow()
 
     init {
@@ -232,7 +231,7 @@ class PersonalInfoViewModel : ViewModel() {
 @Composable
 fun SettingScreen(
     onBack: () -> Unit,
-    vm: PersonalInfoViewModel = viewModel(),
+    vm: SettingViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
 
@@ -314,7 +313,7 @@ private fun AccountButton(text: String, onClick: () -> Unit, enabled: Boolean = 
  * InfoRow(MyPageCommon.kt)를 써서 이름 칸 고정, 값 칸 오른쪽 정렬 한 줄 → 값 길이와 상관없이 위치 고정
  */
 @Composable
-private fun AccountCard(ui: PersonalInfoUiState, onEditNickname: () -> Unit) {
+private fun AccountCard(ui: SettingUiState, onEditNickname: () -> Unit) {
     MyPageCard {
         Column {
             CardHeader(title = "계정")
@@ -338,7 +337,7 @@ private fun AccountCard(ui: PersonalInfoUiState, onEditNickname: () -> Unit) {
 
 /** 닉네임 변경 다이얼로그. 규칙에 안 맞으면 [저장] 비활성화 + 입력칸 아래 안내 */
 @Composable
-private fun NicknameDialog(ui: PersonalInfoUiState, vm: PersonalInfoViewModel) {
+private fun NicknameDialog(ui: SettingUiState, vm: SettingViewModel) {
     AlertDialog(
         onDismissRequest = vm::closeNicknameDialog,
         title = { Text("닉네임 변경") },
@@ -373,7 +372,7 @@ private fun NicknameDialog(ui: PersonalInfoUiState, vm: PersonalInfoViewModel) {
 
 /** 회원 탈퇴 확인 다이얼로그. 되돌릴 수 없다는 안내 후 [탈퇴하기]를 눌러야만 진행 */
 @Composable
-private fun WithdrawDialog(ui: PersonalInfoUiState, vm: PersonalInfoViewModel) {
+private fun WithdrawDialog(ui: SettingUiState, vm: SettingViewModel) {
     AlertDialog(
         onDismissRequest = { if (!ui.withdrawing) vm.closeWithdrawDialog() }, // 탈퇴 요청 중에는 바깥을 눌러도 안 닫힘
         title = { Text("정말 탈퇴할까요?") },

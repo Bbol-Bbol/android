@@ -58,7 +58,7 @@ sealed interface Route {
     @Serializable data object Map : Route
     @Serializable data object Ranking : Route
     @Serializable data object MyPage : Route
-    @Serializable data object PersonalInfo : Route
+    @Serializable data object Setting : Route
     @Serializable data object ProfileEdit : Route
     @Serializable data object PointHistory : Route
     @Serializable data object ActivityLog : Route
@@ -178,14 +178,14 @@ fun AppNavHost() {
             }
             composable<Route.MyPage> {
                 MyPageScreen(
-                    onOpenPersonalInfo = { nav.navigate(Route.PersonalInfo) },
+                    onOpenPersonalInfo = { nav.navigate(Route.Setting) },
                     onOpenPointHistory = { nav.navigate(Route.PointHistory) },
                     onOpenProfileEdit = { nav.navigate(Route.ProfileEdit) },
                     onOpenActivityLog = { nav.navigate(Route.ActivityLog) },
                     onOpenStats = { nav.navigate(Route.Stats) },
                 )
             }
-            composable<Route.PersonalInfo> {
+            composable<Route.Setting> {
                 SettingScreen(onBack = { nav.popBackStack() })
             }
             composable<Route.ProfileEdit> {
