@@ -194,7 +194,6 @@ private fun LazyListScope.completionLogItems(ui: ActivityLogUiState, vm: Activit
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    // 예전에는 여기 끝에 " · 사진 있음"을 붙였는데, 이제 오른쪽에 썸네일이 보여서 뺌
                     Text(
                         "${ui.categoryName(c.category)} · ${formatDateTime(c.completedAt)}",
                         style = MaterialTheme.typography.bodySmall,
@@ -232,8 +231,11 @@ private fun LazyListScope.completionLogItems(ui: ActivityLogUiState, vm: Activit
 /** 카드 오른쪽 썸네일 크기 */
 private val THUMBNAIL_SIZE = 64.dp
 
-/** 썸네일용으로 줄여서 읽을 크기(px). 64dp × 최대 3배 밀도 ≒ 192px이라 넉넉히 256 */
-private const val THUMBNAIL_DECODE_PX = 256
+/**
+ * 썸네일용으로 줄여서 읽을 크기(px). 64dp × 최대 3배 밀도 ≒ 192px 필요.
+ * decodeScaled는 긴 변을 maxSide/2 초과 ~ maxSide 이하로 줄이므로, 가장 작게 줄어도 192px이 넘게 384로 둠
+ */
+private const val THUMBNAIL_DECODE_PX = 384
 
 /** 크게 보기용으로 줄여서 읽을 크기(px). 원본(최대 10MB)을 그대로 읽으면 메모리가 모자랄 수 있어서 이 정도로 줄임 */
 private const val FULL_DECODE_PX = 2048
@@ -350,13 +352,16 @@ private object PhotoLoader {
         }?.also { cache.put(key, it) }
     }
 
-    /** 먼저 크기만 읽고(inJustDecodeBounds), 긴 변이 maxSide 근처가 되도록 2의 배수로 줄여서 읽음 */
+    /** 먼저 크기만 읽고(inJustDecodeBounds), 긴 변이 maxSide 근처가 되도록 2의 배수로 줄여서 읽음
+     *  inSampleSize는 2의 배수만 되므로 결과 긴 변은 maxSide/2 초과 ~ maxSide 이하. 원본이 이미 maxSide 이하면 그대로(1배)
+     */
     private fun decodeScaled(bytes: ByteArray, maxSide: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null // 그림 파일이 아님
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        // 긴 변이 maxSide 이하가 될 때까지 절반씩 줄임 → 결과 긴 변은 maxSide/2 초과 ~ maxSide 이하
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 }
