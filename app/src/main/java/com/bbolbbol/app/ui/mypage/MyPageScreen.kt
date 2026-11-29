@@ -35,6 +35,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.BbolPastels
+import kotlinx.coroutines.Job
 import com.bbolbbol.app.ui.theme.PawAvatar
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,10 +104,15 @@ class MyPageViewModel : ViewModel() {
     /**
      * 마이 탭에 들어올 때마다 부름 (하위 화면에서 돌아올 때도 → 바뀐 닉네임/프로필이 바로 보임).
      * 서로 상관없는 요청이라 모두 동시에 보냄.
+     * 지금 진행 중인 불러오기. 탭을 빠르게 오가서 refresh()가 겹치면 이전 것을 취소함
+     * → 늦게 온 이전 응답이 새 값을 덮어쓰지 않음 (StatsScreen.kt의 statsJob, PointHistoryScreen.kt의 historyJob과 같은 방식)
      */
+    private var refreshJob: Job? = null
+
     fun refresh() {
+        refreshJob?.cancel() // 이전 요청 취소. 안의 async 6개도 같이 취소됨
         _ui.update { it.copy(loading = true, error = null) }
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             val meCall = async { apiCall { Network.api.me() } }
             val pointCall = async { apiCall { Network.api.pointSummary() } }
             val onboardingCall = async { apiCall { Network.api.onboarding() } }
