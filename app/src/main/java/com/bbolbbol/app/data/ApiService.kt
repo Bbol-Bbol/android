@@ -158,10 +158,6 @@ data class PlaceRank(
     val completionCount: Long, // 기간 동안 이 장소가 인증된 횟수
 )
 
-/** 카카오 로그인 요청. 카카오 SDK가 준 access token을 그대로 보냄 */
-@Serializable
-data class KakaoLoginRequest(val kakaoAccessToken: String)
-
 /** 이메일 인증 코드 발송 요청. 가입과 비밀번호 재설정에서 같이 씀 */
 @Serializable
 data class EmailSendRequest(
@@ -231,6 +227,10 @@ data class OnboardingRequest(
 
 @Serializable
 data class OnboardingResult(val onboardingCompleted: Boolean)
+
+/** 카카오 로그인 요청. 카카오 SDK가 준 access token을 그대로 보냄 */
+@Serializable
+data class KakaoLoginRequest(val kakaoAccessToken: String)
 
 @Serializable
 data class OnboardingInfo(
@@ -358,10 +358,6 @@ interface ApiService {
     @GET("rankings/places")
     suspend fun placeRanking(@Query("period") period: String): ApiResponse<PlaceRankingResponse>
 
-    /** 카카오 로그인(처음이면 자동 가입). 토큰 무효 KAKAO401, 카카오 장애 KAKAO502, 이미 이메일 가입된 이메일 USER4093 */
-    @POST("auth/kakao")
-    suspend fun kakaoLogin(@Body body: KakaoLoginRequest): ApiResponse<KakaoLoginResponse>
-
     /** 인증 코드 발송. 1분에 1번, 하루 5번 넘으면 EMAIL429 */
     @POST("auth/email-verifications")
     suspend fun sendEmailCode(@Body body: EmailSendRequest): ApiResponse<EmailSendResponse>
@@ -396,6 +392,11 @@ interface ApiService {
     /** 닉네임 중복이면 USER4092, 금칙어면 USER4001 */
     @PATCH("users/me/onboarding")
     suspend fun saveOnboarding(@Body body: OnboardingRequest): ApiResponse<OnboardingResult>
+
+    /** 카카오 로그인(처음이면 자동 가입). 토큰 무효 KAKAO401, 카카오 장애 KAKAO502, 이미 이메일 가입된 이메일 USER4093 */
+    @POST("auth/kakao")
+    suspend fun kakaoLogin(@Body body: KakaoLoginRequest): ApiResponse<KakaoLoginResponse>
+
 
     /** 온보딩에서 고른 연령대·성별·관심 카테고리 */
     @GET("users/me/onboarding")
