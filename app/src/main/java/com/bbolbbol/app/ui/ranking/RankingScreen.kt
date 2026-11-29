@@ -39,6 +39,7 @@ import com.bbolbbol.app.data.UserRank
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.BbolPastels
 import com.bbolbbol.app.ui.theme.PawAvatar
+import com.bbolbbol.app.ui.theme.PillTabs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -163,37 +164,6 @@ internal fun myRankText(me: UserRank?, period: Period): String =
     } else {
         "내 순위 ${me.rank}위 · ${me.point}점 · 인증 ${me.completionCount}회"
     }
-
-/** 알약 모양 탭. strong = 고른 칸을 진한 보라로 칠하고 칸을 같은 너비로 나눔(큰 탭). 아니면 연보라(작은 탭) */
-@Composable
-private fun PillTabs(
-    labels: List<String>,
-    selected: Int,
-    strong: Boolean,
-    modifier: Modifier = Modifier,
-    onSelect: (Int) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Surface(shape = CircleShape, modifier = modifier) {
-        Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            labels.forEachIndexed { index, label ->
-                val on = index == selected
-                Surface(
-                    selected = on,
-                    onClick = { onSelect(index) },
-                    shape = CircleShape,
-                    color = if (!on) Color.Transparent else if (strong) colors.primary else colors.primaryContainer,
-                    contentColor = if (!on) colors.onSurfaceVariant else if (strong) colors.onPrimary else colors.onPrimaryContainer,
-                    modifier = if (strong) Modifier.weight(1f) else Modifier,
-                ) {
-                    Box(Modifier.height(40.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                        Text(label, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-    }
-}
 
 /** 1~3위 시상대. 가운데가 1위 */
 @Composable
