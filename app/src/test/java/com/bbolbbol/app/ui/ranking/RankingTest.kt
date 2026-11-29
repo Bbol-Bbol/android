@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.ranking
 
 import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.Network
+import com.bbolbbol.app.data.StreakRankingResponse
 import com.bbolbbol.app.data.UserRankingResponse
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -17,5 +18,17 @@ class RankingTest {
         assertEquals("내 순위 1위 · 2650점 · 인증 12회", myRankText(data.me, Period.MONTH))
         // 기간 동안 받은 포인트가 없으면 me가 null로 옴
         assertEquals("오늘 첫 퀘스트를 완료하고 랭킹에 올라가 보세요.", myRankText(null, Period.DAY))
+    }
+
+    // 서버(local 프로파일)가 실제로 준 GET /rankings/streaks 응답 (오늘 인증한 계정으로 받음)
+    private val streakBody = """{"success":true,"code":"COMMON200","message":"요청에 성공했습니다.","data":{"rankings":[{"rank":1,"nickname":"뽈뽈이","streakDays":1,"isMe":false},{"rank":1,"nickname":"종로탐험가","streakDays":1,"isMe":true}],"me":{"rank":1,"nickname":"종로탐험가","streakDays":1,"longestStreakDays":1}}}"""
+
+    @Test
+    fun myStreakIsShownOrInvitesToStart() {
+        val data = Network.json.decodeFromString<ApiResponse<StreakRankingResponse>>(streakBody).data!!
+        assertEquals(listOf(false, true), data.rankings.map { it.isMe })
+        assertEquals("내 순위 1위 · 1일 연속 · 최장 1일", myStreakText(data.me))
+        // 지금 이어지고 있는 연속 참여가 없으면 me가 null로 옴
+        assertEquals("오늘 퀘스트를 완료하고 연속 참여를 시작해 보세요.", myStreakText(null))
     }
 }

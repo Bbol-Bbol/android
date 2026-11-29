@@ -21,6 +21,7 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,7 +64,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -86,6 +90,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.PhotoUploadResponse
+import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
@@ -156,6 +161,9 @@ data class MapUiState(
     val uploadingPhoto: Boolean = false,
     val photo: PhotoUploadResponse? = null, // 이 시트에서 방금 올린 사진
     val photoError: String? = null,
+    val showRecommended: Boolean = false, // 추천 장소 목록 시트를 띄움
+    val recommended: List<RecommendedPlace>? = null, // 추천 장소. 불러오는 중이거나 실패했으면 null
+    val recommendedError: String? = null,
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움 */
     fun withoutSheet() = copy(
@@ -243,6 +251,18 @@ class MapViewModel : ViewModel() {
                 .onFailure { e -> _ui.update { it.copy(error = e.message) } }
         }
     }
+
+    /** [오늘의 추천 퀘스트]를 누르면 부름. 시트를 바로 띄우고, (lat, lng)에서 가까운 순으로 추천 장소를 불러옴 */
+    fun loadRecommended(lat: Double, lng: Double) {
+        _ui.update { it.copy(showRecommended = true, recommended = null, recommendedError = null) }
+        viewModelScope.launch {
+            apiCall { Network.api.recommendedPlaces(lat, lng) }
+                .onSuccess { data -> _ui.update { it.copy(recommended = data.places) } }
+                .onFailure { e -> _ui.update { it.copy(recommendedError = e.message) } }
+        }
+    }
+
+    fun closeRecommended() = _ui.update { it.copy(showRecommended = false) }
 
     /** 지도를 moveTo로 옮긴 뒤 부름 */
     fun moved() = _ui.update { it.copy(moveTo = null) }
@@ -535,6 +555,20 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
             }
         }
 
+        // 추천 장소 목록을 엶. 내 위치를 아직 모르면 경복궁에서 가까운 순으로 받음
+        ExtendedFloatingActionButton(
+            onClick = {
+                val from = myLocation?.toLatLng() ?: JONGNO
+                vm.loadRecommended(from.latitude, from.longitude)
+            },
+            icon = { Icon(PawIcon, contentDescription = null, Modifier.size(20.dp)) },
+            text = { Text("오늘의 추천 퀘스트") },
+            // 아래 여백은 내 위치 버튼과 같게 (카카오 로고를 가리지 않게)
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 40.dp),
+            shape = CircleShape,
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+        )
+
         myLocation?.let { location ->
             FloatingActionButton(
                 onClick = { map?.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng())) },
@@ -560,6 +594,15 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
                 onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
                 onTakePhoto = ::takePhoto,
             )
+        }
+    }
+
+    if (ui.showRecommended) {
+        ModalBottomSheet(onDismissRequest = vm::closeRecommended) {
+            RecommendedSheet(ui, myLocation) { placeId ->
+                vm.closeRecommended()
+                vm.openPlace(placeId) // 랭킹에서 장소를 골랐을 때처럼 지도를 그 장소로 옮기고 상세를 엶
+            }
         }
     }
 
@@ -690,6 +733,66 @@ private fun PlaceSheet(name: String, ui: MapUiState, blocker: String?, onCheckIn
         }
     }
 }
+
+/** [오늘의 추천 퀘스트]를 누르면 뜨는 추천 장소 목록. 장소를 누르면 onPlaceClick에 그 장소의 id를 넘김 */
+@Composable
+private fun RecommendedSheet(ui: MapUiState, myLocation: Location?, onPlaceClick: (placeId: Long) -> Unit) {
+    val places = ui.recommended
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Text(
+            "오늘의 추천 퀘스트",
+            Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.headlineMedium,
+        )
+        when {
+            ui.recommendedError != null ->
+                Text(ui.recommendedError, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.error)
+            places == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            places.isEmpty() -> Text("추천할 장소가 아직 없어요.", Modifier.padding(horizontal = 24.dp))
+            else -> places.forEach { place ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onPlaceClick(place.placeId) }
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PawAvatar(MaterialTheme.colorScheme.tertiaryContainer, 40.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            place.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // 추천 이유는 서버가 준 문장 그대로
+                        Text(place.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            if (place.isCompleted) "인증 완료" else "${place.expectedPoint}점",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        // 내 위치를 알 때만 거리를 보여줌
+                        myLocation?.let {
+                            Text(
+                                distanceText(it.distanceTo(LatLng.from(place.lat, place.lng))),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 거리(m)를 화면에 보여줄 글자로. 1km부터는 km로 바꿈. 예: "350m", "1.2km" */
+internal fun distanceText(meters: Float): String =
+    if (meters < 1000) "${meters.toInt()}m" else "${"%.1f".format(meters / 1000)}km"
 
 /** 바텀시트의 점수 문구. 예: "첫 방문 300점 + 사진 보너스 50점", "재방문 150점" */
 internal fun pointText(detail: PlaceDetail): String = when {
