@@ -1,59 +1,58 @@
 package com.bbolbbol.app.ui.mypage
 
-import android.graphics.Bitmap // 사진 보기: 받은 사진을 담는 그림 객체
-import android.graphics.BitmapFactory // 사진 보기: 받은 바이트를 그림으로 바꿈
-import android.util.LruCache // 사진 보기: 한 번 받은 사진을 메모리에 잠깐 보관
-import androidx.compose.foundation.Image // 사진 보기
-import androidx.compose.foundation.background // 사진 보기: 썸네일 자리 회색 바탕, 전체 화면 검은 바탕
-import androidx.compose.foundation.clickable // 사진 보기: 썸네일 누르면 크게 보기
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box // 사진 보기
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size // 사진 보기: 썸네일 크기
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons // 사진 보기: 닫기(X) 아이콘
-import androidx.compose.material.icons.filled.Close // 사진 보기
-import androidx.compose.material3.CircularProgressIndicator // 사진 보기: 사진 받는 중 표시
-import androidx.compose.material3.Icon // 사진 보기
-import androidx.compose.material3.IconButton // 사진 보기
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState // 사진 보기: 사진을 비동기로 받아서 상태로
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip // 사진 보기: 썸네일 모서리 둥글게
-import androidx.compose.ui.graphics.Color // 사진 보기
-import androidx.compose.ui.graphics.asImageBitmap // 사진 보기: Bitmap → Compose 이미지
-import androidx.compose.ui.layout.ContentScale // 사진 보기: 썸네일은 꽉 채우기, 크게 보기는 다 보이게
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog // 사진 보기: 전체 화면 사진 창
-import androidx.compose.ui.window.DialogProperties // 사진 보기
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.bbolbbol.app.BuildConfig // 사진 보기: photoUrl이 상대 경로면 서버 주소를 앞에 붙임
+import com.bbolbbol.app.BuildConfig
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.apiCall
-import kotlinx.coroutines.Dispatchers // 사진 보기: 사진 다운로드는 IO 스레드에서
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext // 사진 보기
-import okhttp3.OkHttpClient // 사진 보기: Retrofit이 이미 쓰는 OkHttp로 사진을 받음 (라이브러리 추가 없음)
-import okhttp3.Request // 사진 보기
-
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 // =====================================================================================
 // 활동 일지 (마이페이지 "내 활동" 카드의 [전체 보기 >] → 이 화면)
 //
@@ -320,7 +319,7 @@ private fun RemotePhoto(
  * - 실패(인터넷 끊김, 404, 그림이 아닌 파일)하면 null
  */
 private object PhotoLoader {
-    private val client = OkHttpClient()
+    private val externalClient = OkHttpClient()
 
     /** 키 = "주소|크기". 최대 약 20MB까지 보관하고 넘치면 오래된 것부터 버림 */
     private val cache = object : LruCache<String, Bitmap>(20 * 1024 * 1024) {
@@ -332,12 +331,20 @@ private object PhotoLoader {
         cache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
-                val fullUrl = if (url.startsWith("http")) url
-                else BuildConfig.SERVER_URL.trimEnd('/') + "/" + url.trimStart('/')
-                val bytes = client.newCall(Request.Builder().url(fullUrl).build()).execute().use { res ->
-                    if (!res.isSuccessful) return@runCatching null
-                    res.body?.bytes()
-                } ?: return@runCatching null
+                val bytes = if (url.startsWith("http")) {
+                    // 외부 주소: 토큰 없이
+                    externalClient.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                        if (!res.isSuccessful) return@runCatching null
+                        res.body?.bytes()
+                    } ?: return@runCatching null
+                } else {
+                    // 우리 서버(/files/...): 로그인이 필요해서 토큰을 붙이는 Network.client로 받음 (만료되면 재발급도 해 줌)
+                    val fullUrl = BuildConfig.SERVER_URL.trimEnd('/') + "/" + url.trimStart('/')
+                    Network.client.newCall(Request.Builder().url(fullUrl).build()).execute().use { res ->
+                        if (!res.isSuccessful) return@runCatching null // 401, 404 등
+                        res.body?.bytes()
+                    } ?: return@runCatching null
+                }
                 decodeScaled(bytes, maxSide)
             }.getOrNull()
         }?.also { cache.put(key, it) }
