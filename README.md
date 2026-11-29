@@ -13,8 +13,10 @@
      ```
    - 카카오 로그인도 같은 키를 씁니다. 카카오 디벨로퍼스에서 제품 설정 > 카카오 로그인 > 사용 설정을 ON으로 해 두어야 합니다(꺼져 있으면 KOE004).
    - 로컬 서버(local 프로파일)는 실제 카카오 토큰을 받지 않고 가짜 토큰만 받습니다. 카카오 설정 없이 카카오 로그인을 테스트하려면 'local.properties'에 아래 줄을 추가하고 Gradle Sync 합니다. 디버그 빌드에서만 쓰입니다.
+     ```
       # 형식: DEV-KAKAO|카카오ID|이메일(비우면 이메일 없음)|카카오 닉네임
       KAKAO_DEV_TOKEN=DEV-KAKAO|1001|kakao1@example.com|bbolTester
+     ```
    - 카카오ID를 바꾸면 새 사용자로 가입됩니다. DEV-KAKAO-EXPIRED는 KAKAO401, DEV-KAKAO-DOWN은 KAKAO502를 확인할 때 씁니다. 실제 카카오로 테스트할 때는 이 줄을 지우거나 #으로 주석 처리하고, 서버도 local이 아닌 프로파일로 띄웁니다.
 
 3. 서버를 내 PC에서 띄웁니다 ([Bbol-Bbol/server](https://github.com/Bbol-Bbol/server) README 참고).
