@@ -26,6 +26,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.ui.login.StartScreen
 import com.bbolbbol.app.ui.login.LoginScreen
@@ -48,7 +49,7 @@ sealed interface Route {
     @Serializable data object Login : Route
     @Serializable data object SignUp : Route
     @Serializable data object ResetPassword : Route
-    @Serializable data object Onboarding : Route
+    @Serializable data class Onboarding(val suggestedNickname: String? = null) : Route
     @Serializable data object Map : Route
     @Serializable data object Ranking : Route
     @Serializable data object MyPage : Route
@@ -67,10 +68,18 @@ fun AppNavHost() {
     // null = 저장된 토큰을 아직 읽는 중 (아주 잠깐). 그동안은 빈 화면
     val loggedIn by TokenStore.isLoggedIn.collectAsStateWithLifecycle(initialValue = null)
     val isLoggedIn = loggedIn ?: return
+    val pending by TokenStore.onboardingPending.collectAsStateWithLifecycle(initialValue = null)
+    val onboardingPending = pending ?: return
 
     val nav = rememberNavController()
-    val start: Route = remember { if (isLoggedIn) Route.Map else Route.Start }
 
+    val start: Route = remember {
+        when {
+            !isLoggedIn -> Route.Start            // 로그인 안 함
+            onboardingPending -> Route.Onboarding() // 로그인은 했지만 온보딩을 끝내지 않음
+            else -> Route.Map                     // 로그인 + 온보딩 완료
+        }
+    }
     // 로그아웃하거나 refresh token이 만료돼서 토큰이 지워지면 시작 화면으로.
     // 로그아웃 상태에서 볼 수 있는 화면(시작, 로그인, 회원가입, 비밀번호 재설정)에 있으면 그대로 둠
     val loggedOutScreens = listOf(Route.Start::class, Route.Login::class, Route.SignUp::class, Route.ResetPassword::class)
@@ -116,9 +125,10 @@ fun AppNavHost() {
         NavHost(nav, startDestination = start, modifier = Modifier.padding(padding)) {
             composable<Route.Start> {
                 StartScreen(
-                    onKakaoLogin = { isNewUser ->
-                        // 이메일 로그인과 똑같이: 온보딩 전이면 온보딩, 아니면 지도. 뒤로가기로 시작 화면에 못 돌아오게 스택 비움
-                        nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding else Route.Map)
+                    onKakaoLogin = { isNewUser, suggestedNickname ->
+                        nav.navigateClearingBackStack(
+                            if (isNewUser) Route.Onboarding(suggestedNickname) else Route.Map,
+                        )
                     },
                     onSignUp = { nav.navigate(Route.SignUp) },
                     onLogin = { nav.navigate(Route.Login) },
@@ -126,7 +136,7 @@ fun AppNavHost() {
             }
             composable<Route.Login> {
                 LoginScreen(onLoggedIn = { isNewUser ->
-                    nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding else Route.Map)
+                    nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding() else Route.Map)
                 },
                     onForgotPassword = {nav.navigate(Route.ResetPassword)},
                     )
@@ -134,13 +144,17 @@ fun AppNavHost() {
             composable<Route.ResetPassword> {
                 ResetPasswordScreen(onBack = { nav.popBackStack() })
             }
-            composable<Route.Onboarding> {
-                OnboardingScreen(onDone = { nav.navigateClearingBackStack(Route.Map) })
+            composable<Route.Onboarding> { backStackEntry ->
+                val args = backStackEntry.toRoute<Route.Onboarding>()
+                OnboardingScreen(
+                    onDone = { nav.navigateClearingBackStack(Route.Map) },
+                    suggestedNickname = args.suggestedNickname,
+                )
             }
             composable<Route.SignUp>{
                 SignUpScreen(
                     onBack = { nav.popBackStack() },
-                    onSignedUp = { nav.navigateClearingBackStack(Route.Onboarding) },
+                    onSignedUp = { nav.navigateClearingBackStack(Route.Onboarding()) },
                 )
             }
             composable<Route.Map> {
