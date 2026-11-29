@@ -5,6 +5,7 @@ import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.data.RecommendedPlaceListResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -75,5 +76,17 @@ class PlaceDetailTest {
             "오늘은 이미 인증했어요. 내일 다시 인증할 수 있어요.",
             checkInBlocker(place.copy(isCompleted = true), coarse = true, fine = true, distance = 10f),
         )
+    }
+
+    @Test
+    fun recommendedPlacesAreReadAndDistanceIsShort() {
+        // 서버(local 프로파일)가 실제로 준 GET /places/recommendations 응답에서 장소 하나만 남김
+        val body = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"places":[{"placeId":23,"name":"국립현대미술관 서울관","category":"MUSEUM","lat":37.5791,"lng":126.9804,"distance":219,"radius":100,"notifyRadius":200,"rewardPoint":300,"expectedPoint":300,"isHot":true,"hotType":"CURATED","visitedBefore":false,"isCompleted":false,"reason":"뽈뽈이 고른 추천 장소, 아직 가보지 않았어요"}]}}"""
+        val place = Network.json.decodeFromString<ApiResponse<RecommendedPlaceListResponse>>(body).data!!.places.single()
+        assertEquals("뽈뽈이 고른 추천 장소, 아직 가보지 않았어요", place.reason)
+        assertEquals(300, place.expectedPoint)
+
+        assertEquals("219m", distanceText(219.6f))
+        assertEquals("1.2km", distanceText(1234f))
     }
 }

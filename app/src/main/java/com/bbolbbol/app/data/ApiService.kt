@@ -52,6 +52,21 @@ data class Place(
     val isCompleted: Boolean, // 오늘 이미 인증함
 )
 
+@Serializable
+data class RecommendedPlaceListResponse(val places: List<RecommendedPlace>)
+
+/** 추천 장소 하나. 서버는 주변 장소와 같은 필드를 더 주지만 지금 쓰는 것만 적음 */
+@Serializable
+data class RecommendedPlace(
+    val placeId: Long,
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    val expectedPoint: Int, // 지금 인증하면 받을 점수 (재방문이면 절반)
+    val isCompleted: Boolean, // 오늘 이미 인증함
+    val reason: String, // 추천 이유. 화면에 그대로 보여줌
+)
+
 /** 장소 상세(마커를 눌렀을 때 뜨는 바텀시트). 서버는 필드를 더 주지만 지금 쓰는 것만 적음 */
 @Serializable
 data class PlaceDetail(
@@ -123,6 +138,19 @@ data class UserRank(
     val point: Long, // 기간 동안 받은 포인트
     val completionCount: Long, // 기간 동안의 도착 인증 횟수
     val isMe: Boolean = false, // 목록에서 내 줄이면 true. me에는 이 필드가 오지 않음
+)
+
+/** 연속 참여 랭킹. me = 내 순위. 지금 이어지고 있는 연속 참여가 없으면 null */
+@Serializable
+data class StreakRankingResponse(val rankings: List<StreakRank>, val me: StreakRank? = null)
+
+@Serializable
+data class StreakRank(
+    val rank: Int, // 일수가 같으면 같은 순위
+    val nickname: String,
+    val streakDays: Int, // 지금 이어지고 있는 연속 참여 일수. 하루에 한 번이라도 인증하면 참여한 날
+    val isMe: Boolean = false, // 목록에서 내 줄이면 true. me에는 이 필드가 오지 않음
+    val longestStreakDays: Int = 0, // 내 최장 기록. me에만 옴
 )
 
 @Serializable
@@ -249,6 +277,10 @@ interface ApiService {
         @Query("radius") radius: Int,
     ): ApiResponse<PlaceListResponse>
 
+    /** 뽈뽈 추천 장소 5곳. 오늘 인증 안 한 곳 → 아직 안 가본 곳 → (lat, lng)에서 가까운 순 */
+    @GET("places/recommendations")
+    suspend fun recommendedPlaces(@Query("lat") lat: Double, @Query("lng") lng: Double): ApiResponse<RecommendedPlaceListResponse>
+
     /** 없는 장소면 PLACE404 */
     @GET("places/{placeId}")
     suspend fun place(@Path("placeId") placeId: Long): ApiResponse<PlaceDetail>
@@ -279,6 +311,10 @@ interface ApiService {
     /** 포인트 상위 50명과 내 순위. period = DAY(오늘), WEEK(이번 주), MONTH(이번 달) */
     @GET("rankings/users")
     suspend fun userRanking(@Query("period") period: String): ApiResponse<UserRankingResponse>
+
+    /** 지금 이어지고 있는 연속 참여 일수 상위 10명과 내 순위. 날짜는 한국 시간 기준 */
+    @GET("rankings/streaks")
+    suspend fun streakRanking(): ApiResponse<StreakRankingResponse>
 
     /** 도착 인증이 많은 장소 상위 10곳. period는 위와 같음 */
     @GET("rankings/places")
