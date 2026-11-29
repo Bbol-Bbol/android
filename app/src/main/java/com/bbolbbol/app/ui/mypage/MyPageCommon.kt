@@ -33,8 +33,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import com.bbolbbol.app.ui.theme.PillTabs
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.apiCall
@@ -79,6 +81,46 @@ internal val LABEL_COLUMN_WIDTH = 96.dp
 internal val CHEVRON_SIZE = 20.dp
 
 internal val FONT_CENTER_FIX = 3.dp
+
+// ---------------- 누르는 영역 넓히기 ----------------
+
+/**
+ * 글자 링크(TextLink, CardHeader의 "수정하기 >" / "전체 보기 >") 둘레에 더하는 누르는 여백.
+ * 글자 높이(약 20dp) + 위아래 14dp씩 = 약 48dp → Material 권장 최소 터치 크기(48dp)와 맞춤
+ */
+internal val TOUCH_EXTRA_H = 12.dp
+internal val TOUCH_EXTRA_V = 14.dp
+
+/**
+ * 눈에 보이는 위치와 줄 높이는 그대로 두고 "누르는 영역만" 바깥으로 넓힘.
+ *
+ * 쓰는 법 (순서가 중요):
+ *   Modifier
+ *       .expandTouchArea(h, v)   ① 바깥에는 원래 크기라고 알려 줌 → 줄 높이, 옆 칸 위치가 안 바뀜
+ *       .clip(...)               ② 눌렀을 때 물결(ripple)을 둥근 네모 안에만
+ *       .clickable(...)          ③ 이 안쪽(= 여백까지 포함한 큰 상자)이 전부 눌림
+ *       .padding(h, v)           ④ 글자 둘레에 여백 → 큰 상자를 만듦
+ *
+ * 그냥 padding + clickable만 쓰면 상자가 커진 만큼 줄 높이가 늘어나고 글자 위치가 밀려서
+ * 카드 높이·오른쪽 끝선이 바뀜. 그래서 ①에서 "큰 상자를 h, v만큼 왼쪽 위로 당겨 그리고,
+ * 바깥에는 여백을 뺀 원래 크기만 보고"함. 결과: 글자는 원래 자리, 누르는 상자만 사방으로 h, v씩 큼.
+ *
+ * 주의: 넓힌 영역이 카드(MyPageCard, 모서리를 clip함) 밖으로 나가면 그 부분은 안 눌림.
+ * 지금 쓰는 곳은 카드 가장자리에서 16dp 이상 떨어져 있어서 괜찮음
+ */
+internal fun Modifier.expandTouchArea(horizontal: Dp, vertical: Dp): Modifier = layout { measurable, constraints ->
+    val h = horizontal.roundToPx()
+    val v = vertical.roundToPx()
+    // 안쪽(④ padding까지 포함)은 여백만큼 더 크게 측정될 수 있게 한도를 늘려 줌
+    val placeable = measurable.measure(constraints.offset(horizontal = 2 * h, vertical = 2 * v))
+    // 바깥(부모 Row/Column)에는 여백을 뺀 원래 크기만 알려 줌
+    val width = (placeable.width - 2 * h).coerceAtLeast(0)
+    val height = (placeable.height - 2 * v).coerceAtLeast(0)
+    layout(width, height) {
+        // 큰 상자를 왼쪽 위로 h, v만큼 당겨 놓음 → 안의 글자는 원래 자리에 그려짐
+        placeable.place(-h, -v)
+    }
+}
 
 // ---------------- 글자 ----------------
 
@@ -163,8 +205,10 @@ internal fun CardHeader(
             if (action != null) {
                 Row(
                     modifier = Modifier
+                        .expandTouchArea(TOUCH_EXTRA_H, TOUCH_EXTRA_V)
                         .clip(MaterialTheme.shapes.small)
-                        .clickable(onClick = onAction),
+                        .clickable(onClick = onAction)
+                        .padding(horizontal = TOUCH_EXTRA_H, vertical = TOUCH_EXTRA_V),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OneLineText(
@@ -252,7 +296,10 @@ internal fun TextLink(text: String, enabled: Boolean = true, onClick: () -> Unit
         maxLines = 1,
         color = if (enabled) MaterialTheme.colorScheme.primary
         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f), // Material 비활성 글자 투명도
-        modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+        modifier = modifier
+            .expandTouchArea(TOUCH_EXTRA_H, TOUCH_EXTRA_V)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = TOUCH_EXTRA_H, vertical = TOUCH_EXTRA_V),
     )
 }
 
