@@ -34,6 +34,11 @@ import com.bbolbbol.app.ui.login.ResetPasswordScreen
 import com.bbolbbol.app.ui.login.SignUpScreen
 import com.bbolbbol.app.ui.map.MapScreen
 import com.bbolbbol.app.ui.mypage.MyPageScreen
+import com.bbolbbol.app.ui.mypage.ActivityLogScreen
+import com.bbolbbol.app.ui.mypage.SettingScreen
+import com.bbolbbol.app.ui.mypage.PointHistoryScreen
+import com.bbolbbol.app.ui.mypage.ProfileEditScreen
+import com.bbolbbol.app.ui.mypage.StatsScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
 import com.bbolbbol.app.ui.ranking.RankingScreen
 import com.bbolbbol.app.ui.theme.BbolSky
@@ -53,6 +58,11 @@ sealed interface Route {
     @Serializable data object Map : Route
     @Serializable data object Ranking : Route
     @Serializable data object MyPage : Route
+    @Serializable data object Setting : Route
+    @Serializable data object ProfileEdit : Route
+    @Serializable data object PointHistory : Route
+    @Serializable data object ActivityLog : Route
+    @Serializable data object Stats : Route
 }
 
 private data class Tab(val route: Route, val label: String, val icon: ImageVector)
@@ -166,7 +176,34 @@ fun AppNavHost() {
                     openTab(Route.Map)
                 })
             }
-            composable<Route.MyPage> { MyPageScreen() }
+            composable<Route.MyPage> {
+                MyPageScreen(
+                    onOpenPersonalInfo = { nav.navigate(Route.Setting) },
+                    onOpenPointHistory = { nav.navigate(Route.PointHistory) },
+                    onOpenProfileEdit = { nav.navigate(Route.ProfileEdit) },
+                    onOpenActivityLog = { nav.navigate(Route.ActivityLog) },
+                    onOpenStats = { nav.navigate(Route.Stats) },
+                )
+            }
+            composable<Route.Setting> {
+                SettingScreen(onBack = { nav.popBackStack() })
+            }
+            composable<Route.ProfileEdit> {
+                // 저장해도, 뒤로 가도 마이페이지로. 마이페이지는 돌아오면 새로 불러와서 바뀐 값이 보임
+                ProfileEditScreen(
+                    onBack = { nav.popBackStack() },
+                    onSaved = { nav.popBackStack() },
+                )
+            }
+            composable<Route.PointHistory> {
+                PointHistoryScreen(onBack = { nav.popBackStack() })
+            }
+            composable<Route.ActivityLog> {
+                ActivityLogScreen(onBack = { nav.popBackStack() })
+            }
+            composable<Route.Stats> {
+                StatsScreen(onBack = { nav.popBackStack() })
+            }
         }
     }
 }
