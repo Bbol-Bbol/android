@@ -68,8 +68,9 @@ class StartViewModel : ViewModel() {
      * 1) 카카오 SDK로 카카오 access token 받기 (KakaoLogin)
      * 2) 서버 POST /auth/kakao 로 보내서 우리 서버 토큰 받기 (처음이면 서버가 자동 가입시킴)
      * 3) TokenStore에 저장하고 isNewUser를 화면에 넘김 (true면 온보딩, false면 지도)
+     *    suggestedNickname(카카오 닉네임을 다듬은 추천값, 없으면 null)도 같이 넘겨서 온보딩 닉네임 칸에 미리 채움
      */
-    fun kakaoLogin(context: Context, onSuccess: (isNewUser: Boolean) -> Unit) {
+    fun kakaoLogin(context: Context, onSuccess: (isNewUser: Boolean, suggestedNickname: String?) -> Unit) {
         // 0) 인터넷 확인. 오프라인이면 카카오 로그인 창이 열렸다 닫히면서 "취소"로 처리돼 아무 문구도 안 뜨므로 먼저 막음
         if (!isOnline(context)) {
             _ui.update { it.copy(error = "인터넷 연결을 확인해 주세요.") }
@@ -95,7 +96,7 @@ class StartViewModel : ViewModel() {
                 .onSuccess {
                     // 3) 토큰 저장 → 이후 요청은 AuthInterceptor가 자동으로 토큰을 붙임
                     TokenStore.save(it.accessToken, it.refreshToken)
-                    onSuccess(it.isNewUser)
+                    onSuccess(it.isNewUser, it.suggestedNickname)
                 }
                 .onFailure(::handleError)
             _ui.update { it.copy(loading = false) }
@@ -115,12 +116,13 @@ class StartViewModel : ViewModel() {
 }
 
 /**
-* 시작 화면. 카카오로 시작하기 / 이메일로 회원가입 / 로그인하기
-* @param onKakaoLogin 카카오 로그인 성공 시 호출. isNewUser = true면 온보딩 전
-*/
+ * 시작 화면. 카카오로 시작하기 / 이메일로 회원가입 / 로그인하기
+ * @param onKakaoLogin 카카오 로그인 성공 시 호출. isNewUser = true면 온보딩 전,
+ *   suggestedNickname = 서버가 준 추천 닉네임(온보딩 닉네임 칸에 미리 채움, 없으면 null)
+ */
 @Composable
 fun StartScreen(
-    onKakaoLogin: (isNewUser: Boolean) -> Unit,
+    onKakaoLogin: (isNewUser: Boolean, suggestedNickname: String?) -> Unit,
     onSignUp: () -> Unit,
     onLogin: () -> Unit,
     vm: StartViewModel = viewModel(),
