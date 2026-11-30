@@ -215,7 +215,7 @@ fun StartScreen(
                 it,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(12.dp), // 지도 화면·마이페이지 알림과 같은 바깥 여백
+                    .padding(start = 12.dp, end = 12.dp, top = 68.dp, bottom = 12.dp), // 지도 화면·마이페이지 알림과 같은 바깥 여백
             )
         }
     }
