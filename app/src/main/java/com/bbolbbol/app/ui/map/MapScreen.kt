@@ -822,12 +822,14 @@ internal fun QuestRow(
 internal fun distanceText(meters: Float): String =
     if (meters < 1000) "${meters.toInt()}m" else "${"%.1f".format(meters / 1000)}km"
 
+/** 사진 보너스 점수. 인증 전에는 서버가 주지 않아서 명세에 적힌 값을 그대로 씀 (홈 화면도 같이 씀) */
+internal const val PHOTO_BONUS_POINT = 50
+
 /** 바텀시트의 점수 문구. 예: "첫 방문 300점 + 사진 보너스 50점", "재방문 150점" */
 internal fun pointText(detail: PlaceDetail): String = when {
     detail.isCompleted -> "오늘 인증 완료"
     detail.visitedBefore -> "재방문 ${detail.expectedPoint}점"
-    // 사진 보너스 점수는 서버가 주지 않아서 명세에 적힌 50점을 그대로 씀
-    else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 50점" else ""
+    else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 ${PHOTO_BONUS_POINT}점" else ""
 }
 
 /** [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null */
