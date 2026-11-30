@@ -96,6 +96,7 @@ import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.BbolPastels
+import com.bbolbbol.app.ui.theme.Celebration
 import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
@@ -158,6 +159,7 @@ data class MapUiState(
     val moveTo: Place? = null, // 지도를 이 장소로 옮겨야 함(랭킹에서 장소를 골랐을 때). 옮기고 나면 null
     val checkingIn: Boolean = false, // 도착 인증 요청 중
     val checkIn: CompletionResponse? = null, // 이 시트에서 방금 성공한 도착 인증
+    val celebrate: Boolean = false, // 방금 인증에 성공해서 축하 창(폭죽)을 띄움. 닫으면 false
     val checkInError: String? = null,
     // 사진을 올릴 수 있는 인증의 completionId(오늘 이 장소에서 한 인증 중 아직 사진이 없는 것). 없으면 null.
     // 방금 인증했으면 그 인증이고, 이미 인증해 둔 장소를 열었으면 활동 일지에서 찾음 (앱을 껐다 켜도 올릴 수 있게)
@@ -172,7 +174,7 @@ data class MapUiState(
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움 */
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
-        checkingIn = false, checkIn = null, checkInError = null,
+        checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
         photoFor = null, uploadingPhoto = false, photo = null, photoError = null,
     )
 }
@@ -305,6 +307,7 @@ class MapViewModel : ViewModel() {
                 marked.copy(
                     checkingIn = false,
                     checkIn = result.getOrNull(),
+                    celebrate = result.isSuccess,
                     checkInError = rejectMessage(result.exceptionOrNull()),
                     photoFor = result.getOrNull()?.completionId,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
@@ -314,6 +317,9 @@ class MapViewModel : ViewModel() {
             }
         }
     }
+
+    /** 축하 창을 닫음 */
+    fun celebrated() = _ui.update { it.copy(celebrate = false) }
 
     /**
      * 찍은 사진을 도착 인증에 올림. 실패해도 인증과 기본 점수는 이미 처리됐으므로 다시 시도할 수 있음.
@@ -599,6 +605,15 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
                 onTakePhoto = ::takePhoto,
             )
         }
+    }
+
+    // 방금 인증에 성공했으면 장소 시트 위에 축하 창(폭죽)
+    ui.checkIn?.takeIf { ui.celebrate }?.let { done ->
+        Celebration(
+            title = "퀘스트 달성!",
+            lines = listOf("${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요!"),
+            onDismiss = vm::celebrated,
+        )
     }
 
     if (ui.showRecommended) {

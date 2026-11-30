@@ -35,4 +35,14 @@ class HomeTest {
         assertNull(photoDeadline(item, now.plusHours(1))) // 마감이 지남
         assertNull(photoDeadline(item.copy(photoUrl = "/files/a.jpg"), now)) // 이미 올림
     }
+
+    @Test
+    fun achievementLevelGoesUpAtEachGoal() {
+        assertEquals(0, Achievement.POINT.level(999))
+        assertEquals(1, Achievement.POINT.level(1_000))
+        assertEquals("누적 3,000점 달성", Achievement.POINT.title(Achievement.POINT.level(4_999)))
+        // 등수는 낮을수록 좋음
+        assertEquals(0, Achievement.RANK.level(11))
+        assertEquals("주간 랭킹 3위 안에 진입", Achievement.RANK.title(Achievement.RANK.level(2)))
+    }
 }
