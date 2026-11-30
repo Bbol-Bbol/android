@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -35,6 +36,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.BbolPastels
+import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import kotlinx.coroutines.Job
 import com.bbolbbol.app.ui.theme.PawAvatar
 import kotlinx.coroutines.async
@@ -207,7 +209,7 @@ fun MyPageScreen(
                 it,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(12.dp), // 지도 화면 알림과 같은 바깥 여백
+                    .padding(start = 12.dp, end = 12.dp, top = 68.dp, bottom = 12.dp),
             )
         }
     }
@@ -226,6 +228,8 @@ private val SETTINGS_BUTTON_SIZE = 40.dp
  *     ↑ 사진, 닉네임, 톱니바퀴를 "한 Row"에 넣고 CenterVertically
  *       → 셋의 세로 가운데가 모두 사진의 가운데 선에 맞음
  *
+ * - ★ 닉네임과 톱니바퀴는 안쪽 Row로 한 덩어리로 묶고 offset으로 조금 위로 올림
+ *   (사진은 바깥 Row에 그대로 있어서 안 움직임. 눈으로 볼 때 사진보다 살짝 위에 있는 게 더 자연스러워서)
  * - 톱니바퀴는 닉네임 바로 옆에 붙음 (닉네임 칸은 weight(1f, fill = false))
  *   닉네임이 아주 길면 닉네임만 ...으로 줄고 톱니바퀴는 항상 보임
  */
@@ -246,28 +250,40 @@ private fun ProfileHeader(ui: MyPageUiState, onOpenPersonalInfo: () -> Unit) {
         PawAvatar(BbolPastels[0], PROFILE_PHOTO_SIZE)
         Spacer(Modifier.width(16.dp))
 
-        val noNickname = ui.nickname.isEmpty()
-        OneLineText(
-            when {
-                !noNickname -> ui.nickname
-                ui.loading -> "" // 불러오는 중에는 비워 둠 ("닉네임 없음"이 잠깐 깜빡이지 않게)
-                else -> "닉네임 없음"
-            },
-            style = nicknameStyle,
-            color = if (noNickname) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            // fill = false: 닉네임 글자 길이만큼만 차지해서 톱니바퀴가 닉네임 바로 옆에 붙음.
-            // 그래도 weight가 있어서 닉네임이 아주 길면 남는 폭 안에서 ...으로 줄고, 톱니바퀴는 화면 밖으로 안 밀려남
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Spacer(Modifier.width(4.dp)) // 닉네임과 톱니바퀴 사이 간격 (IconButton 자체 여백이 있어서 조금만)
-
-        IconButton(onClick = onOpenPersonalInfo, modifier = Modifier.size(SETTINGS_BUTTON_SIZE)) {
-            Icon(
-                Icons.Outlined.Settings,
-                contentDescription = "개인정보 관리",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp),
+        // ★ 닉네임 + 톱니바퀴 덩어리
+        // - weight(1f): 사진 옆에 남는 폭을 이 덩어리가 전부 받음
+        //   → 안쪽의 weight(1f, fill = false) 규칙(긴 닉네임은 ...으로 줄고 톱니바퀴는 항상 보임)이 그대로 작동
+        // - offset(y = 음수): 그리는 위치만 위로 옮김. 줄 높이와 사진 위치는 안 바뀜
+        //   더 올리려면 숫자를 키우면 됨 (-3.dp, -4.dp ...)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .offset(y = (-10).dp),
+            verticalAlignment = Alignment.CenterVertically, // 닉네임과 톱니바퀴끼리 같은 가운데 선
+        ) {
+            val noNickname = ui.nickname.isEmpty()
+            OneLineText(
+                when {
+                    !noNickname -> ui.nickname
+                    ui.loading -> "" // 불러오는 중에는 비워 둠 ("닉네임 없음"이 잠깐 깜빡이지 않게)
+                    else -> "닉네임 없음"
+                },
+                style = nicknameStyle,
+                color = if (noNickname) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                // fill = false: 닉네임 글자 길이만큼만 차지해서 톱니바퀴가 닉네임 바로 옆에 붙음.
+                // 그래도 weight가 있어서 닉네임이 아주 길면 남는 폭 안에서 ...으로 줄고, 톱니바퀴는 화면 밖으로 안 밀려남
+                modifier = Modifier.weight(1f, fill = false),
             )
+            Spacer(Modifier.width(4.dp)) // 닉네임과 톱니바퀴 사이 간격 (IconButton 자체 여백이 있어서 조금만)
+
+            IconButton(onClick = onOpenPersonalInfo, modifier = Modifier.size(SETTINGS_BUTTON_SIZE)) {
+                Icon(
+                    Icons.Outlined.Settings,
+                    contentDescription = "개인정보 관리",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 }
