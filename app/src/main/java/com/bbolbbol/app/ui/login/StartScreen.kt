@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -45,6 +46,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.PawMascot
+import com.bbolbbol.app.ui.mypage.FloatingErrorBanner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -165,24 +167,12 @@ fun StartScreen(
 
             // 마스코트가 아래 카드 위에 살짝 올라서 있게 겹침
             PawMascot(Modifier.size(170.dp).zIndex(1f).offset(y = 16.dp))
-            Surface(shape = MaterialTheme.shapes.extraLarge) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,) {
                 Column(
-                    Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp),
+                    Modifier.padding(start = 20.dp, end = 20.dp, top = 44.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    /**
-                     *  에러 문구 자리. 문구가 없어도 높이를 항상 차지함
-                     *  에러가 떴다 사라질 때 위의 "뽈뽈" 글자와 버튼이 움직이지 않게 함 (두 줄까지 들어가는 높이)
-                     */
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
-                        contentAlignment = Alignment.BottomStart, // 문구를 버튼 바로 위에 붙임
-                    ) {
-                        // USER4093이면 아래 "로그인하기"로 이메일 로그인 유도
-                        ui.error?.let {
-                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
                     Button(
                         enabled = !ui.loading,
                         onClick = { vm.kakaoLogin(context, onKakaoLogin) },
@@ -199,11 +189,36 @@ fun StartScreen(
                         Text("이메일로 회원가입", fontWeight = FontWeight.SemiBold)
                     }
 
-                    TextButton(onClick = onLogin, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("로그인하기", fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = onLogin,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .offset(y = (-12).dp)
+                    ) {
+                        Text("이미 계정이 있으신가요?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
+        }
+        /**
+         * 에러 알림 (예: "인터넷 연결을 확인해 주세요.", "카카오 로그인에 실패했어요...")
+         *   - 예전에는 카드 안에 문구 칸(40dp)을 항상 비워 뒀는데, 지도 탭·마이페이지처럼 화면 위에 떠 있는 알림으로 바꿈
+         *   - MyPageCommon.kt의 FloatingErrorBanner를 그대로 씀 → 모양(알약)·색(연한 빨강)·글자 크기가 다른 화면과 같음
+         *   - Column 밖, Box 안에서 TopCenter에 겹쳐 놓았기 때문에 알림이 생기고 사라져도 "뽈뽈" 글자와 버튼이 움직이지 않음
+         *   - statusBarsPadding(): 이 화면은 하늘 배경이 상태바까지 칠해져 있어서, 알림이 시계·배터리 아이콘과 겹치지 않게 내림
+         *   - 알림은 다음에 [카카오로 시작하기]를 누를 때 kakaoLogin()이 error = null로 지움
+         *   - USER4093(이미 이메일로 가입)이면 알림을 보고 아래 "로그인하기"로 이메일 로그인하면 됨
+         */
+        ui.error?.let {
+            FloatingErrorBanner(
+                it,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(12.dp), // 지도 화면·마이페이지 알림과 같은 바깥 여백
+            )
         }
     }
 }

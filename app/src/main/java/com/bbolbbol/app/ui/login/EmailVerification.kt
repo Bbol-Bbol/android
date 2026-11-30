@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.bbolbbol.app.ui.theme.PillTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -161,7 +161,7 @@ internal fun EmailInputSection(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    OutlinedTextField(
+    PillTextField(
         value = email,
         onValueChange = onEmailChange,
         label = { Text("이메일") },
@@ -206,7 +206,7 @@ internal fun EmailCodeSection(
     )
     if (verified) return
 
-    OutlinedTextField(
+    PillTextField(
         value = code,
         onValueChange = onCodeChange,
         label = { Text("인증 코드 ${EMAIL_CODE_LENGTH}자리") },
