@@ -85,6 +85,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bbolbbol.app.AppIcon
 import com.bbolbbol.app.BuildConfig
 import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.CompletionRequest
@@ -297,6 +298,7 @@ class MapViewModel : ViewModel() {
                 )
                 apiCall { Network.api.complete(placeId, body) }
             }
+            if (result.isSuccess) AppIcon.onProgress() // 아이콘의 발바닥이 다시 기운을 차림
             _ui.update { ui ->
                 // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
                 val marked = if (result.isFailure) ui else ui.copy(
