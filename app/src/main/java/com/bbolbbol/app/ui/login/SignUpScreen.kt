@@ -366,7 +366,6 @@ private fun AccountSection(ui: SignupUiState, vm: SignupViewModel, onSignedUp: (
             onClick = vm::checkNickname,
             enabled = !ui.checkingNickname && ui.isNicknameFormatValid && !ui.isNicknameChecked,
             modifier = Modifier
-                .padding(top = 8.dp) // 텍스트 필드 라벨 자리만큼 내려서 입력칸과 높이를 맞춤
                 .height(56.dp),
         ) {
             Text(if (ui.checkingNickname) "확인 중" else "중복 확인")
