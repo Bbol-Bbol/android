@@ -1,0 +1,6 @@
+<resources>
+    <!-- Android 12부터 앱을 켤 때 런처 아이콘이 잠깐 보이는 화면. 바탕을 아이콘의 하늘색에 맞춤 -->
+    <style name="Theme.BbolBbol" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/icon_bg</item>
+    </style>
+</resources>

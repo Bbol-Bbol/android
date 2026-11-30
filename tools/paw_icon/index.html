@@ -1,0 +1,318 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>뽈뽈 발바닥 3D</title>
+<!-- 발바닥 캐릭터 3D 렌더러 (WebGL2 레이마칭). ?pose=0..4 | all, &s=한 장 크기(px), &ss=몇 배로 크게 그려 줄일지, &mask=1
+     몸 = 타원체들을 부드럽게 합친 덩어리, 털 = 겉에 두른 층을 광선이 지나가며 가는 가닥의 밀도를 쌓음.
+     크게(ss배) 그린 뒤 줄이면서 은은한 빛 번짐을 더함 -->
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}pre{color:#f66;font:14px monospace;white-space:pre-wrap;margin:8px}</style>
+<canvas id="c"></canvas><pre id="log"></pre>
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+out vec4 fragColor;
+uniform float uSize;
+uniform vec3 uC[14];   // 타원체 중심. 0 손바닥, 1~4 발가락, 5~6 발, 7~10 발가락 젤리, 11~13 큰 젤리
+uniform mat3 uM[14];   // 월드 → 타원체 좌표 회전
+uniform vec3 uR[14];   // 반지름
+uniform vec3 uBgTop;
+uniform vec3 uBgBot;
+
+const float G = -1.08;      // 바닥 높이
+const float FUR = 0.18;     // 털 길이
+const float STEP = 0.008;   // 털 층 안에서 한 걸음
+const vec3 L1 = normalize(vec3(-0.50, 0.78, 0.62));   // 주 조명 (왼쪽 위 앞)
+const vec3 L2 = normalize(vec3(0.75, 0.15, 0.55));    // 보조 조명 (오른쪽)
+const vec3 KEY = vec3(1.00, 0.96, 0.90)*0.58;
+const vec3 FILL = vec3(0.80, 0.86, 1.00)*0.14;
+const vec3 AMB_SKY = vec3(0.90, 0.93, 1.00)*0.46;
+const vec3 AMB_GND = vec3(0.97, 0.95, 1.00)*0.36;
+
+float hash3(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x + p.y + p.z)); }
+float noise(vec3 x){
+  vec3 i = floor(x), f = fract(x); f = f*f*(3.0 - 2.0*f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x), mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x), mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float hash2(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)))*43758.5453); }
+
+float ell(vec3 p, int i){
+  vec3 q = uM[i]*(p - uC[i]); vec3 r = uR[i];
+  float k0 = length(q/r), k1 = max(length(q/(r*r)), 1e-4);
+  return k0*(k0 - 1.0)/k1;
+}
+float smin(float a, float b, float k){ float h = clamp(0.5 + 0.5*(b - a)/k, 0.0, 1.0); return mix(b, a, h) - k*h*(1.0 - h); }
+
+float mapCore(vec3 p){   // 털 밑의 몸
+  float d = ell(p, 0);
+  for (int i = 1; i < 5; i++) d = smin(d, ell(p, i), 0.10);
+  d = smin(d, ell(p, 5), 0.08);
+  d = smin(d, ell(p, 6), 0.08);
+  return d;
+}
+float mapBean(vec3 p){   // 젤리. 큰 젤리는 세 덩이를 매끈하게 합침
+  float d = min(min(ell(p, 7), ell(p, 8)), min(ell(p, 9), ell(p, 10)));
+  float pd = smin(smin(ell(p, 11), ell(p, 12), 0.22), ell(p, 13), 0.22);
+  return min(d, pd);
+}
+float mapSolid(vec3 p, float infl){ return min(mapCore(p) - infl, mapBean(p)); }
+
+vec3 nCore(vec3 p, float d){
+  const float e = 0.004;
+  return normalize(vec3(mapCore(p + vec3(e,0,0)), mapCore(p + vec3(0,e,0)), mapCore(p + vec3(0,0,e))) - d);
+}
+vec3 nBean(vec3 p){
+  const vec2 e = vec2(0.002, 0.0);
+  return normalize(vec3(mapBean(p + e.xyy) - mapBean(p - e.xyy), mapBean(p + e.yxy) - mapBean(p - e.yxy), mapBean(p + e.yyx) - mapBean(p - e.yyx)));
+}
+float shadow(vec3 ro, vec3 rd, float k, float infl){
+  float res = 1.0, t = 0.04;
+  for (int i = 0; i < 40; i++){
+    float h = mapSolid(ro + rd*t, infl);
+    res = min(res, k*h/t);
+    t += clamp(h, 0.02, 0.30);
+    if (res < 0.005 || t > 6.0) break;
+  }
+  return clamp(res, 0.0, 1.0);
+}
+float calcAO(vec3 p, vec3 n){
+  float o = 0.0, s = 1.0;
+  for (int i = 1; i <= 5; i++){ float h = 0.07*float(i); o += (h - mapSolid(p + n*h, FUR*0.45))*s; s *= 0.72; }
+  return clamp(1.0 - 1.6*o, 0.0, 1.0);
+}
+vec3 ambient(vec3 n){ return mix(AMB_GND, AMB_SKY, 0.5 + 0.5*n.y); }
+
+// q = 털이 난 자리(몸 표면), h = 털 안에서의 높이 0(뿌리)~1(끝). 아주 가는 가닥이 끝으로 갈수록 성겨지고, 자리마다 다른 쪽으로 누움
+float furDensity(vec3 q, float h){
+  vec3 lean = vec3(noise(q*6.0 + 11.0), noise(q*6.0 + 23.0), noise(q*6.0 + 37.0)) - 0.5;
+  vec3 w = q + (vec3(0.0, 0.05, 0.0) + lean*0.16)*h*h;
+  float n = 0.6*noise(w*72.0) + 0.4*noise(w*160.0);
+  float thr = mix(0.14, 0.78, h);
+  return smoothstep(thr, thr + 0.10, n);
+}
+vec3 furShade(vec3 n, float h, vec3 rd, float sh, float occ, float tint){
+  vec3 alb = mix(vec3(0.90, 0.92, 1.0), vec3(1.0, 0.995, 0.985), smoothstep(0.0, 0.6, h))*tint;
+  float wrap = clamp((dot(n, L1) + 0.55)/1.55, 0.0, 1.0);
+  vec3 c = alb*(KEY*wrap*mix(0.40, 1.0, sh)*mix(0.62, 1.0, h)   // 털 속으로는 빛이 덜 듦
+              + FILL*clamp((dot(n, L2) + 0.5)/1.5, 0.0, 1.0)
+              + ambient(n)*mix(vec3(0.70, 0.76, 0.98), vec3(1.0), occ)*mix(0.80, 1.0, h));
+  float rim = pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 2.5);     // 가장자리로 비쳐 나오는 빛
+  return c + rim*vec3(0.20, 0.21, 0.24)*(0.3 + 0.7*occ);
+}
+// 젤리: 파스텔 분홍, 속으로 빛이 번지고, 큰 조명 상자가 부드럽게 비침
+vec3 beanShade(vec3 p, vec3 rd){
+  vec3 n = nBean(p);
+  float occ = smoothstep(0.0, FUR*0.9, mapCore(p));   // 털에 파묻힌 가장자리
+  float sh = shadow(p + n*0.02, L1, 8.0, FUR*0.15);
+  vec3 alb = vec3(0.93, 0.42, 0.55);
+  float wrap = clamp((dot(n, L1) + 0.7)/1.7, 0.0, 1.0);
+  vec3 c = alb*(KEY*wrap*mix(0.55, 1.0, sh) + FILL*clamp((dot(n, L2) + 0.5)/1.5, 0.0, 1.0) + ambient(n)*mix(0.60, 1.0, occ));
+  c += vec3(0.80, 0.20, 0.32)*0.09*(1.0 - wrap);                       // 그늘이 회색이 아니라 진한 분홍
+  c *= mix(vec3(0.84, 0.60, 0.70), vec3(1.0), mix(0.30, 1.0, occ));    // 털과 닿는 곳
+  vec3 r = reflect(rd, n);
+  float fres = 0.04 + 0.96*pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 5.0);
+  float box = smoothstep(0.80, 0.97, dot(r, normalize(vec3(-0.55, 0.75, 0.45))));
+  float core = smoothstep(0.975, 0.995, dot(r, normalize(vec3(-0.55, 0.75, 0.45))));
+  float box2 = smoothstep(0.90, 0.99, dot(r, normalize(vec3(0.70, 0.30, 0.50))));
+  vec3 env = mix(vec3(0.80, 0.84, 0.95), vec3(0.92, 0.95, 1.0), 0.5 + 0.5*r.y)*0.6;
+  c += fres*(env + vec3(1.0, 0.98, 0.96)*(box*5.0 + core*9.0 + box2*2.0)*mix(0.35, 1.0, sh))*mix(0.40, 1.0, occ);
+  return c;
+}
+vec3 groundShade(vec3 p, vec3 bgc){
+  float sh = shadow(p + vec3(0.0, 0.02, 0.0), L1, 4.5, FUR*0.45);
+  float o = calcAO(p, vec3(0.0, 1.0, 0.0));
+  return bgc*mix(vec3(0.60, 0.67, 0.93), vec3(1.0), mix(0.55, 1.0, sh)*mix(0.60, 1.0, o));
+}
+
+void main(){
+  vec2 fc = gl_FragCoord.xy;
+  vec2 uv = fc/uSize;
+  vec3 bgc = mix(pow(uBgBot, vec3(2.2)), pow(uBgTop, vec3(2.2)), smoothstep(0.05, 0.95, uv.y));
+  bgc += (1.0 - smoothstep(0.0, 0.55, length(uv - vec2(0.5))))*0.06;
+
+  float az = radians(-20.0), el = radians(11.0), tf = tan(radians(11.0));
+  vec3 ta = vec3(0.0, 0.36, 0.0);
+  float dist = 2.7/tf;   // 화면 세로 절반 = 2.7
+  vec3 ro = ta + dist*vec3(sin(az)*cos(el), sin(el), cos(az)*cos(el));
+  vec3 ww = normalize(ta - ro), uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0))), vv = cross(uu, ww);
+  vec2 ndc = uv*2.0 - 1.0;
+  vec3 rd = normalize(ww + (ndc.x*uu + ndc.y*vv)*tf);
+
+  float tG = rd.y < -1e-4 ? (G - ro.y)/rd.y : 1e9;
+  float t = dist - 3.2, tmax = dist + 3.2;
+  vec3 acc = vec3(0.0); float a = 0.0;
+  vec3 behind = bgc;
+  float sh = -1.0, occ = 1.0;
+  float jit = hash2(fc);
+  for (int i = 0; i < 420; i++){
+    if (t >= tG || t > tmax){ if (tG < 1e8) behind = groundShade(ro + rd*tG, bgc); break; }
+    vec3 p = ro + rd*t;
+    float db = mapBean(p);
+    if (db < 0.0015){ behind = beanShade(p, rd); break; }
+    float dc = mapCore(p);
+    if (dc < FUR){
+      vec3 n = nCore(p, dc);
+      vec3 q = p - n*dc;
+      if (sh < 0.0){ vec3 top = q + n*FUR; sh = shadow(top, L1, 8.0, FUR*0.45); occ = calcAO(top, n); t += jit*STEP; }
+      if (dc < 0.003){ behind = furShade(n, 0.0, rd, sh, occ, 1.0); break; }
+      float h = dc/(FUR*(0.86 + 0.26*noise(q*9.0)));   // 털 길이가 자리마다 조금씩 다름
+      float dens = h > 1.0 ? 0.0 : furDensity(q, h)*smoothstep(0.0, 0.02, mapBean(q));   // 젤리 밑에서는 털이 안 남
+      if (dens > 0.002){
+        float al = 1.0 - exp(-dens*STEP*130.0);
+        acc += (1.0 - a)*al*furShade(n, h, rd, sh, occ, 0.96 + 0.04*noise(q*90.0));
+        a += (1.0 - a)*al;
+        if (a > 0.985) break;
+      }
+      t += min(STEP, max(db, 0.002));
+    } else {
+      sh = -1.0;
+      t += max(min(dc - FUR, db)*0.9, 0.004);
+    }
+  }
+  fragColor = vec4(acc + (1.0 - a)*behind, 1.0);
+}
+</script>
+<script id="post" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+out vec4 fragColor;
+uniform sampler2D uTex;
+uniform vec2 uOrigin;
+uniform float uSize;
+uniform float uLod;    // log2(ss)
+uniform float uMask;   // 1이면 런처에 보이는 원 바깥을 어둡게 (확인용)
+void main(){
+  vec2 uv = (gl_FragCoord.xy - uOrigin)/uSize;
+  vec3 c = textureLod(uTex, uv, uLod).rgb;
+  vec3 glow = textureLod(uTex, uv, uLod + 2.5).rgb*0.6 + textureLod(uTex, uv, uLod + 4.0).rgb*0.4;
+  c = mix(c, 1.0 - (1.0 - min(c, 1.0))*(1.0 - min(glow, 1.0)), 0.16);   // 은은한 빛 번짐
+  c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453) - 0.5)/255.0;
+  if (uMask > 0.5 && length(uv - 0.5) > 1.0/3.0) c *= 0.45;
+  fragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0/2.2)), 1.0);
+}
+</script>
+<script>
+const q = new URLSearchParams(location.search);
+const S = +(q.get('s') || 512), SS = +(q.get('ss') || 4), W = S*SS;
+const which = q.get('pose') ?? 'all';
+const G = -1.08, D = Math.PI/180;
+const mul = (A, B) => A.map(r => [0, 1, 2].map(j => r[0]*B[0][j] + r[1]*B[1][j] + r[2]*B[2][j]));
+const app = (A, v) => A.map(r => r[0]*v[0] + r[1]*v[1] + r[2]*v[2]);
+const add = (a, b) => a.map((x, i) => x + b[i]);
+const sub = (a, b) => a.map((x, i) => x - b[i]);
+const Rz = a => { const c = Math.cos(a*D), s = Math.sin(a*D); return [[c, -s, 0], [s, c, 0], [0, 0, 1]]; };
+const Rx = a => { const c = Math.cos(a*D), s = Math.sin(a*D); return [[1, 0, 0], [0, c, -s], [0, s, c]]; };
+const Ry = a => { const c = Math.cos(a*D), s = Math.sin(a*D); return [[c, 0, s], [0, 1, 0], [-s, 0, c]]; };
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)/255);
+
+// 기본 몸 (손바닥 중심이 원점, +y 위, +z 앞)
+// 발가락: 왼쪽 바깥, 왼쪽 안, 오른쪽 안, 오른쪽 바깥. s = 좌우, d = 손바닥 중심에서 거리, r = 반지름
+const TOES = [{s: -1, d: 1.01, r: [0.40, 0.42, 0.44]}, {s: -1, d: 1.09, r: [0.44, 0.48, 0.46]},
+              {s: 1, d: 1.09, r: [0.44, 0.48, 0.46]}, {s: 1, d: 1.01, r: [0.40, 0.42, 0.44]}];
+const TOE_ANGLES = [34, 72, 72, 34];   // 발가락 자리 (도, 수평 0 · 위 90). 동작이 바뀌어도 서로 붙어 있게 거의 그대로 둠
+const PADS = [{p: [0, 0.14, 0.56], r: [0.36, 0.32, 0.27]}, {p: [-0.27, -0.14, 0.56], r: [0.33, 0.30, 0.27]}, {p: [0.27, -0.14, 0.56], r: [0.33, 0.30, 0.27]}];
+const FEET = [[-0.42, -0.80, 0.10, 0], [0.42, -0.80, 0.10, 0]];
+
+// 몸동작. rot = 옆으로 기울기(도, -는 오른쪽), pitch = 앞(+)뒤(-)로 기울기, nod = 발가락 쪽이 앞으로 숙는 각도,
+// sx·sy = 찌그러짐, lift = 뜬 높이, feet = [x, y, z, 기울기] (feetFollow면 몸을 따라 돎)
+const POSES = [
+  {name: '기운 넘침', lift: 0.34, rot: 10, pitch: -6, sx: 0.96, sy: 1.05, toes: [38, 74, 74, 38], feetFollow: true,
+   feet: [[-0.58, -0.66, 0.10, -35], [0.52, -0.74, 0.14, 25]], bg: ['#8FBBFF', '#E2EDFF']},
+  {name: '평소', rot: -2, bg: ['#96BEFA', '#E2ECFD']},
+  {name: '기운 빠짐', rot: -14, pitch: 8, sy: 0.95, nod: 6, feet: [[-0.62, -0.80, 0.10, -6], [0.22, -0.80, 0.12, 0]], bg: ['#A3BFEC', '#E0E7F6']},
+  {name: '지침', rot: -32, pitch: 12, sy: 0.88, nod: 10, feet: [[-0.86, -0.70, 0.15, -28], [-0.02, -0.86, 0.20, 0]], bg: ['#AEBBD6', '#DDE2EC']},
+  {name: '쓰러짐', rot: -84, pitch: -30, sx: 0.92, feetFollow: true,
+   feet: [[-0.40, -0.82, 0.10, -10], [0.50, -0.74, 0.12, 30]], bg: ['#B2B7C6', '#DBDEE6']},
+];
+
+function build(P){
+  const R0 = mul(Ry(P.yaw || 0), mul(Rx(P.pitch || 0), Rz(P.rot || 0)));
+  const sx = P.sx || 1, sy = P.sy || 1;
+  const fur = [{c: [0, 0, 0], R: R0, r: [0.92*sx, 0.82*sy, 0.70]}], beans = [];
+  const Rt = Rx(P.nod || 0), piv = [0, 0.15*sy, 0];
+  TOES.forEach((t, i) => {
+    const a = (P.toes || TOE_ANGLES)[i];
+    const tp = add(piv, app(Rt, sub([t.s*Math.cos(a*D)*t.d*sx, Math.sin(a*D)*t.d*sy, 0.10], piv)));
+    const R = mul(R0, mul(Rt, Rz(t.s*(a - 90)*0.4))), c = app(R0, tp);   // 젤리의 긴 쪽이 바깥을 향하게
+    fur.push({c, R, r: t.r});
+    beans.push({c: add(c, app(R, [0, 0, 0.34])), R, r: [0.25, 0.30, 0.24]});
+  });
+  const Rf = P.feetFollow ? R0 : Ry(P.yaw || 0);
+  (P.feet || FEET).forEach(f => fur.push({c: app(Rf, [f[0], f[1]*sy, f[2]]), R: mul(Rf, Rz(f[3])), r: [0.30, 0.21, 0.33]}));
+  PADS.forEach(d => beans.push({c: app(R0, [d.p[0]*sx, d.p[1]*sy, d.p[2]]), R: R0, r: [d.r[0]*sx, d.r[1]*sy, d.r[2]]}));
+  // 가장 낮은 곳이 바닥에 닿게, 가로는 가운데로
+  let lo = 1e9, x0 = 1e9, x1 = -1e9;
+  fur.forEach(o => {
+    const ext = k => Math.hypot(o.R[k][0]*o.r[0], o.R[k][1]*o.r[1], o.R[k][2]*o.r[2]);
+    lo = Math.min(lo, o.c[1] - ext(1)); x0 = Math.min(x0, o.c[0] - ext(0)); x1 = Math.max(x1, o.c[0] + ext(0));
+  });
+  const d = [-(x0 + x1)/2 + (P.x || 0), G + 0.05 - lo + (P.lift || 0), 0];
+  return fur.concat(beans).map(o => ({...o, c: add(o.c, d)}));
+}
+
+const log = m => { document.getElementById('log').textContent += m + '\n'; };
+try {
+  const list = which === 'all' ? POSES.map((_, i) => i) : [+which];
+  const cv = document.getElementById('c');
+  cv.width = S*list.length; cv.height = S;
+  const gl = cv.getContext('webgl2', {antialias: false, preserveDrawingBuffer: true});
+  if (!gl) throw new Error('WebGL2 없음');
+  if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('EXT_color_buffer_float 없음');
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const program = id => {
+    const pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, '#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0.0,1.0);}'));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, document.getElementById(id).textContent));
+    gl.bindAttribLocation(pr, 0, 'a');
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    return pr;
+  };
+  const scene = program('fs'), post = program('post');
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  // 크게 그려 둘 곳 (W x W)
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(W)) + 1, gl.RGBA16F, W, W);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('FBO 실패');
+  gl.enable(gl.SCISSOR_TEST);
+  const T = 256;
+  list.forEach((pi, k) => {
+    const parts = build(POSES[pi]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.useProgram(scene);
+    const U = n => gl.getUniformLocation(scene, n);
+    gl.uniform3fv(U('uC'), parts.flatMap(o => o.c));
+    gl.uniform3fv(U('uR'), parts.flatMap(o => o.r));
+    gl.uniformMatrix3fv(U('uM'), false, parts.flatMap(o => o.R.flat()));   // 열 우선으로 읽히므로 R의 전치(월드→로컬)가 됨
+    gl.uniform3fv(U('uBgTop'), hex(POSES[pi].bg[0]));
+    gl.uniform3fv(U('uBgBot'), hex(POSES[pi].bg[1]));
+    gl.uniform1f(U('uSize'), W);
+    gl.viewport(0, 0, W, W);
+    for (let y = 0; y < W; y += T) for (let x = 0; x < W; x += T) {   // 한 번에 오래 걸리지 않게 조각내어 그림
+      gl.scissor(x, y, T, T); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.finish();
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.useProgram(post);
+    const V = n => gl.getUniformLocation(post, n);
+    gl.uniform1i(V('uTex'), 0);
+    gl.uniform2f(V('uOrigin'), k*S, 0); gl.uniform1f(V('uSize'), S);
+    gl.uniform1f(V('uLod'), Math.log2(SS)); gl.uniform1f(V('uMask'), q.get('mask') ? 1 : 0);
+    gl.viewport(k*S, 0, S, S); gl.scissor(k*S, 0, S, S);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  });
+  gl.finish();
+  document.title = 'done';
+} catch (e) { log(String(e.message || e)); document.title = 'error'; }
+</script>
