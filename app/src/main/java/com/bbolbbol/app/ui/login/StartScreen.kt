@@ -44,7 +44,7 @@ import com.bbolbbol.app.data.KakaoLoginRequest
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
-import com.bbolbbol.app.ui.mypage.FloatingErrorBanner
+import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PawMascot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
