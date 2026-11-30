@@ -124,7 +124,7 @@ class StartViewModel : ViewModel() {
 }
 
 /**
- * 시작 화면. 카카오로 시작하기 / 이메일로 회원가입 / 로그인하기
+ * 시작 화면. 카카오로 시작하기 / 이메일로 회원가입 / 이미 계정이 있으신가요? 로그인하기
  * @param onKakaoLogin 카카오 로그인 성공 시 호출. isNewUser = true면 온보딩 전,
  *   suggestedNickname = 서버가 준 추천 닉네임(온보딩 닉네임 칸에 미리 채움, 없으면 null)
  */
@@ -194,7 +194,7 @@ fun StartScreen(
                             .align(Alignment.CenterHorizontally)
                             .offset(y = (-12).dp)
                     ) {
-                        Text("이미 계정이 있으신가요?",
+                        Text("이미 계정이 있으신가요? 로그인하기",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.SemiBold)
@@ -207,16 +207,14 @@ fun StartScreen(
          *   - 예전에는 카드 안에 문구 칸(40dp)을 항상 비워 뒀는데, 지도 탭·마이페이지처럼 화면 위에 떠 있는 알림으로 바꿈
          *   - MyPageCommon.kt의 FloatingErrorBanner를 그대로 씀 → 모양(알약)·색(연한 빨강)·글자 크기가 다른 화면과 같음
          *   - Column 밖, Box 안에서 TopCenter에 겹쳐 놓았기 때문에 알림이 생기고 사라져도 "뽈뽈" 글자와 버튼이 움직이지 않음
-         *   - statusBarsPadding(): 이 화면은 하늘 배경이 상태바까지 칠해져 있어서, 알림이 시계·배터리 아이콘과 겹치지 않게 내림
          *   - 알림은 다음에 [카카오로 시작하기]를 누를 때 kakaoLogin()이 error = null로 지움
-         *   - USER4093(이미 이메일로 가입)이면 알림을 보고 아래 "로그인하기"로 이메일 로그인하면 됨
+         *   - USER4093(이미 이메일로 가입)이면 알림을 보고 아래 "이미 계정이 있으신가요? 로그인하기"로 이메일 로그인하면 됨
          */
         ui.error?.let {
             FloatingErrorBanner(
                 it,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
                     .padding(12.dp), // 지도 화면·마이페이지 알림과 같은 바깥 여백
             )
         }

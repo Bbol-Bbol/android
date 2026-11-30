@@ -54,7 +54,7 @@ fun PillTextField(
         keyboardOptions = keyboardOptions,
         shape = CircleShape, // 알약 모양 ([이메일로 회원가입] 버튼과 같음)
         colors = TextFieldDefaults.colors(
-            // 바탕색: [이메일로 회원가입] 버튼과 같은 연보라
+            // 바탕색: 흰색
             focusedContainerColor = colors.surfaceContainer,
             unfocusedContainerColor = colors.surfaceContainer,
             disabledContainerColor = colors.surfaceContainer.copy(alpha = 0.5f), // 잠긴 칸은 흐리게
