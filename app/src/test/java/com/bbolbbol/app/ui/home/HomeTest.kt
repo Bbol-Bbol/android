@@ -2,7 +2,9 @@ package com.bbolbbol.app.ui.home
 
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.RecommendedPlace
+import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HomeTest {
@@ -23,5 +25,24 @@ class HomeTest {
             ),
             homeQuests(recommended, done),
         )
+    }
+
+    @Test
+    fun photoDeadlineIsOneHourAfterCheckIn() {
+        val item = CompletionLogItem(completionId = 9, placeId = 1, completedAt = "2026-11-29T20:30:12")
+        val now = LocalDateTime.parse("2026-11-29T21:00:00")
+        assertEquals("21:30", photoDeadline(item, now))
+        assertNull(photoDeadline(item, now.plusHours(1))) // 마감이 지남
+        assertNull(photoDeadline(item.copy(photoUrl = "/files/a.jpg"), now)) // 이미 올림
+    }
+
+    @Test
+    fun achievementLevelGoesUpAtEachGoal() {
+        assertEquals(0, Achievement.POINT.level(999))
+        assertEquals(1, Achievement.POINT.level(1_000))
+        assertEquals("누적 3,000점 달성", Achievement.POINT.title(Achievement.POINT.level(4_999)))
+        // 등수는 낮을수록 좋음
+        assertEquals(0, Achievement.RANK.level(11))
+        assertEquals("주간 랭킹 3위 안에 진입", Achievement.RANK.title(Achievement.RANK.level(2)))
     }
 }
