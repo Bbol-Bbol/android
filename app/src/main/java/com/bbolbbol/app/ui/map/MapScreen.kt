@@ -95,6 +95,7 @@ import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
+import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -540,10 +541,10 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
                 Spacer(Modifier.width(6.dp))
                 Text(if (ui.loading) "불러오는 중..." else "이 지역 재검색")
             }
+            // 지도 오류나 장소 불러오기 실패 알림. 모양은 theme의 공통 알림(FloatingErrorBanner)을 씀
+            // 바깥 여백 12dp는 감싸는 Column의 padding(12.dp)이 이미 주므로 여기서는 modifier를 넘기지 않음
             (mapError?.let { "지도를 불러오지 못했어요. ($it)" } ?: ui.error)?.let { message ->
-                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.small) {
-                    Text(message, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-                }
+                FloatingErrorBanner(message)
             }
             locationNotice(coarse, fine, gpsOn, outside)?.let { message ->
                 Surface(shape = MaterialTheme.shapes.small, shadowElevation = 2.dp) {
