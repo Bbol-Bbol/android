@@ -23,6 +23,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -67,6 +69,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -92,6 +95,7 @@ import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.theme.BbolPastels
 import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
@@ -136,7 +140,7 @@ import java.time.ZoneId
 import kotlin.coroutines.resume
 
 // 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치이기도 함
-private val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
+internal val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
 
 // ponytail: 경복궁에서 6km 안이면 종로구로 봄(종로구 전체 + 주변 조금). 서비스 지역이 늘어나면 서버에서 받기
 private const val SERVICE_RADIUS_M = 6000
@@ -750,41 +754,65 @@ private fun RecommendedSheet(ui: MapUiState, myLocation: Location?, onPlaceClick
             places == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             places.isEmpty() -> Text("추천할 장소가 아직 없어요.", Modifier.padding(horizontal = 24.dp))
             else -> places.forEach { place ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlaceClick(place.placeId) }
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    PawAvatar(MaterialTheme.colorScheme.tertiaryContainer, 40.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            place.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        // 추천 이유는 서버가 준 문장 그대로
-                        Text(place.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            if (place.isCompleted) "인증 완료" else "${place.expectedPoint}점",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        // 내 위치를 알 때만 거리를 보여줌
-                        myLocation?.let {
-                            Text(
-                                distanceText(it.distanceTo(LatLng.from(place.lat, place.lng))),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                QuestRow(
+                    name = place.name,
+                    sub = place.reason, // 추천 이유는 서버가 준 문장 그대로
+                    trailing = if (place.isCompleted) "인증 완료" else "${place.expectedPoint}점",
+                    // 내 위치를 알 때만 거리를 보여줌
+                    trailingSub = myLocation?.let { distanceText(it.distanceTo(LatLng.from(place.lat, place.lng))) },
+                    onClick = { onPlaceClick(place.placeId) },
+                )
+            }
+        }
+    }
+}
+
+/** 퀘스트 한 줄: 동그라미 | 이름 + 설명 | 오른쪽 값(+ 작은 글자). 지도의 추천 목록과 홈 화면(HomeScreen.kt)이 같이 씀 */
+@Composable
+internal fun QuestRow(
+    name: String,
+    sub: String,
+    trailing: String,
+    onClick: () -> Unit,
+    trailingSub: String? = null,
+    done: Boolean = false, // 오늘 인증한 곳이면 발바닥 대신 체크
+    horizontalPadding: Dp = 24.dp,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = horizontalPadding, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (done) {
+            Box(Modifier.size(40.dp).background(BbolPastels[3], CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            }
+        } else {
+            PawAvatar(MaterialTheme.colorScheme.tertiaryContainer, 40.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                // 한글은 글자 사이 아무 데서나 줄이 바뀌어서 "않았어/요"처럼 끊김.
+                // 붙어 있는 글자 사이마다 줄바꿈 금지 문자(U+2060)를 넣어 띄어쓰기에서만 줄이 바뀌게 함
+                sub.replace(Regex("(?<=\\S)(?=\\S)"), "\u2060"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(trailing, style = MaterialTheme.typography.titleMedium)
+            trailingSub?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
