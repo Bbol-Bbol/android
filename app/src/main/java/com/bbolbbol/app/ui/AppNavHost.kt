@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
@@ -28,6 +29,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.bbolbbol.app.data.TokenStore
+import com.bbolbbol.app.ui.home.HomeScreen
 import com.bbolbbol.app.ui.login.StartScreen
 import com.bbolbbol.app.ui.login.LoginScreen
 import com.bbolbbol.app.ui.login.ResetPasswordScreen
@@ -55,6 +57,7 @@ sealed interface Route {
     @Serializable data object SignUp : Route
     @Serializable data object ResetPassword : Route
     @Serializable data class Onboarding(val suggestedNickname: String? = null) : Route
+    @Serializable data object Home : Route
     @Serializable data object Map : Route
     @Serializable data object Ranking : Route
     @Serializable data object MyPage : Route
@@ -68,6 +71,7 @@ sealed interface Route {
 private data class Tab(val route: Route, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
+    Tab(Route.Home, "홈", Icons.Default.Home),
     Tab(Route.Map, "지도", Icons.Default.Place),
     Tab(Route.Ranking, "랭킹", Icons.Default.Star),
     Tab(Route.MyPage, "마이", Icons.Default.Person),
@@ -87,7 +91,7 @@ fun AppNavHost() {
         when {
             !isLoggedIn -> Route.Start            // 로그인 안 함
             onboardingPending -> Route.Onboarding() // 로그인은 했지만 온보딩을 끝내지 않음
-            else -> Route.Map                     // 로그인 + 온보딩 완료
+            else -> Route.Home                    // 로그인 + 온보딩 완료
         }
     }
     // 로그아웃하거나 refresh token이 만료돼서 토큰이 지워지면 시작 화면으로.
@@ -105,13 +109,13 @@ fun AppNavHost() {
     /** 아래 탭 이동. 탭마다 보던 상태를 저장해 두었다가 돌아오면 되살림 */
     fun openTab(route: Route) {
         nav.navigate(route) {
-            popUpTo(Route.Map) { saveState = true }
+            popUpTo(Route.Home) { saveState = true }
             launchSingleTop = true
             restoreState = true
         }
     }
 
-    // 랭킹에서 고른 장소. 지도 탭이 받아서 그 장소를 열고 나면 null로 되돌림
+    // 홈·랭킹에서 고른 장소. 지도 탭이 받아서 그 장소를 열고 나면 null로 되돌림
     var placeToOpen by remember { mutableStateOf<Long?>(null) }
 
     Scaffold(
@@ -137,7 +141,7 @@ fun AppNavHost() {
                 StartScreen(
                     onKakaoLogin = { isNewUser, suggestedNickname ->
                         nav.navigateClearingBackStack(
-                            if (isNewUser) Route.Onboarding(suggestedNickname) else Route.Map,
+                            if (isNewUser) Route.Onboarding(suggestedNickname) else Route.Home,
                         )
                     },
                     onSignUp = { nav.navigate(Route.SignUp) },
@@ -146,7 +150,7 @@ fun AppNavHost() {
             }
             composable<Route.Login> {
                 LoginScreen(onLoggedIn = { isNewUser ->
-                    nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding() else Route.Map)
+                    nav.navigateClearingBackStack(if (isNewUser) Route.Onboarding() else Route.Home)
                 },
                     onForgotPassword = {nav.navigate(Route.ResetPassword)},
                     )
@@ -157,7 +161,7 @@ fun AppNavHost() {
             composable<Route.Onboarding> { backStackEntry ->
                 val args = backStackEntry.toRoute<Route.Onboarding>()
                 OnboardingScreen(
-                    onDone = { nav.navigateClearingBackStack(Route.Map) },
+                    onDone = { nav.navigateClearingBackStack(Route.Home) },
                     suggestedNickname = args.suggestedNickname,
                 )
             }
@@ -165,6 +169,15 @@ fun AppNavHost() {
                 SignUpScreen(
                     onBack = { nav.popBackStack() },
                     onSignedUp = { nav.navigateClearingBackStack(Route.Onboarding()) },
+                )
+            }
+            composable<Route.Home> {
+                HomeScreen(
+                    onOpenMap = { openTab(Route.Map) },
+                    onPlaceClick = { placeId ->
+                        placeToOpen = placeId
+                        openTab(Route.Map)
+                    },
                 )
             }
             composable<Route.Map> {
