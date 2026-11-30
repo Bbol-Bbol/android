@@ -44,8 +44,8 @@ import com.bbolbbol.app.data.KakaoLoginRequest
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
-import com.bbolbbol.app.ui.theme.PawMascot
 import com.bbolbbol.app.ui.mypage.FloatingErrorBanner
+import com.bbolbbol.app.ui.theme.PawMascot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -167,7 +167,8 @@ fun StartScreen(
             // 마스코트가 아래 카드 위에 살짝 올라서 있게 겹침
             PawMascot(Modifier.size(170.dp).zIndex(1f).offset(y = 16.dp))
             Surface(
-                shape = MaterialTheme.shapes.extraLarge,) {
+                shape = MaterialTheme.shapes.extraLarge,
+                ) {
                 Column(
                     Modifier.padding(start = 20.dp, end = 20.dp, top = 44.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
