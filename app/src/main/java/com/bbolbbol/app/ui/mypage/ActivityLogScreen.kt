@@ -54,7 +54,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 // =====================================================================================
-// 활동 일지 (마이페이지 "내 활동" 카드의 [전체 보기 >] → 이 화면)
+// 활동 일지 (마이페이지 하루 바텀시트의 [전체 보기 >] → 이 화면)
 //
 //   ActivityLogUiState  : 화면 상태 (목록 + 카테고리 이름)
 //   ActivityLogViewModel: 아래 API 호출
@@ -286,9 +286,10 @@ private sealed interface PhotoState {
  * 주소(url)로 사진을 받아서 그림. 받는 중이면 동그라미, 실패하면 "사진을 못 불러왔어요".
  * 같은 사진은 PhotoLoader가 메모리에 보관해서 스크롤로 다시 보여도 새로 받지 않음.
  * maxSide: 사진의 긴 변을 이 px 정도까지 줄여서 읽음 (썸네일은 작게, 크게 보기는 크게)
+ * internal: 마이페이지 하루 바텀시트(MyPageDayActivitySheet.kt)도 같은 썸네일을 써서 private 대신 internal
  */
 @Composable
-private fun RemotePhoto(
+internal fun RemotePhoto(
     url: String,
     contentScale: ContentScale,
     maxSide: Int,

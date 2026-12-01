@@ -39,7 +39,6 @@ import com.bbolbbol.app.ui.mypage.MyPageScreen
 import com.bbolbbol.app.ui.mypage.ActivityLogScreen
 import com.bbolbbol.app.ui.mypage.SettingScreen
 import com.bbolbbol.app.ui.mypage.PointHistoryScreen
-import com.bbolbbol.app.ui.mypage.StatsScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
 import com.bbolbbol.app.ui.ranking.RankingScreen
 import com.bbolbbol.app.ui.theme.BbolSky
@@ -63,7 +62,6 @@ sealed interface Route {
     @Serializable data object Setting : Route
     @Serializable data object PointHistory : Route
     @Serializable data object ActivityLog : Route
-    @Serializable data object Stats : Route
 }
 
 private data class Tab(val route: Route, val label: String, val icon: ImageVector)
@@ -194,7 +192,6 @@ fun AppNavHost() {
                     onOpenPersonalInfo = { nav.navigate(Route.Setting) },
                     onOpenPointHistory = { nav.navigate(Route.PointHistory) },
                     onOpenActivityLog = { nav.navigate(Route.ActivityLog) },
-                    onOpenStats = { nav.navigate(Route.Stats) },
                 )
             }
             composable<Route.Setting> {
@@ -205,9 +202,6 @@ fun AppNavHost() {
             }
             composable<Route.ActivityLog> {
                 ActivityLogScreen(onBack = { nav.popBackStack() })
-            }
-            composable<Route.Stats> {
-                StatsScreen(onBack = { nav.popBackStack() })
             }
         }
     }
