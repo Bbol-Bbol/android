@@ -31,6 +31,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.map.ArrivalVibration
 import com.bbolbbol.app.ui.map.ArriveButton
 import com.bbolbbol.app.ui.map.JONGNO
 import com.bbolbbol.app.ui.map.PHOTO_BONUS_POINT
@@ -215,6 +216,7 @@ fun HomeScreen(
     val accepted by QuestStore.accepted.collectAsStateWithLifecycle()
     // 진행 중인 퀘스트에 도착했는지 보려고 내 위치를 받음. 위치 권한은 지도 탭에서만 요청하고, 없으면 거리 없이 보여줌
     val quests = questProgresses(accepted, rememberFineLocation())
+    ArrivalVibration(quests) // 도착하면 진동
 
     // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨)
     LaunchedEffect(Unit) { vm.refresh() }

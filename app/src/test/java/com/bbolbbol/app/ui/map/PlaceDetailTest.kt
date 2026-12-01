@@ -110,6 +110,27 @@ class PlaceDetailTest {
     }
 
     @Test
+    fun vibratesOncePerArrival() {
+        val palace = AcceptedQuest(1, "경복궁", 37.5796, 126.977, radius = 300, expectedPoint = 300)
+        fun at(distance: Float?) = questProgresses(listOf(palace), distanceTo = distance?.let { d -> { _: AcceptedQuest -> d } })
+        val notified = mutableSetOf<Long>()
+
+        assertFalse(hasNewArrival(notified, at(400f))) // 아직 반경(300m) 밖
+        assertTrue(hasNewArrival(notified, at(290f))) // 반경 안에 들어옴 → 진동
+        assertFalse(hasNewArrival(notified, at(280f))) // 계속 안에 있으면 다시 안 울림
+        // GPS가 경계에서 흔들려 잠깐 밖으로 나갔다 와도, 화면을 옮겨 위치를 잠깐 몰라도 다시 안 울림
+        assertFalse(hasNewArrival(notified, at(330f)))
+        assertFalse(hasNewArrival(notified, at(null)))
+        assertFalse(hasNewArrival(notified, at(290f)))
+        // 50m 넘게 벗어났다가 다시 오면 또 울림
+        assertFalse(hasNewArrival(notified, at(351f)))
+        assertTrue(hasNewArrival(notified, at(290f)))
+        // 완료·포기해서 목록에서 빠지면 잊음
+        assertFalse(hasNewArrival(notified, emptyList()))
+        assertTrue(notified.isEmpty())
+    }
+
+    @Test
     fun photoBonusIsAnnouncedAfterCompletion() {
         val first = CompletionResponse(completionId = 1, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 300, photoBonusPoint = 50)
         assertEquals(listOf("첫 방문 300점을 받았어요!", "사진을 올리면 50점을 더 받아요."), celebrationLines(first))

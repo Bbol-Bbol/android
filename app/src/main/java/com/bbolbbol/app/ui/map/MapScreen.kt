@@ -17,6 +17,8 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -429,6 +431,7 @@ fun MapScreen(
     // ponytail: 도착은 지도·홈 화면이 보이는 동안에만 알 수 있음. 앱을 안 보고 있을 때도 알리려면 지오펜싱 알림 추가
     val accepted by QuestStore.accepted.collectAsStateWithLifecycle()
     val quests = questProgresses(accepted, myLocation)
+    ArrivalVibration(quests)
 
     val locationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
     val prefs = remember { context.getSharedPreferences("map", Context.MODE_PRIVATE) }
@@ -896,6 +899,38 @@ internal fun questProgresses(quests: List<AcceptedQuest>, distanceTo: ((Accepted
 /** 위와 같음. 내 위치(here)로 거리를 잼. 지도와 홈 화면이 같이 씀 */
 internal fun questProgresses(quests: List<AcceptedQuest>, here: Location?): List<QuestProgress> =
     questProgresses(quests, distanceTo = here?.let { { quest: AcceptedQuest -> it.distanceTo(LatLng.from(quest.lat, quest.lng)) } })
+
+/** 반경 밖으로 이만큼(m) 더 나가야 "떠났다"고 봄. GPS가 반경 경계에서 흔들릴 때 진동이 되풀이되지 않게 */
+private const val LEAVE_MARGIN_M = 50
+
+/** 도착했다고 이미 진동으로 알린 퀘스트(placeId). 지도와 홈을 오가도 다시 울리지 않게 화면 밖에 둠 */
+private val notifiedArrivals = mutableSetOf<Long>()
+
+/**
+ * 진행 중인 퀘스트의 인증 반경 안에 새로 들어왔는지. notified = 이미 알린 곳(여기서 고쳐 씀).
+ * 반경에서 LEAVE_MARGIN_M 넘게 벗어났다가 다시 들어오면 또 알림. 내 위치를 모를 때는 아무것도 안 함
+ */
+internal fun hasNewArrival(notified: MutableSet<Long>, quests: List<QuestProgress>): Boolean {
+    if (quests.any { it.distance == null }) return false
+    // 완료·포기했거나 충분히 벗어난 곳은 잊음
+    notified.retainAll(quests.filter { it.distance!! <= it.quest.radius + LEAVE_MARGIN_M }.map { it.quest.placeId }.toSet())
+    return notified.addAll(quests.filter { it.arrived }.map { it.quest.placeId })
+}
+
+/**
+ * 진행 중인 퀘스트 장소에 도착하면(인증 반경 안에 들어오면) 짧게 두 번 진동함. 지도와 홈 화면이 같이 씀.
+ * ponytail: 이 화면들이 보이는 동안에만 위치를 받아서, 화면을 끄거나 다른 앱을 보는 중에는 울리지 않음.
+ * 그때도 알리려면 지오펜싱 + 알림(백그라운드 위치 권한)으로 옮기기
+ */
+@Composable
+internal fun ArrivalVibration(quests: List<QuestProgress>) {
+    val context = LocalContext.current
+    LaunchedEffect(quests) {
+        if (!hasNewArrival(notifiedArrivals, quests)) return@LaunchedEffect
+        // 0.2초 울림, 0.12초 쉼, 0.2초 울림. -1 = 되풀이하지 않음
+        context.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 200, 120, 200), -1))
+    }
+}
 
 /** 진행 중인 퀘스트의 상태 한 줄. 지도의 진행 중 띠와 홈 화면이 같이 씀 */
 internal fun questStatus(progress: QuestProgress): String = when {
