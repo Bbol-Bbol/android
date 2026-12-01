@@ -1,20 +1,31 @@
 package com.bbolbbol.app.ui.onboarding
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import com.bbolbbol.app.ui.theme.PillTextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,6 +33,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +48,8 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.OnboardingRequest
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.theme.CategoryColors
+import com.bbolbbol.app.ui.theme.PawIcon
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,19 +57,27 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 // 화면 하나 = UiState + ViewModel + Screen. (LoginScreen.kt와 같은 모양)
-// 한 화면에서 아래로 이어짐:
+// 온보딩을 두 단계로 나눔. 단계는 UiState.step 하나로만 바뀌고, 화면(라우트)은 그대로 하나임:
 //   들어오면   GET /users/me          loginType == KAKAO 이고 첫 온보딩(onboardingCompleted=false)이면 닉네임 입력칸을 보여줌
-//             GET /place-categories  관심 카테고리 칩 목록
-//   [시작하기] PATCH /users/me/onboarding → 지도
+//             GET /place-categories  2단계에 보여줄 관심 카테고리 목록
+//   1단계 (PROFILE)   닉네임(카카오 첫 가입만) · 성별 · 연령대  →  [다음]  (성별·연령대 둘 다 골라야 켜짐)
+//   2단계 (INTERESTS) 관심 카테고리 2열 타일 (최대 3개)       →  [시작하기] (1개 이상 골라야 켜짐)
+//                     [시작하기] = PATCH /users/me/onboarding 한 번 → 지도
+//                     (1단계에서 [다음]을 눌러도 서버에는 아무것도 보내지 않음. 마지막에 한꺼번에 보냄)
+//   2단계에서 뒤로 가기(시스템 뒤로 또는 [이전])  → 1단계로 돌아감. 고른 값은 그대로 남아 있음
 //   [다른 계정으로 로그인] POST /auth/logout → 저장된 토큰 삭제 → AppNavHost가 시작 화면으로 보냄
-// 연령대·성별은 서버에서 첫 온보딩 필수값이지만, 화면에서는 선택으로 두고 안 고르면 UNDISCLOSED(선택 안 함)로 보냄
-//   → "선택 안 함" 칩은 따로 두지 않음. 아무것도 안 고른 상태(null) 하나만 UNDISCLOSED가 됨.
-//     고른 칩을 다시 누르면 그 "안 고른 상태"로 돌아가는 것뿐이라 보내는 값의 경로는 하나임.
+// 성별·연령대는 이제 반드시 골라야 하므로 UNDISCLOSED(선택 안 함)는 보내지 않음.
 
 /** api-docs 규칙: 2~10자 한글·영문·숫자 */
 private val NICKNAME_REGEX = Regex("^[가-힣a-zA-Z0-9]{2,10}$")
 private const val MAX_INTERESTS = 3
-private const val UNDISCLOSED = "UNDISCLOSED"
+/**
+ * 2단계 관심 카테고리 타일의 높이. 가로는 한 줄을 두 타일이 반씩 나눠 가지므로 화면 너비에 따라 정해짐.
+ * 타일 크기를 바꾸려면 이 값만 고치면 됨 (아이콘·여백이 이 높이에 비례해서 따라감)
+ */
+private val TILE_HEIGHT = 100.dp
+/** 타일 사이 간격 (가로·세로 같음) */
+private val TILE_GAP = 10.dp
 /** MeResponse.loginType 값 (EMAIL 또는 KAKAO). 서버 LoginType enum 이름 그대로 */
 private const val LOGIN_TYPE_KAKAO = "KAKAO"
 
@@ -69,9 +94,13 @@ private val GENDERS = listOf(
     "FEMALE" to "여성",
 )
 
+/** 온보딩 단계. PROFILE(성별·연령대) → INTERESTS(관심 카테고리) 순서로 넘어감 */
+enum class OnboardingStep { PROFILE, INTERESTS }
+
 data class OnboardingUiState(
     val initialLoading: Boolean = true, // 내 정보·카테고리를 처음 불러오는 중
     val loadError: String? = null, // 처음 불러오기 실패. [다시 시도] 버튼을 보여줌
+    val step: OnboardingStep = OnboardingStep.PROFILE, // 지금 보여주는 단계
     // 닉네임 입력칸을 보여줄지. 서버 OnboardingService의 takesNickname과 같은 기준:
     //   firstTime(onboardingCompleted == false) && loginType == KAKAO
     // 이메일 가입자는 서버가 nickname을 받지 않고 무시하므로(값이 와도 버림) 칸을 보여주지 않음.
@@ -79,16 +108,24 @@ data class OnboardingUiState(
     val needsNickname: Boolean = false,
     val nickname: String = "",
     val nicknameError: String? = null,
-    val ageGroup: String? = null, // null이면 UNDISCLOSED로 보냄
-    val gender: String? = null, // null이면 UNDISCLOSED로 보냄
+    val ageGroup: String? = null, // 아직 안 골랐으면 null. 1단계 [다음]을 누르려면 꼭 골라야 함
+    val gender: String? = null, // 아직 안 골랐으면 null. 1단계 [다음]을 누르려면 꼭 골라야 함
     val categories: List<Category> = emptyList(),
-    val interests: List<String> = emptyList(), // 고른 카테고리 코드, 최대 3개
+    val interests: List<String> = emptyList(), // 고른 카테고리 코드, 1~3개
     val loading: Boolean = false, // 저장 중
     val switchingAccount: Boolean = false, // [다른 계정으로 로그인] 처리 중 (버튼 중복 클릭 막기)
     val error: String? = null,
 ) {
     val isNicknameFormatValid get() = NICKNAME_REGEX.matches(nickname)
-    val canSubmit get() = !initialLoading && loadError == null && (!needsNickname || isNicknameFormatValid)
+
+    /** 1단계 [다음]: 불러오기가 끝났고, (카카오 첫 가입이면 닉네임 형식이 맞고) 성별·연령대를 둘 다 골랐을 때 */
+    val canGoNext
+        get() = !initialLoading && loadError == null &&
+                (!needsNickname || isNicknameFormatValid) &&
+                ageGroup != null && gender != null
+
+    /** 2단계 [시작하기]: 1단계 조건을 그대로 만족하고 관심 카테고리를 1개 이상 골랐을 때 */
+    val canSubmit get() = canGoNext && interests.isNotEmpty()
 }
 
 class OnboardingViewModel : ViewModel() {
@@ -138,14 +175,24 @@ class OnboardingViewModel : ViewModel() {
     fun onNicknameChange(value: String) =
         _ui.update { it.copy(nickname = value, nicknameError = null, error = null) }
 
-    /** 같은 칩을 다시 누르면 선택 해제 */
+    /** 같은 칩을 다시 누르면 선택 해제 (해제하면 [다음]이 다시 꺼짐) */
     fun onAgeGroupSelect(value: String) =
         _ui.update { it.copy(ageGroup = if (it.ageGroup == value) null else value, error = null) }
 
     fun onGenderSelect(value: String) =
         _ui.update { it.copy(gender = if (it.gender == value) null else value, error = null) }
 
-    /** 이미 3개면 새로 고르지 않음 (화면에서도 나머지 칩을 비활성화함) */
+    /** 1단계 → 2단계. 조건이 안 맞으면(버튼이 꺼져 있을 때 등) 아무것도 안 함. 서버 호출 없음 */
+    fun goNext() = _ui.update {
+        if (it.canGoNext) it.copy(step = OnboardingStep.INTERESTS, error = null) else it
+    }
+
+    /** 2단계 → 1단계. 저장 중에는 돌아가지 않음. 고른 관심 카테고리는 지우지 않고 남겨 둠 */
+    fun goBack() = _ui.update {
+        if (it.loading) it else it.copy(step = OnboardingStep.PROFILE, error = null)
+    }
+
+    /** 이미 3개면 새로 고르지 않음 (화면에서도 나머지 줄을 흐리게 하고 못 누르게 함) */
     fun toggleInterest(code: String) = _ui.update {
         when {
             code in it.interests -> it.copy(interests = it.interests - code, error = null)
@@ -154,16 +201,20 @@ class OnboardingViewModel : ViewModel() {
         }
     }
 
+    /** 2단계 [시작하기]. 두 단계에서 모은 값을 PATCH /users/me/onboarding 한 번으로 보냄 */
     fun submit(onSuccess: () -> Unit) {
         val state = _ui.value
         if (!state.canSubmit) return
+        // canSubmit 안에 ageGroup != null, gender != null 검사가 있지만, 컴파일러가 그걸 모르니 여기서 한 번 더 꺼냄
+        val ageGroup = state.ageGroup ?: return
+        val gender = state.gender ?: return
 
         _ui.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             val request = OnboardingRequest(
                 nickname = state.nickname.takeIf { state.needsNickname }, // 이메일 가입자는 보내지 않음(null이면 JSON에서 빠짐)
-                ageGroup = state.ageGroup ?: UNDISCLOSED,
-                gender = state.gender ?: UNDISCLOSED,
+                ageGroup = ageGroup,
+                gender = gender,
                 interests = state.interests,
             )
             apiCall { Network.api.saveOnboarding(request) }
@@ -198,17 +249,18 @@ class OnboardingViewModel : ViewModel() {
     }
 
     // 서버 문구는 명세서 말투라 닉네임 관련 코드만 화면용 문구로 바꿈. 나머지는 서버 문구 그대로
+    // 닉네임 오류는 1단계에 있는 칸이라, 2단계에서 저장하다 걸리면 1단계로 되돌려서 칸 아래에 보여줌
     private fun handleSubmitError(e: Throwable) {
         when ((e as? ApiException)?.code) {
-            "USER4092" -> _ui.update { it.copy(nicknameError = "이미 사용 중인 닉네임이에요.") }
-            "USER4001" -> _ui.update { it.copy(nicknameError = "쓸 수 없는 단어가 들어 있어요.") }
+            "USER4092" -> _ui.update { it.copy(nicknameError = "이미 사용 중인 닉네임이에요.", step = OnboardingStep.PROFILE) }
+            "USER4001" -> _ui.update { it.copy(nicknameError = "쓸 수 없는 단어가 들어 있어요.", step = OnboardingStep.PROFILE) }
             else -> _ui.update { it.copy(error = e.message) }
         }
     }
 }
 
 /**
- * 온보딩 화면.
+ * 온보딩 화면. 1단계(성별·연령대)와 2단계(관심 카테고리)를 ui.step에 따라 바꿔 보여줌.
  * @param suggestedNickname 카카오 로그인 응답의 추천 닉네임. 있으면 닉네임 칸에 미리 채움 (없으면 null)
  * @param onDone 온보딩 저장 성공 시 호출 → 지도로
  */
@@ -221,6 +273,8 @@ fun OnboardingScreen(
     val ui by vm.ui.collectAsStateWithLifecycle()
     // 처음 한 번만 추천 닉네임을 넣어 봄 (이미 입력값이 있으면 VM에서 무시)
     LaunchedEffect(suggestedNickname) { vm.prefillNickname(suggestedNickname) }
+    // 2단계에서 시스템 뒤로 가기를 누르면 앱을 나가지 않고 1단계로 돌아감. 1단계에서는 원래 동작 그대로
+    BackHandler(enabled = ui.step == OnboardingStep.INTERESTS) { vm.goBack() }
     // loadError를 지역 변수로 받아 두면 when 안에서 스마트 캐스트돼서 !! 없이 쓸 수 있음
     val loadError = ui.loadError
 
@@ -232,12 +286,31 @@ fun OnboardingScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("반가워요!", style = MaterialTheme.typography.headlineMedium)
+        // 몇 단계인지 위에 작게 보여줌 (예: 1 / 2)
         Text(
-            "몇 가지만 알려주시면 뽈뽈을 시작할 수 있어요.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "${ui.step.ordinal + 1} / ${OnboardingStep.entries.size}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
         )
+        // 단계마다 제목·설명이 다름
+        when (ui.step) {
+            OnboardingStep.PROFILE -> {
+                Text("반가워요!", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "몇 가지만 알려주시면 뽈뽈을 시작할 수 있어요.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            OnboardingStep.INTERESTS -> {
+                Text("어떤 장소를 좋아하나요?", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "최대 ${MAX_INTERESTS}개까지 고를 수 있어요. 마이페이지에서 언제든 바꿀 수 있어요.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
         when {
             ui.initialLoading -> CircularProgressIndicator(
@@ -251,7 +324,8 @@ fun OnboardingScreen(
                 Button(onClick = vm::load, modifier = Modifier.fillMaxWidth()) { Text("다시 시도") }
             }
 
-            else -> OnboardingForm(ui, vm, onDone)
+            ui.step == OnboardingStep.PROFILE -> ProfileStep(ui, vm)
+            else -> InterestsStep(ui, vm, onDone)
         }
 
         // 온보딩 화면에서 나갈 수 있는 유일한 길. 불러오기에 실패했을 때도 나갈 수 있도록 when 밖(항상 보이는 자리)에 둠
@@ -265,12 +339,13 @@ fun OnboardingScreen(
     }
 }
 
+/** 1단계: 닉네임(카카오 첫 가입만) · 성별 · 연령대 → [다음] */
 @Composable
-private fun OnboardingForm(ui: OnboardingUiState, vm: OnboardingViewModel, onDone: () -> Unit) {
+private fun ProfileStep(ui: OnboardingUiState, vm: OnboardingViewModel) {
     if (ui.needsNickname) {
         SectionTitle("닉네임")
         val formatInvalid = ui.nickname.isNotEmpty() && !ui.isNicknameFormatValid
-        PillTextField(
+        OutlinedTextField(
             value = ui.nickname,
             onValueChange = vm::onNicknameChange,
             label = { Text("닉네임") },
@@ -286,31 +361,151 @@ private fun OnboardingForm(ui: OnboardingUiState, vm: OnboardingViewModel, onDon
         )
     }
 
-    // "선택 안 함" 칩 없이: 안 고르면 UNDISCLOSED로 보내고, 고른 칩을 다시 누르면 해제됨
-    SectionTitle("연령대", "선택 · 다시 누르면 해제")
-    ChipGroup(options = AGE_GROUPS, isSelected = { it == ui.ageGroup }, onClick = vm::onAgeGroupSelect)
-
-    SectionTitle("성별", "선택 · 다시 누르면 해제")
+    // 성별·연령대는 둘 다 골라야 [다음]이 켜짐. 고른 칩을 다시 누르면 해제됨
+    SectionTitle("성별", "필수")
     ChipGroup(options = GENDERS, isSelected = { it == ui.gender }, onClick = vm::onGenderSelect)
 
-    SectionTitle("관심 카테고리", "최대 ${MAX_INTERESTS}개 · ${ui.interests.size}/${MAX_INTERESTS}")
-    val full = ui.interests.size >= MAX_INTERESTS
-    ChipGroup(
-        options = ui.categories.map { it.code to it.name },
-        isSelected = { it in ui.interests },
-        isEnabled = { it in ui.interests || !full },
-        onClick = vm::toggleInterest,
-    )
+    SectionTitle("연령대", "필수")
+    ChipGroup(options = AGE_GROUPS, isSelected = { it == ui.ageGroup }, onClick = vm::onAgeGroupSelect)
 
     ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(
-        onClick = { vm.submit(onDone) },
-        enabled = !ui.loading && ui.canSubmit,
+        onClick = vm::goNext,
+        enabled = ui.canGoNext,
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 12.dp),
     ) {
-        Text(if (ui.loading) "저장 중..." else "시작하기")
+        Text("다음")
+    }
+}
+
+/**
+ * 2단계: 관심 카테고리를 2열 타일로 보여줌 (참고 이미지의 단축어 위젯 모양).
+ *   ┌──────────────┐ ┌──────────────┐
+ *   │            ✓ │ │              │
+ *   │      🐾      │ │      🐾      │   ← 높이 TILE_HEIGHT 고정, 가운데 큰 아이콘
+ *   │     카페     │ │     공원     │   ← 아래에 작은 이름
+ *   └──────────────┘ └──────────────┘   가로는 두 타일이 줄을 반씩 나눔
+ * - 서버(GET /place-categories)가 주는 카테고리를 두 개씩 묶어 한 줄에 놓음. 8개면 4줄
+ * - 가로: 두 타일이 줄 너비를 반씩 나눔(weight). 세로: 맨 위 TILE_HEIGHT로 고정
+ * - 아이콘·여백은 TILE_HEIGHT에 비례해서 따라감 (글씨는 labelSmall 고정)
+ * - 아이콘은 지도 핀 가운데에 그려지는 것과 같은 발바닥(theme/Paw.kt의 PawIcon)
+ * - 바깥 Column이 이미 스크롤되므로 LazyVerticalGrid 대신 chunked(2) + Row로 그림
+ *   (스크롤되는 Column 안에 Lazy 목록을 넣으면 높이를 못 정해서 오류가 남)
+ */
+@Composable
+private fun InterestsStep(ui: OnboardingUiState, vm: OnboardingViewModel, onDone: () -> Unit) {
+    SectionTitle("관심 카테고리", "${ui.interests.size}/${MAX_INTERESTS}")
+    val full = ui.interests.size >= MAX_INTERESTS
+
+    // 두 개씩 묶어 한 줄(Row)에 놓음. 각 타일은 weight(1f)로 줄 너비를 반씩 나눠 가져서 오른쪽 빈 공간이 없음.
+    // 높이는 TILE_HEIGHT로 고정 → 가로로 긴 직사각형 타일이 됨
+    Column(verticalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+        ui.categories.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+                pair.forEach { category ->
+                    CategoryTile(
+                        category = category,
+                        // 지도 마커와 같은 카테고리 색 (theme/Color.kt의 CategoryColors).
+                        // 표에 없는 새 카테고리가 서버에서 오면 앱 주 색으로 대신 칠함
+                        color = CategoryColors[category.code] ?: MaterialTheme.colorScheme.primary,
+                        selected = category.code in ui.interests,
+                        // 3개를 다 골랐으면 안 고른 타일은 흐리게 하고 못 누르게 함 (고른 타일은 눌러서 해제 가능)
+                        enabled = !ui.loading && (category.code in ui.interests || !full),
+                        onClick = { vm.toggleInterest(category.code) },
+                        modifier = Modifier.weight(1f), // 두 칸이 같은 너비
+                    )
+                }
+                // 카테고리 수가 홀수면 마지막 줄 오른쪽을 빈 칸으로 채워서 왼쪽 타일이 반 너비를 유지하게 함
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+
+    ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 1단계로 돌아가는 버튼. 시스템 뒤로 가기와 같은 동작
+        TextButton(onClick = vm::goBack, enabled = !ui.loading) { Text("이전") }
+        Button(
+            onClick = { vm.submit(onDone) },
+            enabled = !ui.loading && ui.canSubmit,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(if (ui.loading) "저장 중..." else "시작하기")
+        }
+    }
+}
+
+/**
+ * 관심 카테고리 타일 하나. 타일 전체를 눌러서 고르거나 해제함.
+ * 크기: 높이는 TILE_HEIGHT 고정, 가로는 부르는 쪽(InterestsStep)의 weight(1f)로 정해짐.
+ *       아이콘은 높이의 45%, 여백은 높이의 10%로 같이 따라감
+ * 모양: 다른 화면 카드와 같은 MaterialTheme.shapes.medium (theme/Shape.kt, 20dp)
+ * 안쪽: 가운데에 큰 발바닥 아이콘, 그 아래에 작은 글씨로 이름. 고르면 오른쪽 위 모서리에 체크
+ * 색: color = 지도 마커와 같은 카테고리 색
+ *   고른 타일    바탕을 카테고리 색으로 꽉 채우고, 아이콘·이름·체크는 흰색 (참고 이미지의 단축어 위젯처럼)
+ *   안 고른 타일 바탕은 카테고리 색을 옅게(18%), 아이콘은 카테고리 색, 이름은 기본 글자색
+ */
+@Composable
+private fun CategoryTile(
+    category: Category,
+    color: Color,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // RoundedCornerShape(..)를 직접 적지 않고 테마에서 꺼냄 (Shape.kt 규칙)
+    val shape = MaterialTheme.shapes.medium
+    // 타일 높이에 비례해서 정함 → TILE_HEIGHT만 바꿔도 안쪽이 같은 비율로 맞춰짐
+    val iconSize = TILE_HEIGHT * 0.45f
+    val innerPadding = TILE_HEIGHT * 0.1f
+    val background = if (selected) color else color.copy(alpha = 0.18f)
+    val iconTint = if (selected) Color.White else color
+    val textColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+    // Box 하나에 두 가지를 겹쳐 그림: 가운데 [아이콘 + 이름] 묶음, 오른쪽 위 [체크]
+    Box(
+        modifier = modifier
+            .height(TILE_HEIGHT) // 세로만 고정. 가로는 modifier로 받은 weight(1f)가 정함
+            .alpha(if (enabled) 1f else 0.4f) // 3개를 다 골라서 못 누르는 타일은 흐리게
+            .clip(shape) // 눌렀을 때 물결 효과도 둥근 모서리 안에서만 보이게
+            .background(background, shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(innerPadding),
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // 지도 핀 가운데와 같은 발바닥 (theme/Paw.kt의 PawIcon). 정사각형 타일에 맞게 크게
+            Icon(PawIcon, contentDescription = null, modifier = Modifier.size(iconSize), tint = iconTint)
+            // 이름은 아이콘 아래에 작은 글씨로
+            Text(
+                category.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis, // 이름이 길어도 한 줄로, 넘치면 … 처리
+            )
+        }
+        // 고른 타일에만 오른쪽 위에 흰 체크 표시 (안 고르면 아무것도 안 그림)
+        if (selected) {
+            Icon(
+                Icons.Default.CheckCircle,
+                contentDescription = "선택됨",
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(18.dp),
+                tint = Color.White,
+            )
+        }
     }
 }
 
@@ -323,7 +518,7 @@ private fun SectionTitle(title: String, hint: String? = null) {
     )
 }
 
-/** (서버 값, 화면 문구) 목록을 칩으로 줄바꿈해서 늘어놓음 */
+/** (서버 값, 화면 문구) 목록을 칩으로 줄바꿈해서 늘어놓음. 1단계 성별·연령대에서만 씀 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChipGroup(

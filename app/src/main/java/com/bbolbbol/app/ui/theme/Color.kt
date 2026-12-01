@@ -18,6 +18,21 @@ val BbolSky = Color(0xFFCFE2FF)
 /** 프로필 동그라미 등에 번갈아 쓰는 파스텔 색 */
 val BbolPastels = listOf(Color(0xFFDCEAFF), Color(0xFFFFE9A8), Color(0xFFFFE6ED), Color(0xFFDDF3E2))
 
+/** 장소 카테고리별 색 (지도 마커, 지도 위 카테고리 버튼). 키 = 카테고리 코드(GET place-categories의 code) */
+internal val CategoryColors = mapOf(
+    "HERITAGE" to Color(0xFFE8963A), // 유적지: 주황
+    "MUSEUM" to Color(0xFF8E7CF8), // 박물관: 라벤더
+    "PARK" to Color(0xFF4CB782), // 공원: 초록
+    "CAFE" to Color(0xFFB07A56), // 카페: 커피색
+    "LIBRARY" to Color(0xFF4A9FE0), // 도서관: 하늘색
+    "MOVIE" to Color(0xFFE5607A), // 영화관: 빨강
+    "SHOPPING" to Color(0xFFEF7FB5), // 쇼핑센터: 분홍
+    "STUDY_CAFE" to Color(0xFF3FB8B0), // 스터디카페: 청록
+)
+
+/** 카테고리의 색. 표에 없는 코드(서버에 새로 생긴 카테고리)는 라벤더 */
+fun categoryColor(code: String): Color = CategoryColors[code] ?: Color(0xFF8E7CF8)
+
 /** 기본 글자색 (진한 남보라). 아래 색표의 onBackground, onSurface */
 private val Ink = Color(0xFF2A2550)
 
