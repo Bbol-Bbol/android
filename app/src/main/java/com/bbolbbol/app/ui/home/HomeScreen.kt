@@ -28,11 +28,16 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
+import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.map.ArriveButton
 import com.bbolbbol.app.ui.map.JONGNO
 import com.bbolbbol.app.ui.map.PHOTO_BONUS_POINT
 import com.bbolbbol.app.ui.map.QuestRow
+import com.bbolbbol.app.ui.map.questProgresses
+import com.bbolbbol.app.ui.map.questStatus
+import com.bbolbbol.app.ui.map.rememberFineLocation
 import com.bbolbbol.app.ui.mypage.CARD_H_PADDING
 import com.bbolbbol.app.ui.mypage.CARD_V_PADDING
 import com.bbolbbol.app.ui.mypage.CardHeader
@@ -59,13 +64,13 @@ import kotlinx.coroutines.launch
 // 홈 (아래 탭 "홈"). 로그인·온보딩을 마치면 처음 보이는 화면
 //   1) 인사 + [지도에서 퀘스트 찾기]
 //   2) 오늘: 완료한 곳 / 받은 점수 / 연속 참여
-//   3) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
-//   4) 오늘의 퀘스트: 추천 장소(아직 안 한 곳) + 오늘 인증한 곳. 누르면 지도에서 그 장소가 열림
+//   3) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore). 있을 때만 보임.
+//      그 장소에 도착해 있으면 [도착 완료]가 생김 → 지도 탭으로 넘어가 도착 인증까지 함
+//   4) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
+//   5) 오늘의 퀘스트: 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳
+//   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드와 줄은 마이페이지·지도 화면의 것을 그대로 씀
 //
 // 업적(Achievement.kt)을 새로 달성했으면 폭죽과 함께 축하 창을 띄움
-//
-// 서버에는 "진행 중인 퀘스트" 상태가 없음 (도착 인증을 하면 바로 완료).
-// 그래서 "오늘 할 곳 / 오늘 한 곳"으로 보여줌. 카드와 줄은 마이페이지·지도 화면의 것을 그대로 씀
 // =====================================================================================
 
 /** 홈에 보여줄 추천 장소 수 */
@@ -90,9 +95,13 @@ data class HomeUiState(
 /** 사진 보너스 대기, 오늘의 퀘스트의 한 줄 */
 data class HomeQuest(val placeId: Long, val name: String, val sub: String, val trailing: String, val done: Boolean)
 
-/** 추천 장소 중 아직 안 한 곳을 먼저, 그 아래에 오늘 인증한 곳 */
-internal fun homeQuests(recommended: List<RecommendedPlace>, done: List<CompletionLogItem>): List<HomeQuest> =
-    recommended.filterNot { it.isCompleted }.take(TODO_COUNT)
+/** 추천 장소 중 아직 안 한 곳을 먼저, 그 아래에 오늘 인증한 곳. 진행 중인 곳(acceptedIds)은 위 카드에 따로 보여서 뺌 */
+internal fun homeQuests(
+    recommended: List<RecommendedPlace>,
+    done: List<CompletionLogItem>,
+    acceptedIds: List<Long> = emptyList(),
+): List<HomeQuest> =
+    recommended.filterNot { it.isCompleted || it.placeId in acceptedIds }.take(TODO_COUNT)
         .map { HomeQuest(it.placeId, it.name, it.reason, "${it.expectedPoint}점", done = false) } +
         done.map {
             // completedAt 예: 2026-11-29T20:30:12 → "20:30"
@@ -178,7 +187,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     streakDays = streak.getOrNull()?.let { it.me?.streakDays ?: 0 } ?: s.streakDays,
                     photoBonus = photoBonus ?: s.photoBonus,
                     quests = if (recommended.isSuccess && done.isSuccess) {
-                        homeQuests(recommended.getOrThrow().places, done.getOrThrow().completions)
+                        homeQuests(recommended.getOrThrow().places, done.getOrThrow().completions, QuestStore.accepted.value.map { it.placeId })
                     } else s.quests,
                     achieved = s.achieved + achieved,
                 )
@@ -191,12 +200,21 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 /**
- *   onOpenMap   : [지도에서 퀘스트 찾기] → 지도 탭
- *   onPlaceClick: 퀘스트 한 줄 → 지도 탭에서 그 장소를 엶
+ *   onOpenMap      : [지도에서 퀘스트 찾기] → 지도 탭
+ *   onPlaceClick   : 퀘스트 한 줄 → 지도 탭에서 그 장소를 엶
+ *   onPlaceComplete: 진행 중인 퀘스트의 [도착 완료] → 지도 탭에서 그 장소를 열면서 도착 인증까지 함
  */
 @Composable
-fun HomeScreen(onOpenMap: () -> Unit, onPlaceClick: (placeId: Long) -> Unit, vm: HomeViewModel = viewModel()) {
+fun HomeScreen(
+    onOpenMap: () -> Unit,
+    onPlaceClick: (placeId: Long) -> Unit,
+    onPlaceComplete: (placeId: Long) -> Unit,
+    vm: HomeViewModel = viewModel(),
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val accepted by QuestStore.accepted.collectAsStateWithLifecycle()
+    // 진행 중인 퀘스트에 도착했는지 보려고 내 위치를 받음. 위치 권한은 지도 탭에서만 요청하고, 없으면 거리 없이 보여줌
+    val quests = questProgresses(accepted, rememberFineLocation())
 
     // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨)
     LaunchedEffect(Unit) { vm.refresh() }
@@ -234,7 +252,27 @@ fun HomeScreen(onOpenMap: () -> Unit, onPlaceClick: (placeId: Long) -> Unit, vm:
                 }
             }
 
-            // 3) 사진 보너스 대기. 누르면 지도에서 그 장소가 열리고, 거기서 [사진 올리기]를 누름
+            // 3) 진행 중인 퀘스트. 누르면 지도에서 그 장소가 열림. 도착해 있으면 [도착 완료]가 생김
+            if (quests.isNotEmpty()) {
+                MyPageCard {
+                    Column(Modifier.padding(bottom = 6.dp)) {
+                        CardHeader(title = "진행 중인 퀘스트")
+                        quests.forEach { progress ->
+                            val quest = progress.quest
+                            QuestRow(
+                                name = quest.name,
+                                sub = questStatus(progress), // "여기서 350m", "도착했어요!"
+                                trailing = "${quest.expectedPoint}점",
+                                onClick = { onPlaceClick(quest.placeId) },
+                                horizontalPadding = CARD_H_PADDING,
+                                action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4) 사진 보너스 대기. 누르면 지도에서 그 장소가 열리고, 거기서 [사진 올리기]를 누름
             if (ui.photoBonus.isNotEmpty()) {
                 MyPageCard {
                     Column(Modifier.padding(bottom = 6.dp)) {
@@ -244,7 +282,7 @@ fun HomeScreen(onOpenMap: () -> Unit, onPlaceClick: (placeId: Long) -> Unit, vm:
                 }
             }
 
-            // 4) 오늘의 퀘스트
+            // 5) 오늘의 퀘스트
             MyPageCard {
                 Column(Modifier.padding(bottom = 6.dp)) {
                     CardHeader(title = "오늘의 퀘스트")

@@ -117,6 +117,13 @@ fun AppNavHost() {
 
     // 홈·랭킹에서 고른 장소. 지도 탭이 받아서 그 장소를 열고 나면 null로 되돌림
     var placeToOpen by remember { mutableStateOf<Long?>(null) }
+    // 홈의 [도착 완료]를 눌러 넘어가는 것이면 true. 지도 탭이 장소를 열면서 도착 인증까지 함
+    var completeOnOpen by remember { mutableStateOf(false) }
+    fun openOnMap(placeId: Long, complete: Boolean = false) {
+        placeToOpen = placeId
+        completeOnOpen = complete
+        openTab(Route.Map)
+    }
 
     Scaffold(
         // 시작 화면만 하늘색. 상태 바 뒤까지 같은 색이 되도록 여기서 정함
@@ -174,20 +181,15 @@ fun AppNavHost() {
             composable<Route.Home> {
                 HomeScreen(
                     onOpenMap = { openTab(Route.Map) },
-                    onPlaceClick = { placeId ->
-                        placeToOpen = placeId
-                        openTab(Route.Map)
-                    },
+                    onPlaceClick = { placeId -> openOnMap(placeId) },
+                    onPlaceComplete = { placeId -> openOnMap(placeId, complete = true) },
                 )
             }
             composable<Route.Map> {
-                MapScreen(placeToOpen = placeToOpen, onPlaceOpened = { placeToOpen = null })
+                MapScreen(placeToOpen = placeToOpen, completeOnOpen = completeOnOpen, onPlaceOpened = { placeToOpen = null })
             }
             composable<Route.Ranking> {
-                RankingScreen(onPlaceClick = { placeId ->
-                    placeToOpen = placeId
-                    openTab(Route.Map)
-                })
+                RankingScreen(onPlaceClick = { placeId -> openOnMap(placeId) })
             }
             composable<Route.MyPage> {
                 MyPageScreen(
