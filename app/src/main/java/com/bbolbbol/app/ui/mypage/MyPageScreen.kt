@@ -1,5 +1,6 @@
 package com.bbolbbol.app.ui.mypage
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -24,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -49,18 +51,15 @@ import kotlinx.coroutines.launch
 // 마이페이지 (아래 탭 "마이")
 //
 // 와이어프레임 순서 (위 → 아래):
-//   1) 프로필: 사진 | 닉네임 + 톱니바퀴(→ 개인정보 관리)
+//   1) 프로필: 사진 | 닉네임 + 톱니바퀴(→ 개인정보 관리, 프로필 수정)
+//                | 1,300점 >   (닉네임 바로 아래 줄. 누르면 → 포인트 내역)
 //      (이메일·로그인 방식은 마이페이지에서 빼고, 개인정보 관리 화면에서만 보여줌)
-//   2) 포인트 카드:  포인트 ............ 1,300점 >        (→ 포인트 내역)
-//   3) 내 프로필 카드: 성별 / 나이대 / 관심 카테고리, [수정하기 >] (→ 내 프로필 수정)
-//   4) 내 활동 카드: 장소 이름 | +15점 | 2026.11.27, 없으면 "최근 퀘스트가 없습니다", [전체 보기 >] (→ 활동 일지)
-//   5) 통계 카드: 이번 달 방문 / 포인트 / 장소 요약, [전체 보기 >] (→ 통계)
+//   2) 내 활동 카드: 장소 이름 | +15점 | 2026.11.27, 없으면 "최근 퀘스트가 없습니다", [전체 보기 >] (→ 활동 일지)
+//   3) 통계 카드: 이번 달 방문 / 포인트 / 장소 요약, [전체 보기 >] (→ 통계)
 //
 // 쓰는 API (ApiService.kt에 정의, api-docs 기준):
 //   GET /users/me               닉네임
-//   GET /users/me/points        totalPoint → 포인트 카드
-//   GET /users/me/onboarding    ageGroup, gender, interests(카테고리 코드) → 내 프로필 카드
-//   GET /place-categories       카테고리 코드 → 이름 (관심 카테고리를 글자로 보여주려고)
+//   GET /users/me/points        totalPoint → 닉네임 아래 포인트 줄
 //   GET /users/me/completions   활동 일지(최신순). 앞에서 몇 개만 받아 최근 퀘스트로 씀
 //   GET /users/me/stats?period=MONTH  이번 달 통계 → 통계 카드
 //
@@ -78,33 +77,22 @@ data class MyPageUiState(
     // 1) 프로필 (GET /users/me)
     val nickname: String = "", // 닉네임이 없는 계정(온보딩 전 카카오 가입자)이면 빈 문자열
 
-    // 2) 포인트 카드 (GET /users/me/points). 아직 못 받았으면 null이고 화면에는 "-"
+    // 1) 프로필의 닉네임 아래 포인트 줄 (GET /users/me/points). 아직 못 받았으면 null이고 화면에는 "-"
     val totalPoint: Long? = null,
 
-    // 3) 내 프로필 카드 (GET /users/me/onboarding). 온보딩 전이면 null / 빈 목록이고 화면에는 "-"
-    val gender: String? = null, // MALE, FEMALE, UNDISCLOSED
-    val ageGroup: String? = null, // TEENS, TWENTIES, ..., UNDISCLOSED
-    val interests: List<String> = emptyList(), // 카테고리 코드 (최대 3개)
-    val categoryNames: Map<String, String> = emptyMap(), // 코드 → 이름 (GET /place-categories)
-
-    // 4) 내 활동 카드 (GET /users/me/completions). 인증한 적이 없으면 빈 목록
+    // 2) 내 활동 카드 (GET /users/me/completions). 인증한 적이 없으면 빈 목록
     val recentQuests: List<CompletionLogItem> = emptyList(),
 
-    // 5) 통계 카드 (GET /users/me/stats?period=MONTH). 못 받았으면 null이고 칸마다 "-"
+    // 3) 통계 카드 (GET /users/me/stats?period=MONTH). 못 받았으면 null이고 칸마다 "-"
     val monthStats: StatsResponse? = null,
-) {
-    /** 관심 카테고리를 "카페, 맛집, 공원"처럼 이름으로. 이름 목록을 못 받았으면 코드 그대로. 없으면 "-" */
-    val interestsText: String
-        get() = if (interests.isEmpty()) "-"
-        else interests.joinToString(", ") { categoryNames[it] ?: it }
-}
+)
 
 class MyPageViewModel : ViewModel() {
     private val _ui = MutableStateFlow(MyPageUiState())
     val ui = _ui.asStateFlow()
 
     /**
-     * 마이 탭에 들어올 때마다 부름 (하위 화면에서 돌아올 때도 → 바뀐 닉네임/프로필이 바로 보임).
+     * 마이 탭에 들어올 때마다 부름 (하위 화면에서 돌아올 때도 → 바뀐 닉네임이 바로 보임).
      * 서로 상관없는 요청이라 모두 동시에 보냄.
      * 지금 진행 중인 불러오기. 탭을 빠르게 오가서 refresh()가 겹치면 이전 것을 취소함
      * → 늦게 온 이전 응답이 새 값을 덮어쓰지 않음 (StatsScreen.kt의 statsJob, PointHistoryScreen.kt의 historyJob과 같은 방식)
@@ -112,13 +100,11 @@ class MyPageViewModel : ViewModel() {
     private var refreshJob: Job? = null
 
     fun refresh() {
-        refreshJob?.cancel() // 이전 요청 취소. 안의 async 6개도 같이 취소됨
+        refreshJob?.cancel() // 이전 요청 취소. 안의 async 4개도 같이 취소됨
         _ui.update { it.copy(loading = true, error = null) }
         refreshJob = viewModelScope.launch {
             val meCall = async { apiCall { Network.api.me() } }
             val pointCall = async { apiCall { Network.api.pointSummary() } }
-            val onboardingCall = async { apiCall { Network.api.onboarding() } }
-            val categoriesCall = async { fetchCategoryNames() } // 코드 → 이름 (MyPageCommon.kt)
             // 활동 일지는 최신순이라 앞에서 몇 개만 받으면 그게 가장 최근 퀘스트
             val recentCall = async { apiCall { Network.api.completionLog(size = RECENT_QUEST_COUNT) } }
             // 이번 달(오늘이 들어 있는 달) 통계. date를 안 보내면 서버가 오늘 기준으로 계산
@@ -126,31 +112,23 @@ class MyPageViewModel : ViewModel() {
 
             val me = meCall.await()
             val point = pointCall.await()
-            val onboarding = onboardingCall.await()
-            val categories = categoriesCall.await()
             val recent = recentCall.await()
             val stats = statsCall.await()
 
-            // 화면 핵심(프로필, 포인트, 내 프로필, 내 활동) 중 하나라도 실패하면 위쪽에 에러를 보여줌.
-            // 카테고리 이름·통계는 실패해도 코드나 "-"로 대신 보여줄 수 있어서 에러로 치지 않음.
+            // 화면 핵심(프로필, 포인트, 내 활동) 중 하나라도 실패하면 위쪽에 에러를 보여줌.
+            // 통계는 실패해도 "-"로 대신 보여줄 수 있어서 에러로 치지 않음.
             val failure = me.exceptionOrNull()
                 ?: point.exceptionOrNull()
-                ?: onboarding.exceptionOrNull()
                 ?: recent.exceptionOrNull()
 
             _ui.update { s ->
                 val m = me.getOrNull()
-                val o = onboarding.getOrNull()
                 s.copy(
                     loading = false,
                     error = failure?.message,
                     // 받기에 성공한 값만 바꾸고, 실패한 칸은 전에 보던 값을 그대로 둠
                     nickname = m?.nickname ?: s.nickname,
                     totalPoint = point.getOrNull()?.totalPoint ?: s.totalPoint,
-                    gender = o?.gender ?: s.gender,
-                    ageGroup = o?.ageGroup ?: s.ageGroup,
-                    interests = o?.interests ?: s.interests,
-                    categoryNames = categories.getOrNull() ?: s.categoryNames,
                     // 성공했으면 빈 목록(= 인증한 적 없음)도 그대로 반영해야 "최근 퀘스트가 없습니다"가 나옴
                     recentQuests = recent.getOrNull()?.completions?.take(RECENT_QUEST_COUNT) ?: s.recentQuests,
                     monthStats = stats.getOrNull() ?: s.monthStats,
@@ -162,9 +140,8 @@ class MyPageViewModel : ViewModel() {
 
 /**
  * 누르면 다른 화면으로 가는 곳들. 실제 이동은 AppNavHost가 함
- *   onOpenPersonalInfo: 닉네임 옆 톱니바퀴 → 개인정보 관리 (닉네임 수정, 로그아웃, 탈퇴)
- *   onOpenPointHistory: 포인트 카드 → 포인트 내역
- *   onOpenProfileEdit : 내 프로필 [수정하기 >] → 내 프로필 수정 (성별, 나이대, 관심 카테고리)
+ *   onOpenPersonalInfo: 닉네임 옆 톱니바퀴 → 개인정보 관리 (닉네임·성별·나이대·관심 카테고리 수정, 로그아웃, 탈퇴)
+ *   onOpenPointHistory: 닉네임 아래 포인트 줄("1,300점 >") → 포인트 내역 (PointHistoryScreen)
  *   onOpenActivityLog : 내 활동 [전체 보기 >] → 활동 일지
  *   onOpenStats       : 통계 [전체 보기 >] → 통계
  */
@@ -172,7 +149,6 @@ class MyPageViewModel : ViewModel() {
 fun MyPageScreen(
     onOpenPersonalInfo: () -> Unit,
     onOpenPointHistory: () -> Unit,
-    onOpenProfileEdit: () -> Unit,
     onOpenActivityLog: () -> Unit,
     onOpenStats: () -> Unit,
     vm: MyPageViewModel = viewModel(),
@@ -194,9 +170,12 @@ fun MyPageScreen(
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ProfileHeader(ui, onOpenPersonalInfo = onOpenPersonalInfo)
-            PointCard(ui.totalPoint, onClick = onOpenPointHistory)
-            ProfileCard(ui, onEdit = onOpenProfileEdit)
+            // 프로필 머리: 사진 | 닉네임 + 톱니바퀴, 그 아래 줄에 포인트
+            ProfileHeader(
+                ui,
+                onOpenPersonalInfo = onOpenPersonalInfo,
+                onOpenPointHistory = onOpenPointHistory, // 포인트 줄을 누르면 포인트 내역으로
+            )
             ActivityCard(ui, onSeeAll = onOpenActivityLog)
             StatsCard(ui.monthStats, onSeeAll = onOpenStats)
         }
@@ -225,23 +204,28 @@ private val SETTINGS_BUTTON_SIZE = 40.dp
 
 /**
  *   (사진)  [닉네임][⚙]
- *     ↑ 사진, 닉네임, 톱니바퀴를 "한 Row"에 넣고 CenterVertically
- *       → 셋의 세로 가운데가 모두 사진의 가운데 선에 맞음
+ *           [1,300점 >]      ← 닉네임 바로 아래 줄. 누르면 포인트 내역(PointHistoryScreen)
  *
- * - ★ 닉네임과 톱니바퀴는 안쪽 Row로 한 덩어리로 묶고 offset으로 조금 위로 올림
- *   (사진은 바깥 Row에 그대로 있어서 안 움직임. 눈으로 볼 때 사진보다 살짝 위에 있는 게 더 자연스러워서)
- * - 톱니바퀴는 닉네임 바로 옆에 붙음 (닉네임 칸은 weight(1f, fill = false))
+ * - 사진 | 오른쪽 덩어리(Column) 를 한 Row에 넣고 CenterVertically
+ *   → 오른쪽 덩어리(닉네임 줄 + 포인트 줄) 전체의 세로 가운데가 사진의 가운데 선에 맞음
+ * - ★ 오른쪽 덩어리는 offset 없이 사진과 세로 가운데를 맞춤
+ * - 닉네임 줄: 톱니바퀴는 닉네임 바로 옆에 붙음 (닉네임 칸은 weight(1f, fill = false))
  *   닉네임이 아주 길면 닉네임만 ...으로 줄고 톱니바퀴는 항상 보임
+ * - 포인트 줄: 현재 포인트를 보여주고 누르면 포인트 내역으로 감 (PointLine)
  */
 @Composable
-private fun ProfileHeader(ui: MyPageUiState, onOpenPersonalInfo: () -> Unit) {
-    // 닉네임 글자: titleLarge(22sp)보다 조금 크게 headlineSmall(24sp).
-    // centeredText(MyPageCommon.kt): 글자 위아래 여백을 잘라서 글자 모양이 사진·톱니바퀴의 가운데 선에 오게 함
-    val nicknameStyle = centeredText(MaterialTheme.typography.headlineSmall)
+private fun ProfileHeader(
+    ui: MyPageUiState,
+    onOpenPersonalInfo: () -> Unit,
+    onOpenPointHistory: () -> Unit, // 닉네임 아래 포인트 줄을 누르면 부름 → 포인트 내역
+) {
+    // 닉네임 글자: titleLarge(22sp)보다 조금 크게 headlineMedium(28sp).
+    // centeredText(MyPageCommon.kt): 글자 위아래 여백을 잘라서 글자 모양이 톱니바퀴의 가운데 선에 오게 함
+    val nicknameStyle = centeredText(MaterialTheme.typography.headlineMedium)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically, // 사진, 닉네임, 톱니바퀴 모두 같은 가운데 선
+        verticalAlignment = Alignment.CenterVertically, // 사진과 오른쪽 덩어리(닉네임 줄 + 포인트 줄)의 가운데 선을 맞춤
     ) {
         // 프로필 사진 자리: 파스텔 동그라미 안의 발바닥 (ui/theme/Theme.kt의 PawAvatar).
         // 랭킹 화면의 프로필 동그라미와 같은 모양이라 앱 전체가 같은 그림으로 보임.
@@ -250,106 +234,81 @@ private fun ProfileHeader(ui: MyPageUiState, onOpenPersonalInfo: () -> Unit) {
         PawAvatar(BbolPastels[0], PROFILE_PHOTO_SIZE)
         Spacer(Modifier.width(16.dp))
 
-        // ★ 닉네임 + 톱니바퀴 덩어리
+        // ★ 오른쪽 덩어리: 위 = 닉네임 + 톱니바퀴, 아래 = 현재 포인트
         // - weight(1f): 사진 옆에 남는 폭을 이 덩어리가 전부 받음
         //   → 안쪽의 weight(1f, fill = false) 규칙(긴 닉네임은 ...으로 줄고 톱니바퀴는 항상 보임)이 그대로 작동
-        // - offset(y = 음수): 그리는 위치만 위로 옮김. 줄 높이와 사진 위치는 안 바뀜
-        //   더 올리려면 숫자를 키우면 됨 (-3.dp, -4.dp ...)
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .offset(y = (-10).dp),
-            verticalAlignment = Alignment.CenterVertically, // 닉네임과 톱니바퀴끼리 같은 가운데 선
+        // - 세로 위치: 바깥 Row의 CenterVertically 덕분에 두 줄 덩어리의 가운데 = 사진 동그라미의 가운데.
+        //   조금 위/아래로 옮기고 싶으면 .offset(y = 4.dp) 같은 걸 weight 뒤에 붙이면 됨 (양수 = 아래, 음수 = 위)
+        //   (offset import도 다시 추가해야 함: androidx.compose.foundation.layout.offset)
+        Column(
+            modifier = Modifier.weight(1f),
         ) {
-            val noNickname = ui.nickname.isEmpty()
-            OneLineText(
-                when {
-                    !noNickname -> ui.nickname
-                    ui.loading -> "" // 불러오는 중에는 비워 둠 ("닉네임 없음"이 잠깐 깜빡이지 않게)
-                    else -> "닉네임 없음"
-                },
-                style = nicknameStyle,
-                color = if (noNickname) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                // fill = false: 닉네임 글자 길이만큼만 차지해서 톱니바퀴가 닉네임 바로 옆에 붙음.
-                // 그래도 weight가 있어서 닉네임이 아주 길면 남는 폭 안에서 ...으로 줄고, 톱니바퀴는 화면 밖으로 안 밀려남
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(Modifier.width(4.dp)) // 닉네임과 톱니바퀴 사이 간격 (IconButton 자체 여백이 있어서 조금만)
-
-            IconButton(onClick = onOpenPersonalInfo, modifier = Modifier.size(SETTINGS_BUTTON_SIZE)) {
-                Icon(
-                    Icons.Outlined.Settings,
-                    contentDescription = "개인정보 관리",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-        }
-    }
-}
-
-// ---------------- 2) 포인트 카드 ----------------
-
-/**
- *   [포인트 ................. (weight 1f)][1,300점 (오른쪽 정렬)][>]
- *
- * 값은 화살표 바로 앞, 오른쪽 끝에 붙어 있어서 자릿수가 늘어도 오른쪽 끝선이 그대로임.
- * 카드 전체를 누르면 포인트 내역으로 감
- */
-@Composable
-private fun PointCard(totalPoint: Long?, onClick: () -> Unit) {
-    MyPageCard(onClick = onClick) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = CARD_H_PADDING, vertical = CARD_V_PADDING), // 제목 줄 없는 카드 (MyPageCommon.kt)
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OneLineText(
-                "포인트",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            OneLineText(
-                totalPoint?.let { formatPoint(it) } ?: "-", // 1300 → "1,300점" (MyPageCommon.kt)
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                textAlign = TextAlign.End,
-            )
-            Spacer(Modifier.width(4.dp))
-            Chevron()
-        }
-    }
-}
-
-// ---------------- 3) 내 프로필 카드 ----------------
-
-/**
- *   내 프로필                         수정하기 >
- *   ─────────────────────────────────────────
- *   성별        (고정 96dp)                여성
- *   나이대                                 20대
- *   관심 카테고리                  카페, 맛집, 공원
- *
- * 온보딩에서 고른 값. [수정하기 >]를 누르면 내 프로필 수정 화면으로 감
- */
-@Composable
-private fun ProfileCard(ui: MyPageUiState, onEdit: () -> Unit) {
-    MyPageCard {
-        Column {
-            CardHeader(title = "내 프로필", action = "수정하기", onAction = onEdit)
-            Column(
-                modifier = Modifier.padding(horizontal = CARD_H_PADDING, vertical = CARD_BODY_V_PADDING), // 제목 줄과 같은 좌우선
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            // ---- 윗줄: 닉네임 + 톱니바퀴 (예전 코드 그대로, 바깥 modifier만 fillMaxWidth로) ----
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically, // 닉네임과 톱니바퀴끼리 같은 가운데 선
             ) {
-                InfoRow("성별", genderLabel(ui.gender))
-                InfoRow("나이대", ageGroupLabel(ui.ageGroup))
-                InfoRow("관심 카테고리", ui.interestsText)
+                val noNickname = ui.nickname.isEmpty()
+                OneLineText(
+                    when {
+                        !noNickname -> ui.nickname
+                        ui.loading -> "" // 불러오는 중에는 비워 둠 ("닉네임 없음"이 잠깐 깜빡이지 않게)
+                        else -> "닉네임 없음"
+                    },
+                    style = nicknameStyle,
+                    color = if (noNickname) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    // fill = false: 닉네임 글자 길이만큼만 차지해서 톱니바퀴가 닉네임 바로 옆에 붙음.
+                    // 그래도 weight가 있어서 닉네임이 아주 길면 남는 폭 안에서 ...으로 줄고, 톱니바퀴는 화면 밖으로 안 밀려남
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(4.dp)) // 닉네임과 톱니바퀴 사이 간격 (IconButton 자체 여백이 있어서 조금만)
+
+                IconButton(onClick = onOpenPersonalInfo, modifier = Modifier.size(SETTINGS_BUTTON_SIZE)) {
+                    Icon(
+                        Icons.Outlined.Settings,
+                        contentDescription = "개인정보 관리",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
+
+            // ---- 아랫줄: 현재 포인트 ----
+            PointLine(ui.totalPoint, onClick = onOpenPointHistory)
         }
     }
 }
 
-// ---------------- 4) 내 활동 카드 ----------------
+/**
+ *   [1,300점][>]
+ *
+ * 닉네임 바로 아래에 붙는 "현재 포인트" 줄 (GET /users/me/points 의 totalPoint).
+ * - 아직 못 받았으면(null) "-" 로 보여줌 (예전 포인트 카드와 같은 규칙)
+ * - 누르면 포인트 내역 화면(PointHistoryScreen)으로 감. ">" 화살표(Chevron, MyPageCommon.kt)로 눌리는 곳인 걸 알려줌
+ * - 줄 전체 폭이 아니라 "1,300점 >" 글자 부분만 눌림 → 옆 빈 곳을 눌러서 잘못 넘어가는 일이 없음
+ * - clip(둥근 모서리) → clickable 순서: 누를 때 생기는 물결(ripple)이 둥근 모양 안에서만 보임
+ * - padding을 clickable 뒤에 줘서, 글자 주변 여백까지 눌리는 영역에 들어가게 함 (손가락으로 누르기 쉽게)
+ */
+@Composable
+private fun PointLine(totalPoint: Long?, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, // 포인트 글자와 화살표의 가운데 선을 맞춤
+    ) {
+        OneLineText(
+            totalPoint?.let { formatPoint(it) } ?: "-", // 1300 → "1,300점" (MyPageCommon.kt)
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary, // 앱 대표색으로 눈에 띄게 (내 활동 카드의 "+15점"과 같은 색)
+        )
+        Spacer(Modifier.width(2.dp)) // 글자와 화살표 사이 간격
+        Chevron(tint = MaterialTheme.colorScheme.onSurfaceVariant) // 흐린 ">" (카드 제목 줄의 화살표와 같은 색)
+    }
+}
+
+// ---------------- 2) 내 활동 카드 ----------------
 
 /** 내 활동 줄에서 장소 이름과 점수 사이 간격 */
 private val QUEST_NAME_POINT_GAP = 12.dp
@@ -425,7 +384,7 @@ private fun RecentQuestRow(quest: CompletionLogItem) {
     }
 }
 
-// ---------------- 5) 통계 카드 ----------------
+// ---------------- 3) 통계 카드 ----------------
 
 /**
  *   통계                              전체 보기 >
