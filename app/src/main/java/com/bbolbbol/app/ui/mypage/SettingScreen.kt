@@ -126,7 +126,7 @@ data class SettingUiState(
     val email: String? = null, // 카카오 가입자가 이메일 제공에 동의 안 했으면 null
     val loginType: String = "", // EMAIL 또는 KAKAO
 
-    // 내 프로필 (GET /users/me/onboarding + GET /place-categories). 예전 ProfileEditUiState에 있던 값들
+    // 내 프로필 (GET /users/me/onboarding + GET /place-categories).
     val profileLoaded: Boolean = false, // 두 요청이 다 성공해야 true. false면 칩 카드를 안 그림 (빈 칩을 고르고 저장하면 안 되니까)
     val gender: String? = null, // 고르고 있는 성별 (MALE, FEMALE). null이면 아직 안 고름 → 저장 못 함
     val ageGroup: String? = null, // 고르고 있는 나이대 (TEENS ~ FIFTIES_PLUS). null이면 아직 안 고름 → 저장 못 함
