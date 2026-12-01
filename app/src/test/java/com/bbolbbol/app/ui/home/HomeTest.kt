@@ -1,0 +1,48 @@
+package com.bbolbbol.app.ui.home
+
+import com.bbolbbol.app.data.CompletionLogItem
+import com.bbolbbol.app.data.RecommendedPlace
+import java.time.LocalDateTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class HomeTest {
+    @Test
+    fun todoComesFirstAndDoneShowsTimeAndPoint() {
+        val recommended = listOf(
+            RecommendedPlace(2, "정독도서관", 37.58, 126.98, expectedPoint = 300, isCompleted = false, reason = "아직 안 가본 곳이에요"),
+            // 오늘 이미 인증한 추천 장소는 아래 "인증 완료" 줄과 겹치므로 뺌
+            RecommendedPlace(1, "경복궁", 37.57, 126.97, expectedPoint = 150, isCompleted = true, reason = "가까운 곳이에요"),
+        )
+        val done = listOf(
+            CompletionLogItem(completionId = 9, placeId = 1, placeName = "경복궁", earnedPoint = 150, completedAt = "2026-11-29T20:30:12"),
+        )
+        assertEquals(
+            listOf(
+                HomeQuest(2, "정독도서관", "아직 안 가본 곳이에요", "300점", done = false),
+                HomeQuest(1, "경복궁", "인증 완료 · 20:30", "+150점", done = true),
+            ),
+            homeQuests(recommended, done),
+        )
+    }
+
+    @Test
+    fun photoDeadlineIsOneHourAfterCheckIn() {
+        val item = CompletionLogItem(completionId = 9, placeId = 1, completedAt = "2026-11-29T20:30:12")
+        val now = LocalDateTime.parse("2026-11-29T21:00:00")
+        assertEquals("21:30", photoDeadline(item, now))
+        assertNull(photoDeadline(item, now.plusHours(1))) // 마감이 지남
+        assertNull(photoDeadline(item.copy(photoUrl = "/files/a.jpg"), now)) // 이미 올림
+    }
+
+    @Test
+    fun achievementLevelGoesUpAtEachGoal() {
+        assertEquals(0, Achievement.POINT.level(999))
+        assertEquals(1, Achievement.POINT.level(1_000))
+        assertEquals("누적 3,000점 달성", Achievement.POINT.title(Achievement.POINT.level(4_999)))
+        // 등수는 낮을수록 좋음
+        assertEquals(0, Achievement.RANK.level(11))
+        assertEquals("주간 랭킹 3위 안에 진입", Achievement.RANK.title(Achievement.RANK.level(2)))
+    }
+}

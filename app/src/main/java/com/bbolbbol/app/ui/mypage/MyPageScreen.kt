@@ -458,9 +458,9 @@ private fun StatsCard(stats: StatsResponse?, onSeeAll: () -> Unit) {
     }
 }
 
-/** 통계 카드의 한 칸: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬 */
+/** 통계 카드의 한 칸: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬. 홈 화면(HomeScreen.kt)도 같이 씀 */
 @Composable
-private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+internal fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         OneLineText(
             label,

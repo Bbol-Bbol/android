@@ -8,6 +8,7 @@ class BbolApp : Application() {
     override fun onCreate() {
         super.onCreate()
         TokenStore.init(this)
+        AppIcon.init(this)
         // 키가 비어 있으면 init이 예외를 던져서 앱이 켜지자마자 죽음.
         // 키가 없을 때는 건너뛰고, 지도 탭에서 키를 넣으라는 안내만 보여줌 (MapScreen)
         if (BuildConfig.KAKAO_NATIVE_APP_KEY.isNotBlank()) {

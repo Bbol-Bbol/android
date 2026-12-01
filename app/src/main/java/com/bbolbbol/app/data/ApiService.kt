@@ -81,6 +81,7 @@ data class PlaceDetail(
     val phone: String? = null,
     val radius: Int, // 인증 반경(m). 이 안에 있어야 도착 인증을 할 수 있음
     val kakaoPlaceUrl: String,
+    val rewardPoint: Int, // 장소 점수 (첫 방문에 받는 전액)
     val expectedPoint: Int, // 지금 인증하면 받을 점수 (재방문이면 절반)
     val photoBonusAvailable: Boolean, // 인증 후 사진을 올리면 보너스를 받을 수 있는지
     val isHot: Boolean,

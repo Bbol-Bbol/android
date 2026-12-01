@@ -11,18 +11,84 @@
     <!-- usesCleartextTraffic: 로컬 개발 서버가 http라서 허용. 배포 서버가 https가 되면 지우기 -->
     <application
         android:name=".BbolApp"
+        android:icon="@mipmap/ic_launcher_0"
         android:label="@string/app_name"
         android:theme="@style/Theme.BbolBbol"
         android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true" />
+
+        <!-- 런처 아이콘이 여는 곳. 화면 없이 MainActivity만 띄우고 끝남 (이유는 AppIcon.kt의 LauncherActivity) -->
+        <activity
+            android:name=".LauncherActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- 런처 아이콘 5개 (발바닥 캐릭터 0 = 기운 넘침 ... 4 = 쓰러짐). 한 번에 하나만 켜 둠 (AppIcon.kt).
+             도착 인증 없이 이틀이 지날 때마다 다음 아이콘으로 바뀌고, 인증하면 .Icon0으로 돌아옴.
+             .Icon0이 꺼져 있는 동안 Android Studio의 Run이 "Activity class does not exist"로 실패하면
+             실행 설정의 Launch를 Specified Activity = MainActivity로 바꾸기 -->
+        <activity-alias
+            android:name=".Icon0"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_0"
+            android:targetActivity=".LauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".Icon1"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_1"
+            android:targetActivity=".LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".Icon2"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_2"
+            android:targetActivity=".LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".Icon3"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_3"
+            android:targetActivity=".LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".Icon4"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_4"
+            android:targetActivity=".LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 다음 단계로 바뀔 시각에 맞춰 둔 알람을 받아 아이콘을 바꿈 (AppIcon.kt) -->
+        <receiver android:name=".IdleIconReceiver" android:exported="false" />
 
         <!-- 인증 사진을 찍을 때 카메라 앱에 저장할 파일 위치를 넘겨주는 데 필요 -->
         <provider

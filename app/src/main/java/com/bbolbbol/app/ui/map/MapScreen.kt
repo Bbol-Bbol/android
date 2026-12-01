@@ -23,6 +23,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -67,6 +69,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -82,6 +85,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bbolbbol.app.AppIcon
 import com.bbolbbol.app.BuildConfig
 import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.CompletionRequest
@@ -92,6 +96,8 @@ import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.theme.BbolPastels
+import com.bbolbbol.app.ui.theme.Celebration
 import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
@@ -137,7 +143,7 @@ import java.time.ZoneId
 import kotlin.coroutines.resume
 
 // 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치이기도 함
-private val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
+internal val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
 
 // ponytail: 경복궁에서 6km 안이면 종로구로 봄(종로구 전체 + 주변 조금). 서비스 지역이 늘어나면 서버에서 받기
 private const val SERVICE_RADIUS_M = 6000
@@ -155,6 +161,7 @@ data class MapUiState(
     val moveTo: Place? = null, // 지도를 이 장소로 옮겨야 함(랭킹에서 장소를 골랐을 때). 옮기고 나면 null
     val checkingIn: Boolean = false, // 도착 인증 요청 중
     val checkIn: CompletionResponse? = null, // 이 시트에서 방금 성공한 도착 인증
+    val celebrate: Boolean = false, // 방금 인증에 성공해서 축하 창(폭죽)을 띄움. 닫으면 false
     val checkInError: String? = null,
     // 사진을 올릴 수 있는 인증의 completionId(오늘 이 장소에서 한 인증 중 아직 사진이 없는 것). 없으면 null.
     // 방금 인증했으면 그 인증이고, 이미 인증해 둔 장소를 열었으면 활동 일지에서 찾음 (앱을 껐다 켜도 올릴 수 있게)
@@ -169,7 +176,7 @@ data class MapUiState(
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움 */
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
-        checkingIn = false, checkIn = null, checkInError = null,
+        checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
         photoFor = null, uploadingPhoto = false, photo = null, photoError = null,
     )
 }
@@ -292,6 +299,7 @@ class MapViewModel : ViewModel() {
                 )
                 apiCall { Network.api.complete(placeId, body) }
             }
+            if (result.isSuccess) AppIcon.onProgress() // 아이콘의 발바닥이 다시 기운을 차림
             _ui.update { ui ->
                 // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
                 val marked = if (result.isFailure) ui else ui.copy(
@@ -302,6 +310,7 @@ class MapViewModel : ViewModel() {
                 marked.copy(
                     checkingIn = false,
                     checkIn = result.getOrNull(),
+                    celebrate = result.isSuccess,
                     checkInError = rejectMessage(result.exceptionOrNull()),
                     photoFor = result.getOrNull()?.completionId,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
@@ -311,6 +320,9 @@ class MapViewModel : ViewModel() {
             }
         }
     }
+
+    /** 축하 창을 닫음 */
+    fun celebrated() = _ui.update { it.copy(celebrate = false) }
 
     /**
      * 찍은 사진을 도착 인증에 올림. 실패해도 인증과 기본 점수는 이미 처리됐으므로 다시 시도할 수 있음.
@@ -598,6 +610,15 @@ fun MapScreen(placeToOpen: Long? = null, onPlaceOpened: () -> Unit = {}, vm: Map
         }
     }
 
+    // 방금 인증에 성공했으면 장소 시트 위에 축하 창(폭죽)
+    ui.checkIn?.takeIf { ui.celebrate }?.let { done ->
+        Celebration(
+            title = "퀘스트 달성!",
+            lines = listOf("${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요!"),
+            onDismiss = vm::celebrated,
+        )
+    }
+
     if (ui.showRecommended) {
         ModalBottomSheet(onDismissRequest = vm::closeRecommended) {
             RecommendedSheet(ui, myLocation) { placeId ->
@@ -751,41 +772,65 @@ private fun RecommendedSheet(ui: MapUiState, myLocation: Location?, onPlaceClick
             places == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             places.isEmpty() -> Text("추천할 장소가 아직 없어요.", Modifier.padding(horizontal = 24.dp))
             else -> places.forEach { place ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlaceClick(place.placeId) }
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    PawAvatar(MaterialTheme.colorScheme.tertiaryContainer, 40.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            place.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        // 추천 이유는 서버가 준 문장 그대로
-                        Text(place.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            if (place.isCompleted) "인증 완료" else "${place.expectedPoint}점",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        // 내 위치를 알 때만 거리를 보여줌
-                        myLocation?.let {
-                            Text(
-                                distanceText(it.distanceTo(LatLng.from(place.lat, place.lng))),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                QuestRow(
+                    name = place.name,
+                    sub = place.reason, // 추천 이유는 서버가 준 문장 그대로
+                    trailing = if (place.isCompleted) "인증 완료" else "${place.expectedPoint}점",
+                    // 내 위치를 알 때만 거리를 보여줌
+                    trailingSub = myLocation?.let { distanceText(it.distanceTo(LatLng.from(place.lat, place.lng))) },
+                    onClick = { onPlaceClick(place.placeId) },
+                )
+            }
+        }
+    }
+}
+
+/** 퀘스트 한 줄: 동그라미 | 이름 + 설명 | 오른쪽 값(+ 작은 글자). 지도의 추천 목록과 홈 화면(HomeScreen.kt)이 같이 씀 */
+@Composable
+internal fun QuestRow(
+    name: String,
+    sub: String,
+    trailing: String,
+    onClick: () -> Unit,
+    trailingSub: String? = null,
+    done: Boolean = false, // 오늘 인증한 곳이면 발바닥 대신 체크
+    horizontalPadding: Dp = 24.dp,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = horizontalPadding, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (done) {
+            Box(Modifier.size(40.dp).background(BbolPastels[3], CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            }
+        } else {
+            PawAvatar(MaterialTheme.colorScheme.tertiaryContainer, 40.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                // 한글은 글자 사이 아무 데서나 줄이 바뀌어서 "않았어/요"처럼 끊김.
+                // 붙어 있는 글자 사이마다 줄바꿈 금지 문자(U+2060)를 넣어 띄어쓰기에서만 줄이 바뀌게 함
+                sub.replace(Regex("(?<=\\S)(?=\\S)"), "\u2060"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(trailing, style = MaterialTheme.typography.titleMedium)
+            trailingSub?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -795,12 +840,14 @@ private fun RecommendedSheet(ui: MapUiState, myLocation: Location?, onPlaceClick
 internal fun distanceText(meters: Float): String =
     if (meters < 1000) "${meters.toInt()}m" else "${"%.1f".format(meters / 1000)}km"
 
+/** 사진 보너스 점수. 인증 전에는 서버가 주지 않아서 명세에 적힌 값을 그대로 씀 (홈 화면도 같이 씀) */
+internal const val PHOTO_BONUS_POINT = 50
+
 /** 바텀시트의 점수 문구. 예: "첫 방문 300점 + 사진 보너스 50점", "재방문 150점" */
 internal fun pointText(detail: PlaceDetail): String = when {
     detail.isCompleted -> "오늘 인증 완료"
     detail.visitedBefore -> "재방문 ${detail.expectedPoint}점"
-    // 사진 보너스 점수는 서버가 주지 않아서 명세에 적힌 50점을 그대로 씀
-    else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 50점" else ""
+    else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 ${PHOTO_BONUS_POINT}점" else ""
 }
 
 /** [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null */
