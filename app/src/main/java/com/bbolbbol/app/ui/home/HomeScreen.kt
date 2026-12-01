@@ -23,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -292,6 +294,7 @@ fun HomeScreen(
     val openRecommended = {
         vm.loadRecommended(myLocation?.latitude ?: JONGNO.latitude, myLocation?.longitude ?: JONGNO.longitude)
     }
+    val scope = rememberCoroutineScope() // 추천 목록 시트에서 장소를 누를 때 씀 (아래)
 
     // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨)
     LaunchedEffect(Unit) { vm.refresh() }
@@ -394,8 +397,13 @@ fun HomeScreen(
     if (ui.showRecommended) {
         ModalBottomSheet(onDismissRequest = vm::closeRecommended) {
             RecommendedSheet(ui.recommended, ui.recommendedError, ui.categoryNames, myLocation, accepted.map { it.placeId }) { placeId ->
-                vm.closeRecommended()
-                onPlaceClick(placeId) // 지도 탭에서 그 장소를 엶
+                scope.launch {
+                    vm.closeRecommended()
+                    // 시트가 빠진 화면이 한 번 그려진 뒤에 넘어감. 바로 넘어가면 홈이 상태를 더 받지 않아서
+                    // (collectAsStateWithLifecycle) 탭이 바뀌는 동안 시트가 남아 비침
+                    withFrameNanos { }
+                    onPlaceClick(placeId) // 지도 탭에서 그 장소를 엶
+                }
             }
         }
     }
