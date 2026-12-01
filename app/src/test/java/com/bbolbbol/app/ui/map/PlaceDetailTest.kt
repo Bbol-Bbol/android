@@ -84,7 +84,9 @@ class PlaceDetailTest {
         // 서버(local 프로파일)가 실제로 준 GET /places/recommendations 응답에서 장소 하나만 남김
         val body = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"places":[{"placeId":23,"name":"국립현대미술관 서울관","category":"MUSEUM","lat":37.5791,"lng":126.9804,"distance":219,"radius":100,"notifyRadius":200,"rewardPoint":300,"expectedPoint":300,"isHot":true,"hotType":"CURATED","visitedBefore":false,"isCompleted":false,"reason":"뽈뽈이 고른 추천 장소, 아직 가보지 않았어요"}]}}"""
         val place = Network.json.decodeFromString<ApiResponse<RecommendedPlaceListResponse>>(body).data!!.places.single()
-        assertEquals("뽈뽈이 고른 추천 장소, 아직 가보지 않았어요", place.reason)
+        // 목록의 꼬리표에 쓰는 값. 서버가 주는 추천 이유(reason) 문장은 화면에 안 써서 읽지 않음
+        assertEquals("MUSEUM", place.category)
+        assertTrue(place.isHot)
         assertEquals(300, place.expectedPoint)
 
         assertEquals("219m", distanceText(219.6f))

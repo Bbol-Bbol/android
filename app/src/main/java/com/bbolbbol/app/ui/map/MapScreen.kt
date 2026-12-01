@@ -686,7 +686,8 @@ fun MapScreen(
 
     if (ui.showRecommended) {
         ModalBottomSheet(onDismissRequest = vm::closeRecommended) {
-            RecommendedSheet(ui, myLocation, accepted.map { it.placeId }) { placeId ->
+            val categoryNames = ui.categories.associate { it.code to it.name }
+            RecommendedSheet(ui.recommended, ui.recommendedError, categoryNames, myLocation, accepted.map { it.placeId }) { placeId ->
                 vm.closeRecommended()
                 vm.openPlace(placeId) // 랭킹에서 장소를 골랐을 때처럼 지도를 그 장소로 옮기고 상세를 엶
             }
@@ -846,10 +847,20 @@ private fun PlaceSheet(
     }
 }
 
-/** [오늘의 추천 퀘스트]를 누르면 뜨는 추천 장소 목록. 장소를 누르면 onPlaceClick에 그 장소의 id를 넘김 */
+/**
+ * [오늘의 추천 퀘스트]를 누르면 뜨는 추천 장소 목록. 지도와 홈 화면(HomeScreen.kt)이 같이 씀.
+ * places = 추천 장소 (불러오는 중이거나 실패했으면 null), categoryNames = 카테고리 코드 → 이름.
+ * 장소를 누르면 onPlaceClick에 그 장소의 id를 넘김
+ */
 @Composable
-private fun RecommendedSheet(ui: MapUiState, myLocation: Location?, acceptedIds: List<Long>, onPlaceClick: (placeId: Long) -> Unit) {
-    val places = ui.recommended
+internal fun RecommendedSheet(
+    places: List<RecommendedPlace>?,
+    error: String?,
+    categoryNames: Map<String, String>,
+    myLocation: Location?,
+    acceptedIds: List<Long>,
+    onPlaceClick: (placeId: Long) -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Text(
             "오늘의 추천 퀘스트",
@@ -857,14 +868,15 @@ private fun RecommendedSheet(ui: MapUiState, myLocation: Location?, acceptedIds:
             style = MaterialTheme.typography.headlineMedium,
         )
         when {
-            ui.recommendedError != null ->
-                Text(ui.recommendedError, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.error)
+            error != null -> Text(error, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.error)
             places == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             places.isEmpty() -> Text("추천할 장소가 아직 없어요.", Modifier.padding(horizontal = 24.dp))
             else -> places.forEach { place ->
                 QuestRow(
                     name = place.name,
-                    sub = place.reason, // 추천 이유는 서버가 준 문장 그대로
+                    sub = "", // 설명 대신 꼬리표를 보여줌
+                    category = categoryNames[place.category],
+                    hot = place.isHot,
                     trailing = when {
                         place.isCompleted -> "인증 완료"
                         place.placeId in acceptedIds -> "진행 중"
@@ -1043,6 +1055,15 @@ private fun CategoryChips(categories: List<Category>, selected: String?, onSelec
     }
 }
 
+/**
+ * 퀘스트 줄의 작은 꼬리표. 장소 시트의 분류 칩과 같은 색이고, Surface가 글자색을 바탕색에 맞춰 줌.
+ * 이 파일의 Color는 마커를 그리는 android.graphics.Color라서 Compose 색은 전체 이름으로 적음
+ */
+@Composable
+private fun QuestTag(text: String, color: androidx.compose.ui.graphics.Color) = Surface(color = color, shape = CircleShape) {
+    Text(text, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+}
+
 /** 퀘스트 완료 축하 창의 내용. 사진 보너스가 남아 있으면 같이 알려줌 */
 internal fun celebrationLines(done: CompletionResponse): List<String> = listOfNotNull(
     "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요!",
@@ -1056,13 +1077,18 @@ internal fun photoButtonText(done: CompletionResponse?, uploading: Boolean): Str
     else -> "사진 올리기"
 }
 
-/** 퀘스트 한 줄: 동그라미 | 이름 + 설명 | 오른쪽 값(+ 작은 글자)이나 버튼. 지도의 추천 목록과 홈 화면(HomeScreen.kt)이 같이 씀 */
+/**
+ * 퀘스트 한 줄: 동그라미 | 이름 + 꼬리표 + 설명 | 오른쪽 값(+ 작은 글자)이나 버튼. 추천 목록과 홈 화면(HomeScreen.kt)이 같이 씀.
+ * 꼬리표는 추천 장소에만 붙임: hot = "뽈뽈 추천", category = 카테고리 이름(예: "카페"). 설명(sub)이 비어 있으면 그 줄은 안 그림
+ */
 @Composable
 internal fun QuestRow(
     name: String,
     sub: String,
     trailing: String,
     onClick: () -> Unit,
+    category: String? = null,
+    hot: Boolean = false,
     trailingSub: String? = null,
     done: Boolean = false, // 오늘 인증한 곳이면 발바닥 대신 체크
     horizontalPadding: Dp = 24.dp,
@@ -1091,7 +1117,13 @@ internal fun QuestRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            if (hot || category != null) {
+                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (hot) QuestTag("뽈뽈 추천", MaterialTheme.colorScheme.tertiaryContainer)
+                    category?.let { QuestTag(it, MaterialTheme.colorScheme.primaryContainer) }
+                }
+            }
+            if (sub.isNotEmpty()) Text(
                 // 한글은 글자 사이 아무 데서나 줄이 바뀌어서 "않았어/요"처럼 끊김.
                 // 붙어 있는 글자 사이마다 줄바꿈 금지 문자(U+2060)를 넣어 띄어쓰기에서만 줄이 바뀌게 함
                 sub.replace(Regex("(?<=\\S)(?=\\S)"), "\u2060"),

@@ -11,20 +11,23 @@ class HomeTest {
     @Test
     fun todoComesFirstAndDoneShowsTimeAndPoint() {
         val recommended = listOf(
-            RecommendedPlace(2, "정독도서관", 37.58, 126.98, expectedPoint = 300, isCompleted = false, reason = "아직 안 가본 곳이에요"),
+            RecommendedPlace(2, "정독도서관", 37.58, 126.98, expectedPoint = 300, isCompleted = false, isHot = true, category = "LIBRARY"),
             // 오늘 이미 인증한 추천 장소는 아래 "인증 완료" 줄과 겹치므로 뺌
-            RecommendedPlace(1, "경복궁", 37.57, 126.97, expectedPoint = 150, isCompleted = true, reason = "가까운 곳이에요"),
+            RecommendedPlace(1, "경복궁", 37.57, 126.97, expectedPoint = 150, isCompleted = true, isHot = true, category = "HERITAGE"),
         )
         val done = listOf(
             CompletionLogItem(completionId = 9, placeId = 1, placeName = "경복궁", earnedPoint = 150, completedAt = "2026-11-29T20:30:12"),
         )
         assertEquals(
             listOf(
-                HomeQuest(2, "정독도서관", "아직 안 가본 곳이에요", "300점", done = false),
+                // 추천 장소 줄은 설명 대신 꼬리표(뽈뽈 추천, 카테고리 이름)를 붙임
+                HomeQuest(2, "정독도서관", sub = "", "300점", done = false, category = "도서관", hot = true),
                 HomeQuest(1, "경복궁", "인증 완료 · 20:30", "+150점", done = true),
             ),
-            homeQuests(recommended, done),
+            homeQuests(recommended, done, categoryNames = mapOf("LIBRARY" to "도서관")),
         )
+        // 카테고리 이름을 못 받았으면 카테고리 꼬리표만 뺌
+        assertNull(homeQuests(recommended, done).first().category)
         // 수락해서 진행 중인 곳은 "진행 중인 퀘스트" 카드에 따로 보이므로 추천에서 뺌
         assertEquals(listOf(true), homeQuests(recommended, done, acceptedIds = listOf(2)).map { it.done })
     }
