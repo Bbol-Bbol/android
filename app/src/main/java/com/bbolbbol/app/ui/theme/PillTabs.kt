@@ -19,12 +19,12 @@ import androidx.compose.ui.unit.dp
 // 알약 모양 탭 (여러 화면에서 같이 씀)
 //
 // 원래 RankingScreen.kt 안에 private으로 있던 것을 그대로 옮겨 온 것.
-// 랭킹 화면, 마이페이지 통계 화면, 포인트 내역 화면이 같은 모양의 탭을 쓰도록 여기 한 곳에 둠.
+// 랭킹 화면, 마이페이지 화면, 포인트 내역 화면이 같은 모양의 탭을 쓰도록 여기 한 곳에 둠.
 // 모양을 바꾸고 싶으면 이 파일만 고치면 세 화면이 같이 바뀜.
 //
 // 쓰는 곳:
 //   - RankingScreen      : [일간][주간][월간] (strong = false), [유저][인기 장소] (strong = true)
-//   - StatsScreen        : [주간][월간][연간] (strong = false)
+//   - MyPageScreen        : [주간][월간][연간] (strong = false)
 //   - PointHistoryScreen : [전체][퀘스트][사진 보너스] (strong = false)
 // ======================================================================
 
