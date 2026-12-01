@@ -66,7 +66,8 @@ data class RecommendedPlace(
     val lng: Double,
     val expectedPoint: Int, // 지금 인증하면 받을 점수 (재방문이면 절반)
     val isCompleted: Boolean, // 오늘 이미 인증함
-    val reason: String, // 추천 이유. 화면에 그대로 보여줌
+    val isHot: Boolean, // 뽈뽈 추천 장소. 목록에 "뽈뽈 추천" 꼬리표를 붙임
+    val category: String = "", // 카테고리 코드. 목록에 카테고리 이름 꼬리표를 붙임
 )
 
 /** 장소 상세(마커를 눌렀을 때 뜨는 바텀시트). 서버는 필드를 더 주지만 지금 쓰는 것만 적음 */

@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.home
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,13 +14,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -37,6 +42,7 @@ import com.bbolbbol.app.ui.map.ArriveButton
 import com.bbolbbol.app.ui.map.JONGNO
 import com.bbolbbol.app.ui.map.PHOTO_BONUS_POINT
 import com.bbolbbol.app.ui.map.QuestRow
+import com.bbolbbol.app.ui.map.RecommendedSheet
 import com.bbolbbol.app.ui.map.questProgresses
 import com.bbolbbol.app.ui.map.questStatus
 import com.bbolbbol.app.ui.map.rememberFineLocation
@@ -46,6 +52,7 @@ import com.bbolbbol.app.ui.mypage.CardHeader
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.mypage.MyPageCard
 import com.bbolbbol.app.ui.mypage.StatCell
+import com.bbolbbol.app.ui.mypage.fetchCategoryNames
 import com.bbolbbol.app.ui.mypage.formatPoint
 import com.bbolbbol.app.ui.mypage.formatPointGain
 import com.bbolbbol.app.ui.theme.BbolSky
@@ -71,8 +78,9 @@ import kotlinx.coroutines.launch
 //   3) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore). 있을 때만 보임.
 //      그 장소에 도착해 있으면 [도착 완료]가 생김 → 지도 탭으로 넘어가 도착 인증까지 함
 //   4) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
-//   5) 오늘의 퀘스트: 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳
-//   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드와 줄은 마이페이지·지도 화면의 것을 그대로 씀
+//   5) 오늘의 추천 퀘스트: 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳.
+//      제목 줄을 누르면 지도의 [오늘의 추천 퀘스트]와 같은 추천 목록 시트가 올라옴
+//   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드와 줄, 추천 목록 시트는 마이페이지·지도 화면의 것을 그대로 씀
 //
 // 업적(Achievement.kt)을 새로 달성했으면 폭죽과 함께 축하 창을 띄움
 // =====================================================================================
@@ -93,10 +101,19 @@ data class HomeUiState(
     val streakDays: Int? = null,
     val photoBonus: List<HomeQuest> = emptyList(), // 사진을 올리면 보너스를 받을 수 있는 인증
     val quests: List<HomeQuest> = emptyList(),
+    val categoryNames: Map<String, String> = emptyMap(), // 카테고리 코드 → 이름 (GET /place-categories). 추천 장소의 꼬리표에 씀
     val achieved: List<String> = emptyList(), // 새로 달성한 업적 문구. 비어 있지 않으면 축하 창을 띄움
+    // 추천 목록 시트 (지도 화면의 MapUiState와 같음)
+    val showRecommended: Boolean = false,
+    val recommended: List<RecommendedPlace>? = null, // 불러오는 중이거나 실패했으면 null
+    val recommendedError: String? = null,
 )
 
-/** 사진 보너스 대기, 오늘의 퀘스트의 한 줄. deadline = 사진 보너스 마감 시각 (사진 보너스 대기 줄에만 있음) */
+/**
+ * 사진 보너스 대기, 오늘의 추천 퀘스트의 한 줄.
+ * deadline = 사진 보너스 마감 시각 (사진 보너스 대기 줄에만 있음).
+ * category(카테고리 이름), hot(뽈뽈 추천) = 추천 장소 줄에 붙이는 꼬리표
+ */
 data class HomeQuest(
     val placeId: Long,
     val name: String,
@@ -104,16 +121,24 @@ data class HomeQuest(
     val trailing: String,
     val done: Boolean,
     val deadline: LocalDateTime? = null,
+    val category: String? = null,
+    val hot: Boolean = false,
 )
 
-/** 추천 장소 중 아직 안 한 곳을 먼저, 그 아래에 오늘 인증한 곳. 진행 중인 곳(acceptedIds)은 위 카드에 따로 보여서 뺌 */
+/**
+ * 추천 장소 중 아직 안 한 곳을 먼저, 그 아래에 오늘 인증한 곳. 진행 중인 곳(acceptedIds)은 위 카드에 따로 보여서 뺌.
+ * 추천 장소 줄에는 설명 대신 꼬리표를 붙임. 카테고리 이름을 모르면(categoryNames에 없음) 카테고리 꼬리표는 뺌
+ */
 internal fun homeQuests(
     recommended: List<RecommendedPlace>,
     done: List<CompletionLogItem>,
     acceptedIds: List<Long> = emptyList(),
+    categoryNames: Map<String, String> = emptyMap(),
 ): List<HomeQuest> =
     recommended.filterNot { it.isCompleted || it.placeId in acceptedIds }.take(TODO_COUNT)
-        .map { HomeQuest(it.placeId, it.name, it.reason, "${it.expectedPoint}점", done = false) } +
+        .map {
+            HomeQuest(it.placeId, it.name, sub = "", "${it.expectedPoint}점", done = false, category = categoryNames[it.category], hot = it.isHot)
+        } +
         done.map {
             // completedAt 예: 2026-11-29T20:30:12 → "20:30"
             val time = it.completedAt.substringAfter('T').take(5)
@@ -166,6 +191,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // 내 위치 기준이 필요해지면 지도 화면처럼 위치를 받아서 넘기기
             val recommendedCall = async { apiCall { Network.api.recommendedPlaces(JONGNO.latitude, JONGNO.longitude) } }
             val rankCall = async { apiCall { Network.api.userRanking("WEEK") } } // 화면에는 안 보이고 업적에만 씀
+            val categoryCall = async { fetchCategoryNames() } // 실패하면 카테고리 꼬리표만 안 보임
 
             val me = meCall.await()
             val point = pointCall.await()
@@ -202,6 +228,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 achievement.title(level)
             }
 
+            val categoryNames = categoryCall.await().getOrNull()
             _ui.update { s ->
                 s.copy(
                     loading = false,
@@ -214,13 +241,31 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     streakDays = streak.getOrNull()?.let { it.me?.streakDays ?: 0 } ?: s.streakDays,
                     photoBonus = photoBonus ?: s.photoBonus,
                     quests = if (recommended.isSuccess && done.isSuccess) {
-                        homeQuests(recommended.getOrThrow().places, done.getOrThrow().completions, QuestStore.accepted.value.map { it.placeId })
+                        homeQuests(
+                            recommended.getOrThrow().places,
+                            done.getOrThrow().completions,
+                            QuestStore.accepted.value.map { it.placeId },
+                            categoryNames ?: s.categoryNames,
+                        )
                     } else s.quests,
+                    categoryNames = categoryNames ?: s.categoryNames,
                     achieved = s.achieved + achieved,
                 )
             }
         }
     }
+
+    /** 카드의 "오늘의 추천 퀘스트" 줄을 누르면 부름. 지도 화면(MapViewModel.loadRecommended)과 같음 */
+    fun loadRecommended(lat: Double, lng: Double) {
+        _ui.update { it.copy(showRecommended = true, recommended = null, recommendedError = null) }
+        viewModelScope.launch {
+            apiCall { Network.api.recommendedPlaces(lat, lng) }
+                .onSuccess { data -> _ui.update { it.copy(recommended = data.places) } }
+                .onFailure { e -> _ui.update { it.copy(recommendedError = e.message) } }
+        }
+    }
+
+    fun closeRecommended() = _ui.update { it.copy(showRecommended = false) }
 
     /** 축하 창을 닫음 */
     fun celebrated() = _ui.update { it.copy(achieved = emptyList()) }
@@ -231,6 +276,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
  *   onPlaceClick   : 퀘스트 한 줄 → 지도 탭에서 그 장소를 엶
  *   onPlaceComplete: 진행 중인 퀘스트의 [도착 완료] → 지도 탭에서 그 장소를 열면서 도착 인증까지 함
  */
+@OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
 @Composable
 fun HomeScreen(
     onOpenMap: () -> Unit,
@@ -241,8 +287,14 @@ fun HomeScreen(
     val ui by vm.ui.collectAsStateWithLifecycle()
     val accepted by QuestStore.accepted.collectAsStateWithLifecycle()
     // 진행 중인 퀘스트에 도착했는지 보려고 내 위치를 받음. 위치 권한은 지도 탭에서만 요청하고, 없으면 거리 없이 보여줌
-    val quests = questProgresses(accepted, rememberFineLocation())
+    val myLocation = rememberFineLocation()
+    val quests = questProgresses(accepted, myLocation)
     ArrivalVibration(quests) // 도착하면 진동
+    // 추천 목록 시트를 엶. 지도의 [오늘의 추천 퀘스트]처럼 내 위치를 아직 모르면 경복궁에서 가까운 순으로 받음
+    val openRecommended = {
+        vm.loadRecommended(myLocation?.latitude ?: JONGNO.latitude, myLocation?.longitude ?: JONGNO.longitude)
+    }
+    val scope = rememberCoroutineScope() // 추천 목록 시트에서 장소를 누를 때 씀 (아래)
 
     // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨)
     LaunchedEffect(Unit) { vm.refresh() }
@@ -320,10 +372,12 @@ fun HomeScreen(
                 }
             }
 
-            // 5) 오늘의 퀘스트
+            // 5) 오늘의 추천 퀘스트. 제목 줄 어디를 눌러도 추천 목록 시트가 올라옴
             MyPageCard {
                 Column(Modifier.padding(bottom = 6.dp)) {
-                    CardHeader(title = "오늘의 퀘스트")
+                    Box(Modifier.clickable(onClick = openRecommended)) {
+                        CardHeader(title = "오늘의 추천 퀘스트", action = "전체 보기", onAction = openRecommended)
+                    }
                     ui.quests.forEach { HomeQuestRow(it, onPlaceClick) }
                     // 불러오는 중에는 안내 문구를 숨김 (잠깐 깜빡이지 않게)
                     if (ui.quests.isEmpty() && !ui.loading && ui.error == null) {
@@ -340,6 +394,20 @@ fun HomeScreen(
         ui.error?.let { FloatingErrorBanner(it, Modifier.align(Alignment.TopCenter).padding(12.dp)) }
     }
 
+    if (ui.showRecommended) {
+        ModalBottomSheet(onDismissRequest = vm::closeRecommended) {
+            RecommendedSheet(ui.recommended, ui.recommendedError, ui.categoryNames, myLocation, accepted.map { it.placeId }) { placeId ->
+                scope.launch {
+                    vm.closeRecommended()
+                    // 시트가 빠진 화면이 한 번 그려진 뒤에 넘어감. 바로 넘어가면 홈이 상태를 더 받지 않아서
+                    // (collectAsStateWithLifecycle) 탭이 바뀌는 동안 시트가 남아 비침
+                    withFrameNanos { }
+                    onPlaceClick(placeId) // 지도 탭에서 그 장소를 엶
+                }
+            }
+        }
+    }
+
     if (ui.achieved.isNotEmpty()) Celebration("업적 달성!", ui.achieved, vm::celebrated)
 }
 
@@ -349,6 +417,8 @@ private fun HomeQuestRow(quest: HomeQuest, onPlaceClick: (placeId: Long) -> Unit
     sub = quest.sub,
     trailing = quest.trailing,
     onClick = { onPlaceClick(quest.placeId) },
+    category = quest.category,
+    hot = quest.hot,
     done = quest.done,
     horizontalPadding = CARD_H_PADDING,
 )
