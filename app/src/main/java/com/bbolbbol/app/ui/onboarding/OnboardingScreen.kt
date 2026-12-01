@@ -175,12 +175,15 @@ class OnboardingViewModel : ViewModel() {
     fun onNicknameChange(value: String) =
         _ui.update { it.copy(nickname = value, nicknameError = null, error = null) }
 
-    /** 같은 칩을 다시 누르면 선택 해제 (해제하면 [다음]이 다시 꺼짐) */
+    /**
+     * 성별·연령대는 필수라서 한 번 고르면 해제되지 않음 (SettingScreen.kt와 같은 방식).
+     * 같은 칩을 다시 눌러도 그대로이고, 다른 칩을 눌러야만 바뀜 → 라디오 버튼처럼 동작
+     */
     fun onAgeGroupSelect(value: String) =
-        _ui.update { it.copy(ageGroup = if (it.ageGroup == value) null else value, error = null) }
+        _ui.update { it.copy(ageGroup = value, error = null) }
 
     fun onGenderSelect(value: String) =
-        _ui.update { it.copy(gender = if (it.gender == value) null else value, error = null) }
+        _ui.update { it.copy(gender = value, error = null) }
 
     /** 1단계 → 2단계. 조건이 안 맞으면(버튼이 꺼져 있을 때 등) 아무것도 안 함. 서버 호출 없음 */
     fun goNext() = _ui.update {
@@ -361,7 +364,7 @@ private fun ProfileStep(ui: OnboardingUiState, vm: OnboardingViewModel) {
         )
     }
 
-    // 성별·연령대는 둘 다 골라야 [다음]이 켜짐. 고른 칩을 다시 누르면 해제됨
+    // 성별·연령대는 둘 다 골라야 [다음]이 켜짐.
     SectionTitle("성별", "필수")
     ChipGroup(options = GENDERS, isSelected = { it == ui.gender }, onClick = vm::onGenderSelect)
 
