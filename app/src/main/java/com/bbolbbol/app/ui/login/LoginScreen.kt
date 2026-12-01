@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.bbolbbol.app.ui.theme.PillTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,7 +74,7 @@ fun LoginScreen(onLoggedIn: (isNewUser: Boolean) -> Unit, onForgotPassword: () -
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
         Text("뽈뽈", style = MaterialTheme.typography.displayMedium)
-        OutlinedTextField(
+        PillTextField(
             value = ui.email,
             onValueChange = vm::onEmailChange,
             label = { Text("이메일") },
@@ -82,7 +82,7 @@ fun LoginScreen(onLoggedIn: (isNewUser: Boolean) -> Unit, onForgotPassword: () -
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
+        PillTextField(
             value = ui.password,
             onValueChange = vm::onPasswordChange,
             label = { Text("비밀번호") },

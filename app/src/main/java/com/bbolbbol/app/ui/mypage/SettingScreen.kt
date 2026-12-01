@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +27,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.NicknameChangeRequest
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.theme.PillTextField
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -343,7 +343,7 @@ private fun NicknameDialog(ui: SettingUiState, vm: SettingViewModel) {
         title = { Text("닉네임 변경") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                PillTextField(
                     value = ui.nicknameInput,
                     onValueChange = vm::onNicknameInput,
                     label = { Text("새 닉네임") },

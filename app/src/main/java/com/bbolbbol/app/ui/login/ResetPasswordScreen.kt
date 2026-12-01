@@ -17,7 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.bbolbbol.app.ui.theme.PillTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -257,7 +257,7 @@ private fun PasswordSection(ui: ResetPasswordUiState, vm: ResetPasswordViewModel
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    OutlinedTextField(
+    PillTextField(
         value = ui.newPassword,
         onValueChange = vm::onNewPasswordChange,
         label = { Text("새 비밀번호") },
@@ -273,7 +273,7 @@ private fun PasswordSection(ui: ResetPasswordUiState, vm: ResetPasswordViewModel
         RuleRow("특수문자 포함", rules.special)
         RuleRow("공백·한글 없이", rules.allowedChars)
     }
-    OutlinedTextField(
+    PillTextField(
         value = ui.confirmPassword,
         onValueChange = vm::onConfirmPasswordChange,
         label = { Text("새 비밀번호 확인") },

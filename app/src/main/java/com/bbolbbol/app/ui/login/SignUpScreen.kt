@@ -18,7 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.bbolbbol.app.ui.theme.PillTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -303,7 +303,7 @@ private fun AccountSection(ui: SignupUiState, vm: SignupViewModel, onSignedUp: (
     val mismatch = ui.confirmPassword.isNotEmpty() && !ui.passwordsMatch
 
     // 비밀번호
-    OutlinedTextField(
+    PillTextField(
         value = ui.password,
         onValueChange = vm::onPasswordChange,
         label = { Text("비밀번호") },
@@ -319,7 +319,7 @@ private fun AccountSection(ui: SignupUiState, vm: SignupViewModel, onSignedUp: (
         SignupRuleRow("특수문자 포함", rules.special)
         SignupRuleRow("공백·한글 없이", rules.allowedChars)
     }
-    OutlinedTextField(
+    PillTextField(
         value = ui.confirmPassword,
         onValueChange = vm::onConfirmPasswordChange,
         label = { Text("비밀번호 확인") },
@@ -348,7 +348,7 @@ private fun AccountSection(ui: SignupUiState, vm: SignupViewModel, onSignedUp: (
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        OutlinedTextField(
+        PillTextField(
             value = ui.nickname,
             onValueChange = vm::onNicknameChange,
             label = { Text("닉네임") },
@@ -366,7 +366,6 @@ private fun AccountSection(ui: SignupUiState, vm: SignupViewModel, onSignedUp: (
             onClick = vm::checkNickname,
             enabled = !ui.checkingNickname && ui.isNicknameFormatValid && !ui.isNicknameChecked,
             modifier = Modifier
-                .padding(top = 8.dp) // 텍스트 필드 라벨 자리만큼 내려서 입력칸과 높이를 맞춤
                 .height(56.dp),
         ) {
             Text(if (ui.checkingNickname) "확인 중" else "중복 확인")

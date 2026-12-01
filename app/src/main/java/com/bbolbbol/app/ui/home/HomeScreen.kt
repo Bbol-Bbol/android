@@ -36,7 +36,7 @@ import com.bbolbbol.app.ui.map.QuestRow
 import com.bbolbbol.app.ui.mypage.CARD_H_PADDING
 import com.bbolbbol.app.ui.mypage.CARD_V_PADDING
 import com.bbolbbol.app.ui.mypage.CardHeader
-import com.bbolbbol.app.ui.mypage.FloatingErrorBanner
+import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.mypage.MyPageCard
 import com.bbolbbol.app.ui.mypage.StatCell
 import com.bbolbbol.app.ui.mypage.formatPoint

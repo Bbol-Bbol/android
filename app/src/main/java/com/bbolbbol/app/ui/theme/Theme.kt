@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
  *   Theme.kt    : 위 셋을 MaterialTheme에 묶는 BbolTheme (이 파일)
  *   Paw.kt      : 발바닥 그림 (PawIcon, PawAvatar, PawMascot)
  *   PillTabs.kt : 알약 모양 탭
+ *   PillTextField.kt : 알약 모양 입력칸
  *
  * 화면에서는 색·글꼴·모서리를 직접 적지 말고 MaterialTheme.colorScheme / typography / shapes 에서 꺼내 씀.
  * 그래야 Color/Type/Shape.kt만 고쳐도 모든 화면이 같이 바뀜

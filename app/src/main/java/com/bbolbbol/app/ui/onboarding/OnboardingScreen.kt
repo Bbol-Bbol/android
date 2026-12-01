@@ -14,7 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.bbolbbol.app.ui.theme.PillTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -270,7 +270,7 @@ private fun OnboardingForm(ui: OnboardingUiState, vm: OnboardingViewModel, onDon
     if (ui.needsNickname) {
         SectionTitle("닉네임")
         val formatInvalid = ui.nickname.isNotEmpty() && !ui.isNicknameFormatValid
-        OutlinedTextField(
+        PillTextField(
             value = ui.nickname,
             onValueChange = vm::onNicknameChange,
             label = { Text("닉네임") },
