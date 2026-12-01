@@ -150,9 +150,17 @@ data class CompletionLogItem(
     val completedAt: String = "", // 인증 시각. ISO-8601 (예: 2026-11-29T18:05:00). formatDateTime()으로 화면용 변환
 )
 
-/** 유저 포인트 랭킹. me = 내 순위(상위권 밖이어도 옴). 기간 동안 받은 포인트가 없으면 null */
+/**
+ * 유저 포인트 랭킹. me = 내 순위(상위권 밖이어도 옴). 기간 동안 받은 포인트가 없으면 null.
+ * startDate, endDate = 집계 기간 (예: 2026-11-30). 일간이면 둘이 같음
+ */
 @Serializable
-data class UserRankingResponse(val rankings: List<UserRank>, val me: UserRank? = null)
+data class UserRankingResponse(
+    val rankings: List<UserRank>,
+    val me: UserRank? = null,
+    val startDate: String = "",
+    val endDate: String = "",
+)
 
 @Serializable
 data class UserRank(

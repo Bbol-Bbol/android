@@ -1,5 +1,10 @@
 package com.bbolbbol.app.ui.ranking
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,25 +16,46 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.ZeroCornerSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -40,9 +66,16 @@ import com.bbolbbol.app.data.StreakRank
 import com.bbolbbol.app.data.UserRank
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.BbolPastels
+import com.bbolbbol.app.ui.theme.BbolSky
+import com.bbolbbol.app.ui.theme.Confetti
+import com.bbolbbol.app.ui.theme.CrownShade
+import com.bbolbbol.app.ui.theme.MedalColors
 import com.bbolbbol.app.ui.theme.PawAvatar
+import com.bbolbbol.app.ui.theme.PawMascot
 import com.bbolbbol.app.ui.theme.PillTabs
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -67,6 +100,7 @@ data class RankingUiState(
     val period: Period = Period.WEEK,
     val users: List<UserRank> = emptyList(),
     val me: UserRank? = null, // 내 순위. 기간 동안 받은 포인트가 없으면 null
+    val range: String = "", // 유저 랭킹의 집계 기간 (예: "11월 30일 ~ 12월 6일"). 시상대에 보여줌
     val places: List<PlaceRank> = emptyList(),
     val streaks: List<StreakRank> = emptyList(),
     val myStreak: StreakRank? = null, // 내 연속 참여 순위. 지금 이어지고 있는 게 없으면 null
@@ -93,7 +127,9 @@ class RankingViewModel : ViewModel() {
         loadJob = viewModelScope.launch {
             when (kind) {
                 Kind.USER -> apiCall { Network.api.userRanking(period.name) }
-                    .onSuccess { data -> _ui.update { it.copy(users = data.rankings, me = data.me) } }
+                    .onSuccess { data ->
+                        _ui.update { it.copy(users = data.rankings, me = data.me, range = rangeText(data.startDate, data.endDate)) }
+                    }
                     .onFailure { e -> _ui.update { it.copy(users = emptyList(), me = null, error = e.message) } }
                 Kind.PLACE -> apiCall { Network.api.placeRanking(period.name) }
                     .onSuccess { data -> _ui.update { it.copy(places = data.rankings) } }
@@ -147,14 +183,24 @@ fun RankingScreen(onPlaceClick: (placeId: Long) -> Unit = {}, vm: RankingViewMod
                         RankRow(it.rank, it.nickname, null, "${it.streakDays}일", highlight = it.isMe)
                     }
                 }
-                else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // 시상대가 커서 작은 화면에서는 목록 자리가 모자람. 그래서 시상대와 목록을 한 번에 스크롤함
+                // ponytail: 줄을 한꺼번에 다 그림 (LazyColumn 아님). 순위가 수백 줄로 늘어 느려지면 LazyColumn 하나로 합치기
+                else -> Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                     // 세 명 이상이면 1~3위는 시상대에, 나머지는 아래 목록에 보여줌
                     val podium = ui.users.size >= 3
-                    if (podium) Podium(ui.users.take(3))
+                    // 1~3위가 바뀌면(기간을 바꿨을 때 등) 단상이 솟는 움직임을 처음부터 다시 보여줌
+                    if (podium) key(ui.users.take(3).map { it.nickname }) {
+                        Podium(ui.users.take(3), "${ui.period.word} TOP 3", ui.range)
+                    }
                     val rest = if (podium) ui.users.drop(3) else ui.users
-                    if (rest.isNotEmpty()) RankCard(Modifier.weight(1f, fill = false)) {
-                        items(rest) {
-                            RankRow(it.rank, it.nickname, "인증 ${it.completionCount}회", "${it.point}점", highlight = it.isMe)
+                    if (rest.isNotEmpty()) Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(vertical = 6.dp)) {
+                            rest.forEach {
+                                RankRow(it.rank, it.nickname, "인증 ${it.completionCount}회", "${it.point}점", highlight = it.isMe)
+                            }
                         }
                     }
                 }
@@ -200,37 +246,132 @@ internal fun myStreakText(me: StreakRank?): String =
         "내 순위 ${me.rank}위 · ${me.streakDays}일 연속 · 최장 ${me.longestStreakDays}일"
     }
 
-/** 1~3위 시상대. 가운데가 1위 */
+/** 시상대에 보여주는 집계 기간. "2026-11-30", "2026-12-06" → "11월 30일 ~ 12월 6일". 하루(일간)면 날짜 하나만, 날짜를 못 읽으면 빈 문자열 */
+internal fun rangeText(start: String, end: String): String {
+    fun day(s: String) = s.split('-').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 }?.let { "${it[1]}월 ${it[2]}일" }
+    val from = day(start) ?: return ""
+    val to = day(end) ?: return from
+    return if (from == to) from else "$from ~ $to"
+}
+
+/**
+ * 1~3위 시상대 ("구름 무대"). 하늘색 무대에 계단 모양 단상을 세우고 그 위에 마스코트를 올림. 가운데가 1위.
+ * 화면에 나타날 때 단상이 3위 → 2위 → 1위 순서로 솟고, 다 솟으면 1위에 왕관이 내려앉으면서 색종이가 한 번 터짐.
+ * title = 무대 왼쪽 위 제목 (예: "이번 주 TOP 3"), range = 오른쪽 위 집계 기간 (rangeText)
+ */
 @Composable
-private fun Podium(top: List<UserRank>) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
-        // (top에서의 위치, 카드 높이) 순서대로 왼쪽부터: 2위, 1위, 3위
-        listOf(1 to 150, 0 to 184, 2 to 138).forEach { (index, height) ->
-            val user = top[index]
-            val first = index == 0
-            Surface(
-                color = if (first) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.weight(1f).height(height.dp),
-            ) {
-                Column(
-                    Modifier.padding(horizontal = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                ) {
-                    PawAvatar(if (first) MaterialTheme.colorScheme.surface else BbolPastels[index + 1], if (first) 56.dp else 46.dp)
-                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
-                        Text("${user.rank}위", Modifier.padding(horizontal = 10.dp, vertical = 1.dp), style = MaterialTheme.typography.labelMedium)
-                    }
-                    Text(
-                        if (user.isMe) "${user.nickname} (나)" else user.nickname,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text("${user.point}점", style = if (first) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+private fun Podium(top: List<UserRank>, title: String, range: String) {
+    // 단상마다 솟은 정도 (0 = 바닥, 1 = 다 솟음). top과 같은 순서 (1위, 2위, 3위)
+    val rise = remember { List(3) { Animatable(0f) } }
+    var landed by remember { mutableStateOf(false) } // 단상이 다 솟았는지
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            // 3위부터 0.2초 간격으로 출발. 살짝 튀어 올랐다가 자리 잡음
+            listOf(2, 1, 0).forEachIndexed { step, index ->
+                launch {
+                    delay(step * 200L)
+                    rise[index].animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow))
                 }
             }
+        }
+        landed = true
+    }
+    // 왕관이 내려앉은 정도 (0 = 위에서 안 보임, 1 = 머리 위)
+    val crown by animateFloatAsState(
+        if (landed) 1f else 0f,
+        spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
+        label = "crown",
+    )
+    // 구름 색. 반투명 흰색으로 그리면 겹친 자리가 진해져서, 하늘색에 흰색을 섞은 색으로 그림
+    val cloud = lerp(BbolSky, Color.White, 0.6f)
+
+    Surface(color = BbolSky, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().height(276.dp)) {
+        Box(
+            Modifier.drawBehind {
+                // 무대 뒤 구름 두 덩이 (왼쪽, 오른쪽). 꾸밈이라 자리는 눈대중
+                fun puff(x: Dp, y: Dp, width: Dp, height: Dp) =
+                    drawRoundRect(cloud, Offset(x.toPx(), y.toPx()), Size(width.toPx(), height.toPx()), CornerRadius(height.toPx() / 2))
+                val right = size.width.toDp()
+                puff((-34).dp, 96.dp, 120.dp, 56.dp)
+                puff(14.dp, 76.dp, 64.dp, 52.dp)
+                puff(right - 86.dp, 124.dp, 116.dp, 52.dp)
+                puff(right - 80.dp, 106.dp, 60.dp, 48.dp)
+            },
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(range, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                // (top에서의 위치, 단상 높이, 마스코트 크기) 순서대로 왼쪽부터: 2위, 1위, 3위
+                listOf(Triple(1, 110, 68), Triple(0, 136, 88), Triple(2, 92, 62)).forEach { (index, height, mascot) ->
+                    val user = top[index]
+                    val first = index == 0
+                    // 화면 낭독기가 순위, 이름, 점수를 한 사람 단위로 읽게 묶음
+                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (first) Crown(
+                            // 아래 마스코트의 발가락에 걸치게 내려 그림. 내려앉기 전에는 그보다 위에서 투명하게 시작
+                            Modifier.size(40.dp, 27.dp).zIndex(1f).graphicsLayer {
+                                translationY = (30 - 36 * (1 - crown)).dp.toPx()
+                                alpha = crown.coerceIn(0f, 1f)
+                            },
+                        )
+                        // 마스코트 아래 그림자(크기의 11.5%)만큼 내려서 그림자가 단상에 가려지게 함 (단상에 올라선 것처럼 보이게)
+                        PawMascot(Modifier.size(mascot.dp).offset(y = mascot.dp * 0.115f))
+                        Surface(
+                            color = if (first) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                            shape = MaterialTheme.shapes.medium.copy(bottomStart = ZeroCornerSize, bottomEnd = ZeroCornerSize),
+                            modifier = Modifier.fillMaxWidth().height(height.dp * rise[index].value),
+                        ) {
+                            // 솟는 동안에도 글자가 눌리지 않게 원래 크기로 놓음. 단상 밖으로 나간 부분은 Surface가 잘라 냄
+                            Column(
+                                Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(start = 6.dp, end = 6.dp, top = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                // 메달. 동점이면 같은 순위라 같은 색이 됨
+                                Box(
+                                    Modifier.size(if (first) 32.dp else 28.dp).background(MedalColors[(user.rank - 1).coerceIn(0, 2)], CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("${user.rank}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                                Text(
+                                    if (user.isMe) "${user.nickname} (나)" else user.nickname,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text("${user.point}점", style = if (first) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                    }
+                }
+            }
+            if (landed) Confetti(Modifier.matchParentSize())
+        }
+    }
+}
+
+/** 1위 마스코트가 쓰는 왕관. 48x32 기준으로 그리고 너비에 맞춰 늘이거나 줄임 */
+@Composable
+private fun Crown(modifier: Modifier = Modifier) {
+    val body = remember { PathParser().parsePathString("M5 27L2 8L14 17L24 3L34 17L46 8L43 27z").toPath() }
+    Canvas(modifier) {
+        scale(size.width / 48f, pivot = Offset.Zero) {
+            drawPath(body, MedalColors[0])
+            drawRoundRect(CrownShade, Offset(5f, 25f), Size(38f, 5f), CornerRadius(2.5f)) // 아래 띠
+            drawCircle(CrownShade, 2.5f, Offset(2.5f, 7.5f)) // 뾰족한 끝의 구슬 3개
+            drawCircle(CrownShade, 3f, Offset(24f, 3f))
+            drawCircle(CrownShade, 2.5f, Offset(45.5f, 7.5f))
         }
     }
 }
