@@ -18,6 +18,12 @@ val BbolSky = Color(0xFFCFE2FF)
 /** 프로필 동그라미 등에 번갈아 쓰는 파스텔 색 */
 val BbolPastels = listOf(Color(0xFFDCEAFF), Color(0xFFFFE9A8), Color(0xFFFFE6ED), Color(0xFFDDF3E2))
 
+/** 랭킹 시상대의 메달 색: 금, 은, 동 (1~3위 순서). 금색은 왕관에도 씀 */
+val MedalColors = listOf(Color(0xFFFFC94D), Color(0xFFD5D9E6), Color(0xFFF0B48A))
+
+/** 왕관의 띠와 구슬. 금색보다 조금 진함 */
+val CrownShade = Color(0xFFF2AE1C)
+
 /** 장소 카테고리별 색 (지도 마커, 지도 위 카테고리 버튼). 키 = 카테고리 코드(GET place-categories의 code) */
 private val CategoryColors = mapOf(
     "HERITAGE" to Color(0xFFE8963A), // 유적지: 주황

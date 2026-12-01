@@ -20,6 +20,14 @@ class RankingTest {
         assertEquals("오늘 첫 퀘스트를 완료하고 랭킹에 올라가 보세요.", myRankText(null, Period.DAY))
     }
 
+    @Test
+    fun podiumShowsPeriodRange() {
+        val data = Network.json.decodeFromString<ApiResponse<UserRankingResponse>>(body).data!!
+        assertEquals("11월 1일 ~ 11월 30일", rangeText(data.startDate, data.endDate))
+        assertEquals("12월 1일", rangeText("2026-12-01", "2026-12-01")) // 일간은 하루
+        assertEquals("", rangeText("", "")) // 날짜가 안 왔으면 비워 둠
+    }
+
     // 서버(local 프로파일)가 실제로 준 GET /rankings/streaks 응답 (오늘 인증한 계정으로 받음)
     private val streakBody = """{"success":true,"code":"COMMON200","message":"요청에 성공했습니다.","data":{"rankings":[{"rank":1,"nickname":"뽈뽈이","streakDays":1,"isMe":false},{"rank":1,"nickname":"종로탐험가","streakDays":1,"isMe":true}],"me":{"rank":1,"nickname":"종로탐험가","streakDays":1,"longestStreakDays":1}}}"""
 
