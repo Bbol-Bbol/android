@@ -33,9 +33,22 @@ class HomeTest {
     fun photoDeadlineIsOneHourAfterCheckIn() {
         val item = CompletionLogItem(completionId = 9, placeId = 1, completedAt = "2026-11-29T20:30:12")
         val now = LocalDateTime.parse("2026-11-29T21:00:00")
-        assertEquals("21:30", photoDeadline(item, now))
+        assertEquals(LocalDateTime.parse("2026-11-29T21:30:12"), photoDeadline(item, now))
         assertNull(photoDeadline(item, now.plusHours(1))) // 마감이 지남
         assertNull(photoDeadline(item.copy(photoUrl = "/files/a.jpg"), now)) // 이미 올림
+    }
+
+    @Test
+    fun photoBonusCountsDownAndDisappearsAtDeadline() {
+        val deadline = LocalDateTime.parse("2026-11-29T21:30:12")
+        val waiting = listOf(HomeQuest(1, "경복궁", sub = "", "+50점", done = false, deadline = deadline))
+        assertEquals(
+            listOf("30:12 안에 사진을 올리면 받아요"),
+            photoBonusRows(waiting, LocalDateTime.parse("2026-11-29T21:00:00")).map { it.sub },
+        )
+        assertEquals("00:09", countdownText(deadline, deadline.minusSeconds(9)))
+        assertEquals("60:00", countdownText(deadline, deadline.minusHours(1))) // 방금 인증함
+        assertEquals(emptyList<HomeQuest>(), photoBonusRows(waiting, deadline)) // 마감이 되면 줄이 사라짐
     }
 
     @Test

@@ -156,11 +156,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.coroutines.resume
 
-// 지도를 처음 열 때 보여줄 위치(경복궁). 위치 권한이 없을 때 둘러보기의 기준 위치이기도 함
+// 내 위치를 모를 때(위치 권한이 없거나 아직 못 받음) 지도를 처음 열면 보여줄 위치(경복궁)
 internal val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
-
-// ponytail: 경복궁에서 6km 안이면 종로구로 봄(종로구 전체 + 주변 조금). 서비스 지역이 늘어나면 서버에서 받기
-private const val SERVICE_RADIUS_M = 6000
 
 // ponytail: 검색 반경 고정(서버 최대 5000). 지도를 많이 축소해서 쓰게 되면 화면에 보이는 범위로 계산하기
 private const val SEARCH_RADIUS_M = 2000
@@ -425,7 +422,6 @@ fun MapScreen(
     var fine by remember { mutableStateOf(context.granted(Manifest.permission.ACCESS_FINE_LOCATION)) }
     var gpsOn by remember { mutableStateOf(true) }
     var myLocation by remember { mutableStateOf(vm.lastLocation) }
-    val outside = myLocation?.let { it.distanceTo(JONGNO) > SERVICE_RADIUS_M } ?: false
 
     // 진행 중인 퀘스트(수락한 장소)마다 내 위치에서의 거리와 도착 여부
     // ponytail: 도착은 지도·홈 화면이 보이는 동안에만 알 수 있음. 앱을 안 보고 있을 때도 알리려면 지오펜싱 알림 추가
@@ -509,12 +505,12 @@ fun MapScreen(
     // 랭킹에서 장소를 골라 넘어왔으면 그 장소를 보여줘야 하므로, 이번에는 내 위치로 지도를 옮기지 않음
     val cameFromRanking = remember { placeToOpen != null }
 
-    // 내 위치를 처음 알게 되면 그곳으로 지도를 옮기고 주변 장소를 불러옴. 종로구 밖이면 종로구를 그대로 보여줌.
+    // 내 위치를 처음 알게 되면 그곳으로 지도를 옮기고 주변 장소를 불러옴. 종로구 밖에 있어도 내 위치를 보여줌.
     // 앱을 켜고 한 번만 함. 그 뒤에 지도 탭으로 돌아오면 보던 자리를 그대로 보여줌 (vm.lastCamera)
     LaunchedEffect(map, myLocation == null) {
         val readyMap = map ?: return@LaunchedEffect
         val location = myLocation ?: return@LaunchedEffect
-        if (outside || cameFromRanking || vm.cameraPlaced) return@LaunchedEffect
+        if (cameFromRanking || vm.cameraPlaced) return@LaunchedEffect
         vm.cameraPlaced = true
         readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng()))
         vm.loadPlaces(location.latitude, location.longitude)
@@ -558,7 +554,7 @@ fun MapScreen(
             if (coarse && !vm.cameraPlaced && !cameFromRanking) {
                 // 0.5초 안에 못 받으면 기다리지 않고 경복궁에서 시작
                 val last = withTimeoutOrNull(500) { locationClient.lastKnownLocation() }
-                if (last != null && last.distanceTo(JONGNO) <= SERVICE_RADIUS_M) {
+                if (last != null) {
                     startAt = last.toLatLng()
                     vm.loadPlaces(last.latitude, last.longitude)
                 }
@@ -605,7 +601,7 @@ fun MapScreen(
             (mapError?.let { "지도를 불러오지 못했어요. ($it)" } ?: ui.error)?.let { message ->
                 FloatingErrorBanner(message)
             }
-            locationNotice(coarse, fine, gpsOn, outside)?.let { message ->
+            locationNotice(coarse, fine, gpsOn)?.let { message ->
                 Surface(shape = MaterialTheme.shapes.small, shadowElevation = 2.dp) {
                     Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(message, Modifier.weight(1f).padding(vertical = 8.dp))
@@ -1170,11 +1166,10 @@ internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.c
 }
 
 /** 지도 위에 띄울 위치 안내 문구. 안내할 게 없으면 null */
-internal fun locationNotice(coarse: Boolean, fine: Boolean, gpsOn: Boolean, outside: Boolean): String? = when {
+internal fun locationNotice(coarse: Boolean, fine: Boolean, gpsOn: Boolean): String? = when {
     !coarse -> "위치 권한이 없어서 종로구를 둘러보고 있어요."
     !fine -> "대략적인 위치만 허용돼 있어요. 도착 인증을 하려면 정확한 위치가 필요해요."
     !gpsOn -> "기기의 위치(GPS)가 꺼져 있어요. 켜면 내 위치를 볼 수 있어요."
-    outside -> "지금 종로구 밖에 계세요. 장소는 종로구에만 있어요."
     else -> null
 }
 

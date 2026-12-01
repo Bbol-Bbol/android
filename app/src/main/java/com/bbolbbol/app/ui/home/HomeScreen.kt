@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -50,12 +51,14 @@ import com.bbolbbol.app.ui.mypage.formatPointGain
 import com.bbolbbol.app.ui.theme.BbolSky
 import com.bbolbbol.app.ui.theme.Celebration
 import com.bbolbbol.app.ui.theme.PawMascot
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -93,8 +96,15 @@ data class HomeUiState(
     val achieved: List<String> = emptyList(), // 새로 달성한 업적 문구. 비어 있지 않으면 축하 창을 띄움
 )
 
-/** 사진 보너스 대기, 오늘의 퀘스트의 한 줄 */
-data class HomeQuest(val placeId: Long, val name: String, val sub: String, val trailing: String, val done: Boolean)
+/** 사진 보너스 대기, 오늘의 퀘스트의 한 줄. deadline = 사진 보너스 마감 시각 (사진 보너스 대기 줄에만 있음) */
+data class HomeQuest(
+    val placeId: Long,
+    val name: String,
+    val sub: String,
+    val trailing: String,
+    val done: Boolean,
+    val deadline: LocalDateTime? = null,
+)
 
 /** 추천 장소 중 아직 안 한 곳을 먼저, 그 아래에 오늘 인증한 곳. 진행 중인 곳(acceptedIds)은 위 카드에 따로 보여서 뺌 */
 internal fun homeQuests(
@@ -110,11 +120,26 @@ internal fun homeQuests(
             HomeQuest(it.placeId, it.placeName, "인증 완료 · $time", formatPointGain(it.earnedPoint), done = true)
         }
 
-/** 사진 보너스 마감 시각("21:30"). 사진을 이미 올렸거나 마감(인증 + 1시간)이 지났으면 null */
-internal fun photoDeadline(item: CompletionLogItem, now: LocalDateTime): String? {
+/** 사진 보너스 마감 시각(인증 + 1시간). 사진을 이미 올렸거나 마감이 지났으면 null */
+internal fun photoDeadline(item: CompletionLogItem, now: LocalDateTime): LocalDateTime? {
     if (item.photoUrl != null) return null
     val deadline = runCatching { LocalDateTime.parse(item.completedAt) }.getOrNull()?.plusHours(1) ?: return null
-    return if (deadline.isBefore(now)) null else deadline.toLocalTime().toString().take(5)
+    return deadline.takeIf { it.isAfter(now) }
+}
+
+/** 마감까지 남은 시간을 "분:초"로. 예: "42:15", "00:09". 마감이 지났으면 null */
+internal fun countdownText(deadline: LocalDateTime, now: LocalDateTime): String? {
+    val seconds = Duration.between(now, deadline).seconds
+    return if (seconds <= 0) null else "%02d:%02d".format(seconds / 60, seconds % 60)
+}
+
+/**
+ * 사진 보너스 대기 줄마다 지금 남은 시간을 넣음. 예: "42:15 안에 사진을 올리면 받아요". 마감이 지난 줄은 뺌.
+ * ponytail: 마감은 서버 시각, 남은 시간은 폰 시계로 재서 폰 시계가 틀린 만큼 어긋남. 정확해야 하면 서버 시각과의 차이를 받아서 보정하기
+ */
+internal fun photoBonusRows(waiting: List<HomeQuest>, now: LocalDateTime): List<HomeQuest> = waiting.mapNotNull { quest ->
+    val left = quest.deadline?.let { countdownText(it, now) } ?: return@mapNotNull null
+    quest.copy(sub = "$left 안에 사진을 올리면 받아요")
 }
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -157,7 +182,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     async {
                         val reward = apiCall { Network.api.place(c.placeId) }.getOrNull()?.rewardPoint
                         if (c.earnedPoint != reward) return@async null
-                        HomeQuest(c.placeId, c.placeName, "${deadline}까지 사진을 올리면 받아요", "+${PHOTO_BONUS_POINT}점", done = false)
+                        // sub(남은 시간)는 화면이 1초마다 채움 (photoBonusRows)
+                        HomeQuest(c.placeId, c.placeName, sub = "", "+${PHOTO_BONUS_POINT}점", done = false, deadline = deadline)
                     }
                 }
             }?.awaitAll()?.filterNotNull()
@@ -276,10 +302,20 @@ fun HomeScreen(
 
             // 4) 사진 보너스 대기. 누르면 지도에서 그 장소가 열리고, 거기서 [사진 올리기]를 누름
             if (ui.photoBonus.isNotEmpty()) {
-                MyPageCard {
-                    Column(Modifier.padding(bottom = 6.dp)) {
-                        CardHeader(title = "사진 보너스 대기")
-                        ui.photoBonus.forEach { HomeQuestRow(it, onPlaceClick) }
+                // 마감까지 남은 시간을 1초마다 다시 셈. 마감이 지난 줄은 사라지고, 다 사라지면 카드도 사라짐
+                val now by produceState(LocalDateTime.now(KST)) {
+                    while (true) {
+                        delay(1000)
+                        value = LocalDateTime.now(KST)
+                    }
+                }
+                val waiting = photoBonusRows(ui.photoBonus, now)
+                if (waiting.isNotEmpty()) {
+                    MyPageCard {
+                        Column(Modifier.padding(bottom = 6.dp)) {
+                            CardHeader(title = "사진 보너스 대기")
+                            waiting.forEach { HomeQuestRow(it, onPlaceClick) }
+                        }
                     }
                 }
             }
