@@ -35,7 +35,8 @@ app/src/main/java/com/bbolbbol/app/
 ├── data/
 │   ├── ApiService.kt   API 목록 + 요청/응답 모델 (명세서 보고 여기에 추가)
 │   ├── Network.kt      Retrofit 설정, 토큰 자동 첨부·재발급, apiCall { } 에러 처리
-│   └── TokenStore.kt   로그인 토큰 저장 (DataStore)
+│   ├── TokenStore.kt   로그인 토큰 저장 (DataStore)
+│   └── QuestStore.kt   수락해서 진행 중인 퀘스트 저장 (기기에만 저장)
 └── ui/
     ├── AppNavHost.kt   화면 주소(Route)와 하단 탭
     ├── login/          ← 화면 만드는 예시 (UiState + ViewModel + Screen)

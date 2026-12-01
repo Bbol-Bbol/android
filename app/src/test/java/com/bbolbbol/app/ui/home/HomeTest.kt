@@ -25,6 +25,8 @@ class HomeTest {
             ),
             homeQuests(recommended, done),
         )
+        // 수락해서 진행 중인 곳은 "진행 중인 퀘스트" 카드에 따로 보이므로 추천에서 뺌
+        assertEquals(listOf(true), homeQuests(recommended, done, acceptedIds = listOf(2)).map { it.done })
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.bbolbbol.app.ui.map
 
+import com.bbolbbol.app.data.AcceptedQuest
 import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.CompletionResponse
@@ -65,7 +66,7 @@ class PlaceDetailTest {
         val place = Network.json.decodeFromString<ApiResponse<PlaceDetail>>(body).data!!
         assertNull(checkInBlocker(place, coarse = true, fine = true, distance = 300f))
         assertEquals(
-            "장소에서 301m 떨어져 있어요. 300m 안으로 오면 인증할 수 있어요.",
+            "장소에서 301m 떨어져 있어요. 300m 안으로 오면 완료할 수 있어요.",
             checkInBlocker(place, coarse = true, fine = true, distance = 301.4f),
         )
         assertEquals("내 위치를 찾고 있어요.", checkInBlocker(place, coarse = true, fine = true, distance = null))
@@ -88,5 +89,57 @@ class PlaceDetailTest {
 
         assertEquals("219m", distanceText(219.6f))
         assertEquals("1.2km", distanceText(1234f))
+    }
+
+    @Test
+    fun questProgressShowsDistanceAndArrival() {
+        val palace = AcceptedQuest(1, "경복궁", 37.5796, 126.977, radius = 300, expectedPoint = 300)
+        val museum = AcceptedQuest(23, "국립현대미술관 서울관", 37.5791, 126.9804, radius = 100, expectedPoint = 300)
+
+        // 최근에 수락한 것이 맨 앞. 반경 안이면 도착 (경복궁 300m, 미술관 100m)
+        val quests = questProgresses(listOf(palace, museum)) { if (it == palace) 250f else 150f }
+        assertEquals(listOf(QuestProgress(museum, 150f, arrived = false), QuestProgress(palace, 250f, arrived = true)), quests)
+        assertEquals("진행 중 · 여기서 150m · 1/2", questPagerSub(quests[0], page = 0, count = 2))
+        assertEquals("도착했어요! · 2/2", questPagerSub(quests[1], page = 1, count = 2))
+        assertEquals("도착했어요!", questPagerSub(quests[1], page = 0, count = 1)) // 하나뿐이면 몇 번째인지 안 보여줌
+
+        // 내 위치를 모르면 거리 없이 도착 전으로 봄
+        val unknown = questProgresses(listOf(palace), distanceTo = null).single()
+        assertEquals(QuestProgress(palace, null, arrived = false), unknown)
+        assertEquals("도착하면 완료할 수 있어요", questStatus(unknown))
+    }
+
+    @Test
+    fun vibratesOncePerArrival() {
+        val palace = AcceptedQuest(1, "경복궁", 37.5796, 126.977, radius = 300, expectedPoint = 300)
+        fun at(distance: Float?) = questProgresses(listOf(palace), distanceTo = distance?.let { d -> { _: AcceptedQuest -> d } })
+        val notified = mutableSetOf<Long>()
+
+        assertFalse(hasNewArrival(notified, at(400f))) // 아직 반경(300m) 밖
+        assertTrue(hasNewArrival(notified, at(290f))) // 반경 안에 들어옴 → 진동
+        assertFalse(hasNewArrival(notified, at(280f))) // 계속 안에 있으면 다시 안 울림
+        // GPS가 경계에서 흔들려 잠깐 밖으로 나갔다 와도, 화면을 옮겨 위치를 잠깐 몰라도 다시 안 울림
+        assertFalse(hasNewArrival(notified, at(330f)))
+        assertFalse(hasNewArrival(notified, at(null)))
+        assertFalse(hasNewArrival(notified, at(290f)))
+        // 50m 넘게 벗어났다가 다시 오면 또 울림
+        assertFalse(hasNewArrival(notified, at(351f)))
+        assertTrue(hasNewArrival(notified, at(290f)))
+        // 완료·포기해서 목록에서 빠지면 잊음
+        assertFalse(hasNewArrival(notified, emptyList()))
+        assertTrue(notified.isEmpty())
+    }
+
+    @Test
+    fun photoBonusIsAnnouncedAfterCompletion() {
+        val first = CompletionResponse(completionId = 1, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 300, photoBonusPoint = 50)
+        assertEquals(listOf("첫 방문 300점을 받았어요!", "사진을 올리면 50점을 더 받아요."), celebrationLines(first))
+        assertEquals("사진 올리고 +50점 받기", photoButtonText(first, uploading = false))
+
+        val revisit = first.copy(isFirstVisit = false, earnedPoint = 150, photoBonusPoint = 0)
+        assertEquals(listOf("재방문 150점을 받았어요!"), celebrationLines(revisit))
+        assertEquals("사진 올리기", photoButtonText(revisit, uploading = false))
+        assertEquals("사진 올리기", photoButtonText(null, uploading = false)) // 전에 완료해 둔 곳은 보너스 여부를 모름
+        assertEquals("사진 올리는 중...", photoButtonText(first, uploading = true))
     }
 }

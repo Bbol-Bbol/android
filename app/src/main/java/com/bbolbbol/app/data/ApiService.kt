@@ -51,6 +51,7 @@ data class Place(
     val lng: Double,
     val isHot: Boolean, // 뽈뽈 추천 장소
     val isCompleted: Boolean, // 오늘 이미 인증함
+    val category: String = "", // 카테고리 코드(GET place-categories의 code). 지도의 카테고리 버튼과 마커 색에 씀
 )
 
 @Serializable
@@ -73,6 +74,7 @@ data class RecommendedPlace(
 data class PlaceDetail(
     val placeId: Long,
     val name: String,
+    val category: String = "", // 카테고리 코드
     val categoryName: String,
     val address: String, // 지번 주소
     val roadAddress: String? = null, // 도로명 주소
