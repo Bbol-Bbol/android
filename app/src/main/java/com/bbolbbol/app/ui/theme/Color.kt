@@ -19,7 +19,7 @@ val BbolSky = Color(0xFFCFE2FF)
 val BbolPastels = listOf(Color(0xFFDCEAFF), Color(0xFFFFE9A8), Color(0xFFFFE6ED), Color(0xFFDDF3E2))
 
 /** 장소 카테고리별 색 (지도 마커, 지도 위 카테고리 버튼). 키 = 카테고리 코드(GET place-categories의 code) */
-private val CategoryColors = mapOf(
+internal val CategoryColors = mapOf(
     "HERITAGE" to Color(0xFFE8963A), // 유적지: 주황
     "MUSEUM" to Color(0xFF8E7CF8), // 박물관: 라벤더
     "PARK" to Color(0xFF4CB782), // 공원: 초록
