@@ -15,7 +15,7 @@ import androidx.compose.ui.text.input.VisualTransformation
  * 지금 쓰는 곳: 로그인·회원가입 화면 (LoginScreen.kt, SignUpScreen.kt, EmailVerification.kt)
  * 시작 화면의 [이메일로 회원가입] 버튼(FilledTonalButton)과 같은 모양으로 맞춤:
  *   - 모양: CircleShape → 양 끝이 둥근 알약 모양 (버튼과 같음)
- *   - 바탕: secondaryContainer(연보라 0xFFE8E3FF) → FilledTonalButton이 쓰는 색과 같음 (theme/Color.kt)
+ *   - 바탕: secondaryContainer(흰색 White) → FilledTonalButton이 쓰는 색과 같음 (theme/Color.kt)
  *   - 테두리·밑줄 없음: 버튼처럼 색 덩어리만 보이게 indicator(밑줄) 색을 전부 투명으로
  *   - 높이: TextField 기본 최소 56dp → 시작 화면 버튼 높이(56dp)와 같음
  *
@@ -23,9 +23,9 @@ import androidx.compose.ui.text.input.VisualTransformation
  * (value, onValueChange, label, singleLine, enabled, isError, supportingText, visualTransformation, keyboardOptions, modifier)
  *
  * 상태별 색:
- *   - 평소/입력 중: 연보라 바탕. 입력 중일 때는 라벨과 커서가 보라(primary)라서 어디에 쓰고 있는지 보임
+ *   - 평소/입력 중: 흰색 바탕. 입력 중일 때는 라벨과 커서가 보라(primary)라서 어디에 쓰고 있는지 보임
  *   - 에러(isError = true): 바탕을 연한 빨강(errorContainer)으로 바꿔서 틀린 칸이 바로 보임. 라벨·아래 문구는 빨강
- *   - 잠김(enabled = false, 예: 인증 코드를 보낸 뒤 이메일 칸): 연보라를 반투명하게 해서 흐리게
+ *   - 잠김(enabled = false, 예: 인증 코드를 보낸 뒤 이메일 칸): 흰색을 반투명하게 해서 흐리게
  */
 @Composable
 fun PillTextField(
