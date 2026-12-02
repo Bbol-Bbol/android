@@ -130,12 +130,24 @@ internal fun DayActivitySheet(day: LocalDate, ui: MyPageUiState, onSeeAll: () ->
 /**
  * 바텀시트 한 줄: [사진 또는 발바닥] 장소 이름 / 시간 + 받은 점수.
  * - 사진이 있으면 RemotePhoto(ActivityLogScreen.kt)로 받아서 정사각형으로 잘라 보여줌
- * - 사진이 없으면 포인트 내역(PointHistoryScreen.kt의 VisitRow)처럼
+ * - 사진이 없으면 포인트 내역처럼
  *   카테고리 색을 연하게 깐 둥근 네모 + 같은 색 발바닥 (ui/theme/Color.kt의 categoryColor)
+ *
+ * 활동 일지(ActivityLogScreen.kt)도 이 줄을 같이 씀 → internal.
+ * 포인트 내역(PointHistoryScreen.kt의 VisitRow, 큰 점수 글자)과 모양을 일부러 다르게 둬서 두 화면을 구분함.
+ *   modifier    : 줄 바깥 여백. 활동 일지는 LazyColumn이라 위아래 6dp씩 줘서 바텀시트(12dp 간격)와 맞춤
+ *   subText     : 이름 아래 글자. null이면 방문 시각만 ("14:20") → 바텀시트.
+ *                 활동 일지는 "14:20 · 카페 · 재방문"을 넘김
+ *   onPhotoClick: 있으면 사진을 눌렀을 때 사진 주소를 넘겨줌 (활동 일지의 사진 크게 보기). null이면 못 누름
  */
 @Composable
-private fun DayActivityRow(c: CompletionLogItem) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+internal fun DayActivityRow(
+    c: CompletionLogItem,
+    modifier: Modifier = Modifier,
+    subText: String? = null,
+    onPhotoClick: ((String) -> Unit)? = null,
+) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val photoModifier = Modifier
             .size(DAY_PHOTO_SIZE)
             .clip(MaterialTheme.shapes.small)
@@ -145,7 +157,10 @@ private fun DayActivityRow(c: CompletionLogItem) {
                 url = url,
                 contentScale = ContentScale.Crop, // 정사각형 칸을 꽉 채우고 넘치는 부분은 자름
                 maxSide = DAY_PHOTO_DECODE_PX,
-                modifier = photoModifier.background(MaterialTheme.colorScheme.surfaceVariant), // 받는 중/실패일 때 보이는 칸
+                // 누를 수 있을 때만 clickable을 붙임 (clip 다음이라 눌림 물결도 둥근 모서리 안에서만 보임)
+                modifier = photoModifier
+                    .then(if (onPhotoClick != null) Modifier.clickable { onPhotoClick(url) } else Modifier)
+                    .background(MaterialTheme.colorScheme.surfaceVariant), // 받는 중/실패일 때 보이는 칸
             )
         } else {
             val color = categoryColor(c.category)
@@ -171,8 +186,8 @@ private fun DayActivityRow(c: CompletionLogItem) {
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OneLineText(
-                    c.completedAt.substringAfter('T', "")
-                        .take(5), // "2026-11-05T14:20:00" → "14:20"
+                    // subText가 없으면 방문 시각만: "2026-11-05T14:20:00" → "14:20"
+                    subText ?: c.completedAt.substringAfter('T', "").take(5),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

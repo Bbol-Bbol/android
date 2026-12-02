@@ -476,10 +476,15 @@ interface ApiService {
         @Query("date") date: String? = null,
     ): ApiResponse<StatsResponse>
 
-    /** 활동 일지 전체를 페이지로 (기간 제한 없음). cursor는 이전 응답의 nextCursor */
+    /**
+     * 활동 일지 전체를 페이지로 (기간 제한 없음). cursor는 이전 응답의 nextCursor
+     * category: 카테고리 코드 하나로 거름 (api-docs의 category 쿼리). null이면 전체 (JSON/주소에서 빠짐)
+     * size: 기본 20, 최대 50 (api-docs)
+     */
     @GET("users/me/completions")
     suspend fun completionLog(
         @Query("cursor") cursor: Long? = null,
         @Query("size") size: Int = 20,
+        @Query("category") category: String? = null,
     ): ApiResponse<CompletionLogPage>
 }
