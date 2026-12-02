@@ -64,16 +64,19 @@ import java.util.Locale
 //                  오늘 +350점 · 인증 6회       (보라색)                GET /users/me/points
 //   2. 필터                               [전체 ⌄]  (누르면 전체 / 퀘스트 / 사진 보너스)  → 목록 요청의 type 값
 //   3. 날짜별 목록  오늘 ............................ +350점   ← 그 날짜에 받은 합계
-//                  [아이콘] 광장시장                  +350     ← 같은 방문(completionId)은 한 줄로 합침
-//                           14:20 · 사진 보너스 포함
+//                  [아이콘] 광장시장                   +50     ← 사진 보너스 한 건
+//                           14:25 · 사진 보너스
+//                  [아이콘] 광장시장                  +300     ← 도착 인증 한 건 (같은 방문이어도 따로 한 줄)
+//                           14:20
 //                  11월 28일 금 ..................... +150점
 //                  ...                                         GET /users/me/point-histories
 //                  커서로 20개씩, 끝까지 내리면 자동으로 다음 페이지 (MyPageCommon.kt의 Paged, pagingFooter)
 //
-// "같은 방문은 한 줄로":
+// "적립 한 건 = 한 줄":
 //   서버는 적립을 건마다 따로 줌 (도착 인증 QUEST_COMPLETE 한 건 + 사진 보너스 PHOTO_BONUS 한 건).
-//   두 건의 completionId(도착 인증 ID)가 같으면 같은 방문이라 점수를 더해서 한 줄로 보여줌.
-//   서버 응답은 그대로 두고, 화면에 그리기 직전에 묶음 (PointHistoryUiState.dayGroups)
+//   포인트 내역은 그 적립 건을 합치지 않고 그대로 한 줄씩 보여줌 (언제 몇 점이 들어왔는지 보는 화면).
+//   한 방문에 받은 점수를 합쳐서 보는 건 활동 일지(ActivityLogScreen.kt, earnedPoint = 기본 + 보너스)의 몫.
+//   서버 응답은 그대로 두고, 화면에 그리기 직전에 날짜로 묶음 (PointHistoryUiState.dayGroups)
 
 /**
  * 목록 필터. type은 서버에 보내는 값 (null이면 보내지 않음 = 전체).
@@ -86,23 +89,25 @@ enum class PointFilter(val label: String, val type: String?) {
 }
 
 /**
- * 목록 한 줄 = 한 번의 방문 (같은 completionId의 적립을 합친 것)
- *   point         : 이 방문으로 받은 점수 합계 (기본 + 사진 보너스)
- *   visitedAt     : 방문(도착 인증) 시각. 사진 보너스만 받아 온 경우엔 그 보너스 시각
- *   hasQuest      : 도착 인증 점수가 들어 있는지
- *   hasPhotoBonus : 사진 보너스 점수가 들어 있는지
+ * 목록 한 줄 = 적립 한 건 (서버 PointHistoryItem 하나). 도착 인증과 사진 보너스는 따로 한 줄씩
+ *   historyId     : 적립 ID. 목록 key로 씀 (같은 방문의 두 줄은 completionId가 같아서 key로 못 씀)
+ *   completionId  : 이 적립이 붙은 도착 인증 ID (같은 방문이면 두 줄이 같은 값)
  *   placeId       : 장소 ID. 재방문인지 볼 때 씀
- *   isRevisit     : 재방문으로 보이는지 (서버가 알려 주지 않아서 화면에서 추정한 값. dayGroups 설명 참고)
+ *   point         : 이 적립 한 건의 점수 (도착 인증이면 기본 점수, 사진 보너스면 보너스 점수)
+ *   createdAt     : 적립 시각 "2026-12-01T14:20:00" (사진 보너스는 사진을 올린 시각이라 도착 인증보다 늦음)
+ *   isPhotoBonus  : true = 사진 보너스(PHOTO_BONUS), false = 도착 인증(QUEST_COMPLETE)
+ *   isRevisit     : 재방문으로 보이는지 (서버가 알려 주지 않아서 화면에서 추정한 값. dayGroups 설명 참고).
+ *                   도착 인증 줄에만 붙음
  */
 data class PointVisit(
+    val historyId: Long,
     val completionId: Long,
     val placeId: Long,
     val placeName: String,
     val category: String,
     val point: Int,
-    val visitedAt: String,
-    val hasQuest: Boolean,
-    val hasPhotoBonus: Boolean,
+    val createdAt: String,
+    val isPhotoBonus: Boolean,
     val isRevisit: Boolean = false,
 )
 
@@ -131,48 +136,48 @@ data class PointHistoryUiState(
         get() = summaryError != null && histories.error == null
 
     /**
-     * 받아 온 적립 목록을 "날짜 → 방문" 두 단계로 묶은 것. 화면은 이것만 보고 그림.
-     *  1) completionId가 같은 적립(도착 인증 + 사진 보너스)을 한 방문으로 합침
-     *     - 사진 보너스는 방문보다 나중에 생겨서 목록에서 더 위(최신)에 있을 수 있음.
-     *       그래서 순서와 상관없이 completionId로 모은 뒤, 시각은 도착 인증 쪽 시각을 씀
+     * 받아 온 적립 목록을 날짜별로 묶은 것. 화면은 이것만 보고 그림.
+     *  1) 적립 한 건 = 한 줄 (PointVisit). 도착 인증과 사진 보너스를 합치지 않음
      *  2) 재방문 추정: 포인트 내역 API(PointHistoryItem)에는 재방문인지 알려 주는 값이 없음
      *     (api-docs 기준. isFirstVisit은 도착 인증 응답에만 있음).
      *     그래서 받아 온 내역 안에서 "같은 장소(placeId)의 더 예전 도착 인증"이 있으면 재방문으로 봄.
      *     - 첫 방문 기록이 아직 안 받아 온 예전 페이지에 있으면, 그 페이지를 받기 전까지는 표시가 안 붙음
      *       (스크롤해서 더 받으면 다시 계산돼서 붙음). 반대로 첫 방문을 재방문으로 잘못 붙이는 일은 없음
-     *     - 사진 보너스만 있는 줄(필터가 "사진 보너스"일 때)은 방문 기록이 아니라서 따지지 않음
-     *  3) 방문 시각의 날짜로 다시 묶고, 날짜·방문 모두 최신순으로 정렬
+     *     - 사진 보너스 줄은 방문 기록이 아니라서 따지지 않음
+     *       (api-docs: 재방문은 사진 보너스가 0점이라, 보너스 줄은 항상 첫 방문 것)
+     *  3) 적립 시각의 날짜로 묶고, 날짜·줄 모두 최신순으로 정렬.
+     *     사진은 인증 후 1시간 안에만 올릴 수 있어서, 날짜가 갈리는 건 자정 근처뿐임.
+     *     예: 11/30 23:30 도착 인증(+300) → 12/1 00:10 사진(+50) 이면
+     *         +300 줄은 11월 30일 아래, +50 줄은 12월 1일 아래에 보임 (점수가 실제로 들어온 날 기준)
      * 페이지를 더 받으면 histories.items가 늘어나니 매번 다시 계산함 (한 페이지 20개라 가벼움)
      */
     val dayGroups: List<PointDay>
         get() = histories.items
-            .groupBy { it.completionId }
-            .values
-            .map { records ->
-                val quest = records.firstOrNull { it.type == "QUEST_COMPLETE" }
-                val first = quest ?: records.first()
+            .map { h ->
                 PointVisit(
-                    completionId = first.completionId,
-                    placeId = first.placeId,
-                    placeName = first.placeName,
-                    category = first.category,
-                    point = records.sumOf { it.point },
-                    visitedAt = first.createdAt,
-                    hasQuest = quest != null,
-                    hasPhotoBonus = records.any { it.type == "PHOTO_BONUS" },
+                    historyId = h.historyId,
+                    completionId = h.completionId,
+                    placeId = h.placeId,
+                    placeName = h.placeName,
+                    category = h.category,
+                    point = h.point,
+                    createdAt = h.createdAt,
+                    isPhotoBonus = h.type == "PHOTO_BONUS",
                 )
             }
-            .sortedBy { it.visitedAt } // 재방문을 따지려고 먼저 오래된 순으로 ("2026-12-01T14:20:00" 모양이라 글자 순서 = 시간 순서)
+            // 재방문을 따지려고 먼저 오래된 순으로 ("2026-12-01T14:20:00" 모양이라 글자 순서 = 시간 순서).
+            // 시각이 같으면 적립 ID 순 (먼저 쌓인 게 앞)
+            .sortedWith(compareBy<PointVisit>({ it.createdAt }, { it.historyId }))
             .let { oldestFirst ->
                 val seenPlaces = mutableSetOf<Long>() // 지금까지 도착 인증한 적 있는 장소들
                 oldestFirst.map { visit ->
-                    if (!visit.hasQuest) return@map visit // 사진 보너스만 있는 줄은 그대로
+                    if (visit.isPhotoBonus) return@map visit // 사진 보너스 줄은 그대로
                     val revisit = !seenPlaces.add(visit.placeId) // add가 false = 이미 본 장소 = 재방문
                     visit.copy(isRevisit = revisit)
                 }
             }
             .reversed() // 화면은 최신순
-            .groupBy { it.visitedAt.substringBefore('T') }
+            .groupBy { it.createdAt.substringBefore('T') }
             .map { (date, visits) -> PointDay(date, visits) }
 }
 
@@ -219,7 +224,12 @@ class PointHistoryViewModel : ViewModel() {
         if (cur.loading || (cur.loaded && !cur.hasNext)) return
         _ui.update { it.copy(histories = it.histories.copy(loading = true, error = null)) }
         historyJob = viewModelScope.launch {
-            apiCall { Network.api.pointHistories(cursor = cur.nextCursor, type = state.filter.type) }
+            apiCall {
+                Network.api.pointHistories(
+                    cursor = cur.nextCursor,
+                    type = state.filter.type
+                )
+            }
                 .onSuccess { page ->
                     _ui.update {
                         it.copy(
@@ -234,7 +244,14 @@ class PointHistoryViewModel : ViewModel() {
                     }
                 }
                 .onFailure { e ->
-                    _ui.update { it.copy(histories = it.histories.copy(loading = false, error = e.message)) }
+                    _ui.update {
+                        it.copy(
+                            histories = it.histories.copy(
+                                loading = false,
+                                error = e.message
+                            )
+                        )
+                    }
                 }
         }
     }
@@ -262,6 +279,7 @@ fun PointHistoryScreen(onBack: () -> Unit, vm: PointHistoryViewModel = viewModel
                 if (ui.filter == PointFilter.ALL) "아직 받은 포인트가 없어요.\n지도에서 가까운 장소를 인증해 보세요!"
                 else "${ui.filter.label} 내역이 없어요.",
             )
+
             else -> null
         },
     ) {
@@ -277,7 +295,10 @@ fun PointHistoryScreen(onBack: () -> Unit, vm: PointHistoryViewModel = viewModel
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = CARD_H_PADDING, vertical = 24.dp), // 카드 안쪽 여백
+                contentPadding = PaddingValues(
+                    horizontal = CARD_H_PADDING,
+                    vertical = 24.dp
+                ), // 카드 안쪽 여백
             ) {
                 item { SummarySection(ui) }
                 item { FilterMenu(ui.filter, onSelect = vm::selectFilter) }
@@ -285,7 +306,10 @@ fun PointHistoryScreen(onBack: () -> Unit, vm: PointHistoryViewModel = viewModel
                     // 날짜 줄: "오늘 ............ +350점"
                     item(key = "d${day.date}") { DayHeader(day) }
                     // 그날의 방문들
-                    items(day.visits, key = { "v${it.completionId}" }) { VisitRow(it) }
+                    items(day.visits, key = { "h${it.historyId}" }) { // key = 적립 ID (같은 방문 두 줄도 서로 다름)
+                        // 한 줄 모양은 이 파일 아래쪽의 VisitRow (활동 일지·하루 바텀시트는 MyPageDaySheet.kt의 DayActivityRow로 모양이 다름)
+                        VisitRow(category = it.category, placeName = it.placeName, detail = visitDetail(it), point = it.point)
+                    }
                 }
                 // 목록 끝 (MyPageCommon.kt의 pagingFooter): 다음 페이지 자동 받기, 로딩 동그라미, 중간 페이지 실패 문구.
                 // 빈 목록 문구와 첫 페이지 실패 문구는 위의 centerMessage가 화면 가운데에 띄움.
@@ -314,7 +338,8 @@ private fun SummarySection(ui: PointHistoryUiState) {
         Spacer(Modifier.height(4.dp))
         Row {
             Text(
-                summary?.let { "%,d".format(it.totalPoint) } ?: "-", // 1300 → "1,300" (단위 "점"은 작게 옆에 따로)
+                summary?.let { "%,d".format(it.totalPoint) }
+                    ?: "-", // 1300 → "1,300" (단위 "점"은 작게 옆에 따로)
                 style = MaterialTheme.typography.displaySmall, // 36sp. 화면에서 가장 큰 글자
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.alignByBaseline(), // 옆의 작은 "점"과 글자 바닥선을 맞춤
@@ -331,7 +356,8 @@ private fun SummarySection(ui: PointHistoryUiState) {
         Spacer(Modifier.height(4.dp))
         // 오늘 받은 포인트 · 도착 인증 횟수 (GET /users/me/points 의 todayPoint, completionCount)
         Text(
-            summary?.let { "오늘 ${formatPointGain(it.todayPoint)} · 인증 %,d회".format(it.completionCount) } ?: "-",
+            summary?.let { "오늘 ${formatPointGain(it.todayPoint)} · 인증 %,d회".format(it.completionCount) }
+                ?: "-",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -431,51 +457,44 @@ private fun DayHeader(day: PointDay) {
     }
 }
 
-/** 카테고리 아이콘 네모 크기 */
+/** 왼쪽 카테고리 아이콘(발바닥) 네모 크기 */
 private val VISIT_ICON_BOX = 48.dp
 
 /**
- *   [아이콘]  광장시장                     +350
- *            14:20 · 사진 보너스 포함
+ *   [아이콘]  광장시장                     +300
+ *            14:20 · 재방문
  *
- * - 아이콘: 카테고리 색(ui/theme/Color.kt의 categoryColor, 지도 마커와 같은 색)을 연하게 깐 둥근 네모 + 같은 색 발바닥.
- *   발바닥은 ui/theme/Paw.kt의 PawIcon (지도 화면 버튼과 같은 그림). 카테고리는 색으로 구분함
- * - 아래 줄: 방문 시각 + 사진 보너스가 들어 있으면 "사진 보너스 포함"
- *   (사진 보너스만 받아 온 줄 = 필터가 "사진 보너스"일 때는 "사진 보너스")
- * - 점수: 이 방문으로 받은 합계, 굵은 보라색. 단위 "점"은 빼고 숫자만
+ * 포인트 내역의 적립 한 줄. (활동 일지·하루 바텀시트는 MyPageDaySheet.kt의 DayActivityRow로 일부러 모양이 다름)
+ * category : 카테고리 코드. 아이콘 색(ui/theme/Color.kt의 categoryColor, 지도 마커와 같은 색)
+ * placeName: 장소 이름 (titleLarge). 길면 ...으로 줄고 오른쪽 점수는 항상 보임
+ * detail   : 아래 줄 흐린 글자 (bodySmall). visitDetail()이 만듦
+ * point    : 이 적립 한 건의 점수. 오른쪽 끝에 "+300"(단위 "점" 없이), 20sp 굵은 보라색
+ *
+ * ※ 점수에 Bold를 주는데, 제목 글꼴 Jua는 굵기가 하나뿐이라 기기가 억지로 굵게 그림 (폰트 점검에서 나온 문제. 원래 코드 그대로 둠)
  */
 @Composable
-private fun VisitRow(visit: PointVisit) {
-    val color = categoryColor(visit.category)
+private fun VisitRow(category: String, placeName: String, detail: String, point: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(vertical = 8.dp), // 줄 위아래 여백. 줄끼리는 따로 간격을 두지 않음
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(VISIT_ICON_BOX)
-                .clip(MaterialTheme.shapes.medium)
-                .background(color.copy(alpha = 0.18f)), // 카테고리 색을 연하게 깔기
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(PawIcon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) // 뽈뽈 발바닥 (Paw.kt)
-        }
+        CategoryPawBox(category)
         Spacer(Modifier.width(14.dp))
 
-        // 장소 이름 + 시각 줄. weight(1f)라 이름이 길면 ...으로 줄고 오른쪽 점수는 항상 보임
+        // 장소 이름 + 아래 줄. weight(1f)라 이름이 길면 ...으로 줄고 오른쪽 점수는 항상 보임
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            OneLineText(visit.placeName, style = MaterialTheme.typography.titleLarge)
+            OneLineText(placeName, style = MaterialTheme.typography.titleLarge)
             OneLineText(
-                visitDetail(visit),
+                detail,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            "+%,d".format(visit.point), // "+350"
+            "+%,d".format(point), // "+300"
             style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
@@ -483,14 +502,31 @@ private fun VisitRow(visit: PointVisit) {
     }
 }
 
-/** 방문 줄의 아래 글자: "14:20", "14:20 · 사진 보너스 포함", "14:20 · 사진 보너스", "14:20 · 재방문" */
+/**
+ * 카테고리 색을 연하게 깐 48dp 둥근 네모 + 같은 색 24dp 발바닥 (ui/theme/Paw.kt의 PawIcon, 지도 화면 버튼과 같은 그림).
+ * category: 카테고리 코드 (categoryColor로 색을 고름)
+ */
+@Composable
+private fun CategoryPawBox(category: String) {
+    val color = categoryColor(category)
+    Box(
+        Modifier
+            .size(VISIT_ICON_BOX)
+            .clip(MaterialTheme.shapes.medium)
+            .background(color.copy(alpha = 0.18f)), // 카테고리 색을 연하게 깔기
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(PawIcon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) // 뽈뽈 발바닥
+    }
+}
+
+/** 적립 줄의 아래 글자: 도착 인증 "14:20" / "14:20 · 재방문", 사진 보너스 "14:25 · 사진 보너스" */
 private fun visitDetail(visit: PointVisit): String {
-    val time = visit.visitedAt.substringAfter('T', "").take(5) // "2026-12-01T14:20:00" → "14:20"
+    val time = visit.createdAt.substringAfter('T', "").take(5) // "2026-12-01T14:20:00" → "14:20"
     val extra = when {
-        visit.hasQuest && visit.hasPhotoBonus -> "사진 보너스 포함" // 도착 인증 + 사진 보너스를 합친 줄
-        !visit.hasQuest && visit.hasPhotoBonus -> "사진 보너스" // 사진 보너스만 (필터가 사진 보너스일 때 등)
-        visit.isRevisit -> "재방문" // 같은 장소의 예전 도착 인증이 있음 (재방문은 사진 보너스가 없어서 위 두 경우와 안 겹침)
-        else -> null // 도착 인증만
+        visit.isPhotoBonus -> "사진 보너스" // 사진을 올려서 받은 보너스 한 건
+        visit.isRevisit -> "재방문" // 같은 장소의 예전 도착 인증이 있음
+        else -> null // 첫 방문 도착 인증
     }
     return listOfNotNull(time.ifEmpty { null }, extra).joinToString(" · ")
 }
@@ -499,8 +535,9 @@ private fun visitDetail(visit: PointVisit): String {
  * 날짜 "2026-11-28" → 화면 글자.
  *   오늘 → "오늘", 어제 → "어제", 올해 → "11월 28일 금", 다른 해 → "2025년 11월 28일 금"
  * 오늘 날짜는 한국 시간 기준 (서버 시각도 한국 시간). 모양이 이상한 값이 오면 그대로 보여줌
+ * internal: 활동 일지(ActivityLogScreen.kt)의 날짜 카드 제목도 같은 글자로 보여주려고 private 대신 internal
  */
-private fun dayLabel(date: String): String {
+internal fun dayLabel(date: String): String {
     val d = runCatching { LocalDate.parse(date) }.getOrNull() ?: return date
     val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
     if (d == today) return "오늘"
