@@ -116,6 +116,8 @@ import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.home.GeoPoint
+import com.bbolbbol.app.ui.home.distanceMeters
 import com.bbolbbol.app.ui.theme.BbolPastels
 import com.bbolbbol.app.ui.theme.Celebration
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
@@ -170,9 +172,17 @@ private val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
 // ponytail: 검색 반경 고정(서버 최대 5000). 지도를 많이 축소해서 쓰게 되면 화면에 보이는 범위로 계산하기
 private const val SEARCH_RADIUS_M = 2000
 
+/** 마지막으로 검색한 자리에서 지도 가운데를 이만큼(m) 넘게 옮기면 [이 지역 재검색]을 보여줌 */
+private const val RESEARCH_MOVE_M = 200.0
+
+/** 지도 가운데(center)가 마지막으로 검색한 자리(searched)에서 충분히 멀어져서 [이 지역 재검색]을 보여줄지 */
+internal fun needsResearch(searched: GeoPoint, center: GeoPoint): Boolean = distanceMeters(searched, center) > RESEARCH_MOVE_M
+
 data class MapUiState(
     val places: List<Place> = emptyList(),
     val loading: Boolean = false,
+    // [이 지역 재검색]을 보여줌. 지도를 손으로 옮겨서 검색한 자리를 벗어나면 true, 그 자리에서 다시 검색에 성공하면 false
+    val showResearch: Boolean = false,
     val error: String? = null,
     val selected: Place? = null, // 마커를 눌러 고른 장소. null이 아니면 바텀시트를 띄움
     val detail: PlaceDetail? = null, // selected의 상세. 불러오는 중이거나 실패했으면 null
@@ -213,6 +223,7 @@ class MapViewModel : ViewModel() {
     var lastCamera: CameraPosition? = null // 마지막으로 보던 자리와 확대 정도
     var lastLocation: Location? = null // 마지막으로 받은 내 위치
     var cameraPlaced = false // 지도를 내 위치나 고른 장소로 한 번이라도 옮겼는지. 옮긴 뒤로는 보던 자리를 그대로 둠
+    private var searchedAt: GeoPoint? = null // 마지막으로 장소를 검색한 자리. [이 지역 재검색]을 보여줄지 정할 때 씀
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -224,16 +235,26 @@ class MapViewModel : ViewModel() {
     /** 지도 위 카테고리 버튼을 누르면 부름. null = 전체 */
     fun selectCategory(code: String?) = _ui.update { it.copy(category = code) }
 
-    /** (lat, lng) 주변 장소를 불러옴. 처음 들어올 때와 [이 지역 재검색]을 누를 때 부름 */
+    /**
+     * (lat, lng) 주변 장소를 불러옴. 처음 들어올 때, 내 위치·고른 장소로 지도를 옮길 때, [이 지역 재검색]을 누를 때 부름.
+     * 성공하면 [이 지역 재검색]을 숨기고, 실패하면 다시 누를 수 있게 그대로 둠
+     */
     fun loadPlaces(lat: Double, lng: Double) {
         loadJob?.cancel() // 먼저 보낸 요청이 늦게 도착해서 새 결과를 덮어쓰지 않게
+        searchedAt = GeoPoint(lat, lng)
         _ui.update { it.copy(loading = true, error = null) }
         loadJob = viewModelScope.launch {
             apiCall { Network.api.places(lat, lng, SEARCH_RADIUS_M) }
-                .onSuccess { data -> _ui.update { it.copy(places = data.places) } }
+                .onSuccess { data -> _ui.update { it.copy(places = data.places, showResearch = false) } }
                 .onFailure { e -> _ui.update { it.copy(error = e.message) } }
             _ui.update { it.copy(loading = false) }
         }
+    }
+
+    /** 지도 이동이 끝날 때마다 부름. 검색한 자리에서 충분히 벗어났으면 [이 지역 재검색]을 보여줌 */
+    fun cameraMoved(lat: Double, lng: Double) {
+        val searched = searchedAt ?: return
+        if (needsResearch(searched, GeoPoint(lat, lng))) _ui.update { it.copy(showResearch = true) }
     }
 
     /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
@@ -577,7 +598,11 @@ fun MapScreen(
             startZoom = vm.lastCamera?.zoomLevel ?: 15,
             onReady = { readyMap ->
                 // 지도를 옮길 때마다 자리를 기억해 둠 (손으로 옮기든 코드로 옮기든 불림)
-                readyMap.setOnCameraMoveEndListener { _, position, _ -> vm.lastCamera = position }
+                // 검색한 자리를 벗어났는지도 여기서 봄 ([이 지역 재검색])
+                readyMap.setOnCameraMoveEndListener { _, position, _ ->
+                    vm.lastCamera = position
+                    vm.cameraMoved(position.position.latitude, position.position.longitude)
+                }
                 // 장소 마커를 누르면 상세를 띄움. 마커에 붙여 둔 tag(Place)로 어떤 장소인지 앎
                 readyMap.setOnLabelClickListener { _, _, label ->
                     (label.tag as? Place)?.let(vm::selectPlace)
@@ -595,7 +620,8 @@ fun MapScreen(
         ) {
             // 카테고리 버튼: [전체] [유적지] [카페] ... 고른 카테고리의 마커만 지도에 보여줌
             if (ui.categories.isNotEmpty()) CategoryChips(ui.categories, ui.category, vm::selectCategory)
-            ElevatedButton(
+            // 지도를 옮겨서 검색한 자리를 벗어났을 때만 보임. 다시 검색해서 결과가 오면 사라짐
+            if (ui.showResearch) ElevatedButton(
                 onClick = {
                     // 지금 보고 있는 지도 한가운데를 기준으로 다시 검색
                     map?.cameraPosition?.position?.let { vm.loadPlaces(it.latitude, it.longitude) }
@@ -648,7 +674,11 @@ fun MapScreen(
                 }
                 myLocation?.let { location ->
                     FloatingActionButton(
-                        onClick = { map?.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng())) },
+                        // 내 위치로 옮기면서 그 주변 장소도 다시 불러옴 (옮긴 뒤에 [이 지역 재검색]이 남지 않게)
+                        onClick = {
+                            map?.moveCamera(CameraUpdateFactory.newCenterPosition(location.toLatLng()))
+                            vm.loadPlaces(location.latitude, location.longitude)
+                        },
                         shape = CircleShape,
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.primary,
