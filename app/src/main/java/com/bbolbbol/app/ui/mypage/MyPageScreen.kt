@@ -29,9 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -422,9 +421,9 @@ private fun ProfileHeader(
     onOpenPersonalInfo: () -> Unit,
     onOpenPointHistory: () -> Unit, // 닉네임 아래 포인트 줄을 누르면 부름 → 포인트 내역
 ) {
-    // 닉네임 글자: titleLarge(22sp)보다 조금 크게 headlineMedium(28sp).
+    // 닉네임 글자: titleLarge(22sp)보다 조금 크게 headlineSmall(24sp), SemiBold.
     // centeredText(MyPageCommon.kt): 글자 위아래 여백을 잘라서 글자 모양이 톱니바퀴의 가운데 선에 오게 함
-    val nicknameStyle = centeredText(MaterialTheme.typography.headlineMedium)
+    val nicknameStyle = centeredText(style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold))
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -503,7 +502,7 @@ private fun PointLine(totalPoint: Long?, onClick: () -> Unit) {
     ) {
         OneLineText(
             totalPoint?.let { formatPoint(it) } ?: "-", // 1300 → "1,300점" (MyPageCommon.kt)
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), // // SemiBold. 보라색으로 강조
             color = MaterialTheme.colorScheme.primary, // 앱 대표색으로 눈에 띄게
         )
         Spacer(Modifier.width(2.dp)) // 글자와 화살표 사이 간격
@@ -511,22 +510,3 @@ private fun PointLine(totalPoint: Long?, onClick: () -> Unit) {
     }
 }
 
-/** 숫자 칸 하나: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬. 홈 화면(HomeScreen.kt)에서 씀 */
-@Composable
-internal fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        OneLineText(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OneLineText(
-            value,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}

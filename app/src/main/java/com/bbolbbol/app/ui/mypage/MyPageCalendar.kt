@@ -164,7 +164,7 @@ private fun PeriodNavigator(
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             OneLineText(
                 title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 textAlign = TextAlign.Center,
             )
             if (showToday) {
@@ -206,7 +206,7 @@ private fun PointWithChange(stats: StatsResponse?, period: StatsPeriod) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         OneLineText(
             stats?.let { formatPoint(it.totalPoint) } ?: "-",
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.primary, // 큰 보라 숫자
         )
         if (stats != null) {

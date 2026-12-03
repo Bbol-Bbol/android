@@ -21,7 +21,7 @@ object Network {
     val json = Json { ignoreUnknownKeys = true }
 
     // 토큰을 붙이고(AuthInterceptor) 만료되면 재발급(TokenAuthenticator)하는 클라이언트.
-    // Retrofit 말고도 로그인이 필요한 파일(인증 사진 /files/...)을 직접 받을 때 씀 (ActivityScreen.kt의 PhotoLoader)
+    // Retrofit 말고도 로그인이 필요한 파일(인증 사진 /files/...)을 직접 받을 때 씀 (ActivityLogScreen.kt의 PhotoLoader)
     internal val client = OkHttpClient.Builder()
         .addInterceptor(AuthInterceptor)
         .authenticator(TokenAuthenticator)

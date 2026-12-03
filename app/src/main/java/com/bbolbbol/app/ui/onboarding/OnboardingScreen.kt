@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 //             GET /place-categories  2단계에 보여줄 관심 카테고리 목록
 //   1단계 (PROFILE)   닉네임(카카오 첫 가입만) · 성별 · 연령대  →  [다음]  (성별·연령대 둘 다 골라야 켜짐)
 //   2단계 (INTERESTS) 관심 카테고리 2열 타일 (최대 3개)       →  [시작하기] (1개 이상 골라야 켜짐)
-//                     [시작하기] = PATCH /users/me/onboarding 한 번 → 지도
+//                     [시작하기] = PATCH /users/me/onboarding 한 번 → 홈
 //                     (1단계에서 [다음]을 눌러도 서버에는 아무것도 보내지 않음. 마지막에 한꺼번에 보냄)
 //   2단계에서 뒤로 가기(시스템 뒤로 또는 [이전])  → 1단계로 돌아감. 고른 값은 그대로 남아 있음
 //   [다른 계정으로 로그인] POST /auth/logout → 저장된 토큰 삭제 → AppNavHost가 시작 화면으로 보냄
@@ -325,7 +325,7 @@ class OnboardingViewModel : ViewModel() {
 /**
  * 온보딩 화면. 1단계(성별·연령대)와 2단계(관심 카테고리)를 ui.step에 따라 바꿔 보여줌.
  * @param suggestedNickname 카카오 로그인 응답의 추천 닉네임. 있으면 닉네임 칸에 미리 채움 (없으면 null)
- * @param onDone 온보딩 저장 성공 시 호출 → 지도로
+ * @param onDone 온보딩 저장 성공 시 호출 → 홈으로
  */
 @Composable
 fun OnboardingScreen(
@@ -509,7 +509,7 @@ private fun ProfileStep(ui: OnboardingUiState, vm: OnboardingViewModel) {
  *   └──────────────┘ └──────────────┘   가로는 두 타일이 줄을 반씩 나눔
  * - 서버(GET /place-categories)가 주는 카테고리를 두 개씩 묶어 한 줄에 놓음. 8개면 4줄
  * - 가로: 두 타일이 줄 너비를 반씩 나눔(weight). 세로: 맨 위 TILE_HEIGHT로 고정
- * - 아이콘·여백은 TILE_HEIGHT에 비례해서 따라감 (글씨는 labelSmall 고정)
+ * - 아이콘·여백은 TILE_HEIGHT에 비례해서 따라감 (글씨는 labelLarge 고정)
  * - 아이콘은 지도 핀 가운데에 그려지는 것과 같은 발바닥(theme/Paw.kt의 PawIcon)
  * - 바깥 Column이 이미 스크롤되므로 LazyVerticalGrid 대신 chunked(2) + Row로 그림
  *   (스크롤되는 Column 안에 Lazy 목록을 넣으면 높이를 못 정해서 오류가 남)
@@ -604,7 +604,7 @@ private fun CategoryTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // 지도 핀 가운데와 같은 발바닥 (theme/Paw.kt의 PawIcon). 정사각형 타일에 맞게 크게
+            // 지도 핀 가운데와 같은 발바닥 (theme/Paw.kt의 PawIcon). 타일 높이의 45% 크기로
             Icon(
                 PawIcon,
                 contentDescription = null,
@@ -614,7 +614,7 @@ private fun CategoryTile(
             // 이름은 아이콘 아래에 작은 글씨로
             Text(
                 category.name,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis, // 이름이 길어도 한 줄로, 넘치면 … 처리
@@ -638,7 +638,7 @@ private fun CategoryTile(
 private fun SectionTitle(title: String, hint: String? = null) {
     Text(
         text = if (hint != null) "$title  ·  $hint" else title,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleMedium, // 섹션 제목 16sp로 통일 (설정의 카드 제목과 같은 크기)
         modifier = Modifier.padding(top = 8.dp),
     )
 }

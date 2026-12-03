@@ -15,7 +15,7 @@ import androidx.compose.ui.text.input.VisualTransformation
  * 지금 쓰는 곳: 로그인·회원가입 화면 (LoginScreen.kt, SignUpScreen.kt, EmailVerification.kt)
  * 시작 화면의 [이메일로 회원가입] 버튼(FilledTonalButton)과 같은 모양으로 맞춤:
  *   - 모양: CircleShape → 양 끝이 둥근 알약 모양 (버튼과 같음)
- *   - 바탕: secondaryContainer(흰색 White) → FilledTonalButton이 쓰는 색과 같음 (theme/Color.kt)
+ *   - 바탕: surfaceContainer(흰색)
  *   - 테두리·밑줄 없음: 버튼처럼 색 덩어리만 보이게 indicator(밑줄) 색을 전부 투명으로
  *   - 높이: TextField 기본 최소 56dp → 시작 화면 버튼 높이(56dp)와 같음
  *

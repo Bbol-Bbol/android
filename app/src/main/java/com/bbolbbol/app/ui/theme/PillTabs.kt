@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 // 모양을 바꾸고 싶으면 이 파일만 고치면 세 화면이 같이 바뀜.
 //
 // 쓰는 곳:
-//   - RankingScreen      : [일간][주간][월간] (strong = false), [유저][인기 장소] (strong = true)
+//   - RankingScreen      : [일간][주간][월간] (strong = false), [유저][인기 장소][연속 참여] (strong = true)
 //   - MyPageScreen        : [주간][월간][연간] (strong = false)
 //   - PointHistoryScreen : [전체][퀘스트][사진 보너스] (strong = false)
 // ======================================================================

@@ -15,14 +15,14 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 화면 위에 떠 있는 에러 알림 (예: "인터넷 연결을 확인해 주세요.").
- *   - 모양: Shape.kt의 PillShape (알약 탭과 같은 알약 모양. 지도 화면 알림은 shapes.small 둥근 네모)
+ *   - 모양: CircleShape(알약). 지도·홈·시작·마이페이지가 같이 씀
  *   - 바탕: 테마의 errorContainer(연한 빨강) - 지도 화면과 같음
  *   - 글자: style을 따로 주지 않음 → 지도 화면과 같은 기본 글자 크기(MaterialTheme 기본 = typography.bodyLarge)
  *   - 글자 여백: 좌우 16dp, 위아래 8dp (알약 양 끝이 둥글어서 지도 화면의 좌우 12dp보다 조금 넓힘)
- *   - 지도와 달리 아래에 카드가 겹치니까 그림자(shadowElevation)만 살짝 줘서 떠 있는 게 보이게 함
+ *   - 아래에 카드가 겹치니까 그림자(shadowElevation)만 살짝 줘서 떠 있는 게 보이게 함
  *
  * 다른 내용 사이에 끼우지 말고 Box 안에서 align(Alignment.TopCenter)로 겹쳐 놓고 씀.
- * 그래야 알림이 생기고 사라져도 아래 카드들이 밀리지 않음 (쓰는 곳: MyPageScreen.kt)
+ * 그래야 알림이 생기고 사라져도 아래 카드들이 밀리지 않음 (쓰는 곳: StartScreen·HomeScreen·MapScreen·MyPageScreen)
  */
 @Composable
 internal fun FloatingErrorBanner(message: String, modifier: Modifier = Modifier) {
@@ -63,7 +63,7 @@ private fun FloatingPillBanner(
     Surface(
         color = containerColor,
         contentColor = contentColor,
-        shape = CircleShape, // Shape.kt의 알약 모양 (알약 탭과 같은 모양)
+        shape = CircleShape, // 양 끝이 둥근 알약 모양
         shadowElevation = 2.dp, // 아래 카드와 겹쳐도 떠 보이게
         modifier = modifier,
     ) {

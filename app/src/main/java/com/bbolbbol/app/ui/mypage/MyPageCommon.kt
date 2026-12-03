@@ -47,7 +47,7 @@ import com.bbolbbol.app.ui.theme.FloatingNoticeBanner
 import com.bbolbbol.app.ui.theme.PillChip
 
 // =====================================================================================
-// 마이페이지 묶음(마이페이지, 개인정보 관리, 내 프로필 수정, 포인트 내역, 활동 일지)이
+// 마이페이지 묶음(마이페이지, 설, 포인트 내역, 활동 일지)이
 // 같이 쓰는 부품과 문구를 모아 둔 파일.
 //
 // ★ 박스 안 글자 위치 규칙 (이번에 새로 만들면서 가장 신경 쓴 부분)
@@ -89,7 +89,7 @@ internal val CHEVRON_SIZE = 20.dp
  * 큰 제목 글자를 아이콘과 눈으로 가운데 맞추려고 아래로 내리는 양.
  * titleLarge 같은 큰 글자는 폰트 위쪽 여백 때문에 아이콘보다 살짝 위로 떠 보임 → 3dp 내려서 맞춤.
  * (centeredText처럼 여백을 잘라내는 대신 위치만 옮기는 간단한 방법. 줄 높이는 그대로라 Row 높이가 안 바뀜)
- * 쓰는 곳: BackTopBar의 제목 (← 화살표와 가운데 맞춤) → 설정, 포인트 내역, 활동 기록 화면 위쪽
+ * 쓰는 곳: BackTopBar의 제목 (← 화살표와 가운데 맞춤) → 개인정보 관리, 포인트 내역, 활동 기록 화면 위쪽
  */
 internal val FONT_CENTER_FIX = 3.dp
 
@@ -251,7 +251,7 @@ internal fun Chevron(tint: Color = MaterialTheme.colorScheme.onSurface) {
 }
 
 /**
- * "이름 | 값" 한 줄. 내 프로필 카드(성별, 나이대, 관심 카테고리), 개인정보 관리, 포인트 내역 요약에서 씀.
+ * "이름 | 값" 한 줄. 개인정보 관리 계정 카드에서 씀.
  *
  *   [이름 (고정 96dp)][값 ......................... (weight 1f, 오른쪽 정렬)][액션]
  *
@@ -338,7 +338,7 @@ internal fun OneLineText(
 }
 
 /**
- * 하위 화면(개인정보 관리, 내 프로필 수정, 포인트 내역, 활동 일지) 맨 위 줄: 뒤로 화살표 + 제목.
+ * 하위 화면(개인정보 관리, 포인트 내역, 활동 일지) 맨 위 줄: 뒤로 화살표 + 제목.
  * 이 화면들은 아래 탭 바가 안 보여서 이 화살표로 마이페이지에 돌아감
  */
 @Composable
@@ -369,7 +369,7 @@ internal fun ErrorLine(message: String) {
     Text(
         message,
         color = MaterialTheme.colorScheme.error,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyLarge, // 빈 화면·에러 문구 16sp로 통일
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -401,7 +401,7 @@ internal fun CenteredError(message: String, modifier: Modifier = Modifier) {
     Text(
         message,
         color = MaterialTheme.colorScheme.error,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyLarge, // 빈 화면·에러 문구 16sp로 통일
         textAlign = TextAlign.Center,
         modifier = modifier,
     )
@@ -449,7 +449,7 @@ internal val Paged<*>.isEmptyLoaded: Boolean
 internal fun EmptyText(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyLarge, // 빈 화면·에러 문구 16sp로 통일
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         modifier = modifier,
@@ -480,7 +480,7 @@ internal sealed interface CenterMessage {
 }
 
 /**
- * 마이페이지 하위 화면(개인정보 관리, 포인트 내역, 내 프로필 수정, 활동 일지)이 같이 쓰는 틀.
+ * 마이페이지 하위 화면(개인정보 관리, 포인트 내역, 활동 일지)이 같이 쓰는 틀.
  *
  *   [← 제목]                      ← BackTopBar
  *   ┌───────────────────────────┐
@@ -555,9 +555,9 @@ internal fun formatPointGain(point: Number): String = "+" + formatPoint(point)
 /**
  * GET /place-categories 를 받아서 (코드 → 이름) 표로 바꿈. 예: {"CAFE" to "카페", "PARK" to "공원"}
  *
- * 마이페이지, 활동 일지, 내 프로필 수정이 모두 "카테고리 코드를 글자로 보여주려고" 같은 요청을 보내서 한곳에 둠.
- * - 순서: 서버가 준 순서 그대로 (associate는 LinkedHashMap이라 순서가 유지됨) → 내 프로필 수정의 칩 순서도 그대로
- * - 실패하면 Result.failure. 대부분 화면은 실패해도 코드 그대로 보여주면 돼서 onSuccess만 씀
+ * 마이페이지, 활동 일지가 모두 "카테고리 코드를 글자로 보여주려고" 같은 요청을 보내서 한곳에 둠.
+ * - 순서: 서버가 준 순서 그대로 (associate는 LinkedHashMap이라 순서가 유지됨) → 개인정보 관리의 칩 순서도 그대로
+ * - 실패하면 Result.failure. 대부분 화면은 실패해도 코드 그대로 보여주면 돼서 onSuccess만 씀의
  */
 internal suspend fun fetchCategoryNames(): Result<Map<String, String>> =
     apiCall { Network.api.placeCategories() }
@@ -595,10 +595,10 @@ internal fun loginTypeLabel(value: String): String = when (value) {
     else -> ""
 }
 
-// ---------------- 작은 카드 (설정 화면 · 온보딩 1단계 공용) ----------------
+// ---------------- 작은 카드 (개인정보 관리 화면 · 온보딩 1단계 공용) ----------------
 // 원래 SettingScreen.kt 안에 있던 것을 온보딩도 같이 쓰게 되면서 공용 파일인 여기로 옮김 (코드 내용은 그대로)
 
-// ---- 작은 카드 여백 (설정 화면 성별·나이대·관심 카테고리 카드, 온보딩 1단계 카드. 다른 카드는 위 CARD_* 값 그대로) ----
+// ---- 작은 카드 여백 (개인정보 관리 화면 성별·나이대·관심 카테고리 카드, 온보딩 1단계 카드. 다른 카드는 위 CARD_* 값 그대로) ----
 // 카드 3개 + 계정 카드 + 버튼이 스크롤 없이 한 화면에 들어가도록 위아래 여백만 줄임. 좌우 여백(CARD_H_PADDING)은 그대로라
 // 글자 시작선은 다른 카드와 같음. 더 줄이거나 늘리고 싶으면 이 세 값만 고치면 됨
 
@@ -620,8 +620,8 @@ private val COMPACT_BODY_V: Dp = 8.dp
  *
  * trailing은 관심 카테고리의 "고른 수/최대"처럼 오른쪽 끝에 붙는 흐린 글자. 제목 칸이 weight(1f)라
  * 숫자가 바뀌어도 제목과 숫자 위치가 그대로
- * 쓰는 곳: 설정 화면(SettingScreen.kt), 온보딩 1단계(OnboardingScreen.kt)
- * trailingStyle: 오른쪽 흐린 글자의 크기. 기본은 labelLarge(설정 화면 "2/3"),
+ * 쓰는 곳: 개인정보 관리 화면(SettingScreen.kt), 온보딩 1단계(OnboardingScreen.kt)
+ * trailingStyle: 오른쪽 흐린 글자의 크기. 기본은 labelLarge(개인정보 관리 화면 "2/3"),
  *                온보딩의 "필수"처럼 더 작게 보이고 싶으면 labelSmall 등을 넘김
  */
 @Composable
@@ -667,7 +667,7 @@ internal fun CompactCardHeader(
  *   칩(32dp) 위아래에 8dp씩 빈칸이 생김. 이걸 꺼서 줄 높이를 32dp로 줄이고, 줄 사이는 verticalArrangement 6dp로 띄움
  *   (칩 사이가 6~8dp 떨어져 있어서 손가락으로 눌러도 옆 칩이 잘못 눌리지 않음)
  */
-// 쓰는 곳: 설정 화면(성별·나이대·관심 카테고리), 온보딩 1단계(성별·연령대)
+// 쓰는 곳: 개인정보 관리 화면(성별·나이대·관심 카테고리), 온보딩 1단계(성별·연령대)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChipGroup(
