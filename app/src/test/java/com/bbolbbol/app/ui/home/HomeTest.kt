@@ -35,6 +35,7 @@ class HomeTest {
                 HomeQuest(
                     2, "정독도서관", sub = "", "300점", done = false,
                     tags = listOf(RowTag("뽈뽈 추천", TagKind.CURATED), RowTag("도서관", TagKind.CATEGORY)),
+                    category = "LIBRARY", // 줄 왼쪽 아이콘 색에 쓰는 카테고리 코드
                 ),
                 HomeQuest(1, "경복궁", "인증 완료 · 20:30", "+150점", done = true),
             ),

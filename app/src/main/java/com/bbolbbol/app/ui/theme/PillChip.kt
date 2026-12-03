@@ -1,9 +1,15 @@
 package com.bbolbbol.app.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -12,7 +18,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.bbolbbol.app.data.Category
 
 // ======================================================================
 // 알약 모양 칩 (여러 화면에서 같이 씀)
@@ -24,6 +33,7 @@ import androidx.compose.ui.unit.dp
 // 쓰는 곳:
 //   - OnboardingScreen : 성별, 연령대 (compact = false)
 //   - SettingScreen    : 성별, 나이대, 관심 카테고리 (compact = true)
+//   - CategoryChips    : 카테고리 버튼 줄 (색 점 + 고르면 카테고리 색 테두리). MapScreen 지도 위, ActivityLogScreen 목록 위
 // ======================================================================
 
 /**
@@ -73,6 +83,57 @@ fun PillChip(
                 label,
                 style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             )
+        }
+    }
+}
+
+/**
+ * 지도 위 카테고리 버튼 줄: [전체] [유적지] [카페] ... 옆으로 밀어서 봄.
+ * 버튼의 색 점은 그 카테고리의 마커 색. selected = 고른 카테고리 코드(null = 전체)
+ * 지지도(MapScreen)와 활동 일지(ActivityLogScreen) 두 파일이 써서 internal.
+ * 쓰는 곳:
+ *  - MapScreen        : 지도 위에 떠 있는 버튼 (elevated = true, 그림자 있음)
+ *  - ActivityLogScreen: 활동 일지 목록 위 (elevated = false, 그림자 없음)
+ * 활동 일지가 빠져도 elevated / contentPadding 옵션만 지워도 됨
+ * (지도는 두 옵션 모두 기본값을 씀)
+ */
+@Composable
+internal fun CategoryChips(
+    categories: List<Category>,
+    selected: String?,
+    onSelect: (code: String?) -> Unit,
+    modifier: Modifier = Modifier,
+    elevated: Boolean = true,
+    contentPadding: Dp = 0.dp,
+) {
+    Row(
+        modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = contentPadding),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val all = listOf<Pair<String?, String>>(null to "전체") + categories.map { it.code to it.name }
+        all.forEach { (code, name) ->
+            val on = code == selected
+            val color = code?.let(::categoryColor) ?: MaterialTheme.colorScheme.primary
+            Surface(
+                selected = on,
+                onClick = { onSelect(code) },
+                shape = CircleShape,
+                // 고른 버튼은 그 카테고리 색을 옅게 칠하고 테두리를 두름
+                color = if (on) color.copy(alpha = 0.22f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
+                border = if (on) BorderStroke(1.5.dp, color) else null,
+                shadowElevation = if (elevated) 2.dp else 0.dp, // 그림자는 elevated일 때만
+            ) {
+                Row(
+                    Modifier.height(36.dp).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(10.dp).background(color, CircleShape))
+                    Text(name, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }

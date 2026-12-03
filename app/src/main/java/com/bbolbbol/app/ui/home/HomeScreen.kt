@@ -33,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,7 +61,7 @@ import com.bbolbbol.app.ui.mypage.CARD_H_PADDING
 import com.bbolbbol.app.ui.mypage.CARD_V_PADDING
 import com.bbolbbol.app.ui.mypage.CardHeader
 import com.bbolbbol.app.ui.mypage.MyPageCard
-import com.bbolbbol.app.ui.mypage.StatCell
+import com.bbolbbol.app.ui.mypage.OneLineText
 import com.bbolbbol.app.ui.mypage.fetchCategoryNames
 import com.bbolbbol.app.ui.mypage.formatPoint
 import com.bbolbbol.app.ui.mypage.formatPointGain
@@ -95,7 +97,7 @@ import kotlinx.coroutines.launch
 //   5) 추천 퀘스트: 내 위치 기준 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳.
 //      제목 줄을 누르면 지도의 [추천 퀘스트]와 같은 추천 목록 시트가 올라옴.
 //      위치 권한이 없으면 추천 대신 지도 탭에서 위치를 허용하라는 안내를 보여줌
-//   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드와 줄, 추천 목록 시트는 마이페이지·지도 화면의 것을 그대로 씀
+//   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드는 MyPageCommon.kt, 줄·추천 목록 시트는 MapHomeCommon.kt 것을 씀
 //
 // 업적(Achievement.kt)을 새로 달성했으면 폭죽과 함께 축하 창을 띄움
 // =====================================================================================
@@ -139,6 +141,7 @@ internal data class HomeQuest(
     val done: Boolean,
     val deadline: LocalDateTime? = null,
     val tags: List<RowTag> = emptyList(),
+    val category: String = "", //장소 카테고리 코드. 줄 왼쪽 아이콘 색(PlaceIcon)
 )
 
 /** 위경도 한 점. 홈이 추천을 받은 기준 위치를 기억할 때 씀 (단위 테스트에서도 쓰려고 android Location 대신) */
@@ -207,12 +210,12 @@ internal fun homeQuests(
 ): List<HomeQuest> =
     flattenSections(sections).filterNot { it.isCompleted || it.placeId in acceptedIds }.take(TODO_COUNT)
         .map {
-            HomeQuest(it.placeId, it.name, sub = "", "${it.expectedPoint}점", done = false, tags = homeTags(it, categoryNames))
+            HomeQuest(it.placeId, it.name, sub = "", "${it.expectedPoint}점", done = false, tags = homeTags(it, categoryNames), category = it.category)
         } +
         done.map {
             // completedAt 예: 2026-11-29T20:30:12 → "20:30"
             val time = it.completedAt.substringAfter('T').take(5)
-            HomeQuest(it.placeId, it.placeName, "인증 완료 · $time", formatPointGain(it.earnedPoint), done = true)
+            HomeQuest(it.placeId, it.placeName, "인증 완료 · $time", formatPointGain(it.earnedPoint), done = true, category = it.category)
         }
 
 /** 사진 보너스 마감 시각(인증 + 1시간). 사진을 이미 올렸거나 마감이 지났으면 null */
@@ -325,7 +328,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         val reward = apiCall { Network.api.place(c.placeId) }.getOrNull()?.rewardPoint
                         if (c.earnedPoint != reward) return@async null
                         // sub(남은 시간)는 화면이 1초마다 채움 (photoBonusRows)
-                        HomeQuest(c.placeId, c.placeName, sub = "", "+${PHOTO_BONUS_POINT}점", done = false, deadline = deadline)
+                        HomeQuest(c.placeId, c.placeName, sub = "", "+${PHOTO_BONUS_POINT}점", done = false, deadline = deadline, category = c.category)
                     }
                 }
             }?.awaitAll()?.filterNotNull()
@@ -462,6 +465,7 @@ fun HomeScreen(
                                 onClick = { onPlaceClick(quest.placeId) },
                                 horizontalPadding = CARD_H_PADDING,
                                 action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
+                                category = quest.category, // 왼쪽 아이콘 색
                             )
                         }
                     }
@@ -577,4 +581,25 @@ private fun HomeQuestRow(quest: HomeQuest, onPlaceClick: (placeId: Long) -> Unit
     tags = quest.tags,
     done = quest.done,
     horizontalPadding = CARD_H_PADDING,
+    category = quest.category, // 왼쪽 아이콘 색
 )
+
+/** 숫자 칸 하나: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬. 홈 화면(HomeScreen.kt)에서 씀 */
+@Composable
+internal fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        OneLineText(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OneLineText(
+            value,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
