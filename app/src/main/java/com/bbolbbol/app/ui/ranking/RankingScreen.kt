@@ -80,7 +80,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
+import androidx.compose.ui.draw.clip
 /** 랭킹 기간. 서버에는 이름(DAY, WEEK, MONTH)을 그대로 보냄 */
 enum class Period(val label: String, val word: String) {
     DAY("일간", "오늘"),
@@ -396,16 +396,17 @@ private fun RankRow(
 ) {
     Row(
         Modifier
-            .fillMaxWidth()
+            .padding(horizontal = 6.dp) // 흰 카드 안쪽으로 6dp 들여서 보라색 둥근 모서리가 보이게
+            .clip(MaterialTheme.shapes.medium) // 누를 때 물결도 이 모양 안에서만
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .background(if (highlight) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp), // 6 + 10 = 16dp라 글자 위치는 지금과 같음
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             "$rank",
-            Modifier.width(32.dp),
+            Modifier.width(28.dp), // 순위 칸. 세 자리(100위)까지 들어가는 폭
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -415,7 +416,7 @@ private fun RankRow(
             Text(
                 if (highlight) "$title (나)" else title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
