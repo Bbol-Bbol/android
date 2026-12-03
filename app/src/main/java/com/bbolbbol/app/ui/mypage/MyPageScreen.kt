@@ -210,7 +210,15 @@ class MyPageViewModel : ViewModel() {
      */
     private var refreshJob: Job? = null
 
+    /**
+     * 프로필(색·사진)을 저장하기 시작한 횟수. 저장을 시작할 때마다 1 늘림.
+     * refresh()는 시작할 때 이 값을 기억해 두고, 응답이 왔을 때 값이 달라졌으면(그 사이에 저장을 시작했으면)
+     * 받은 색·사진을 쓰지 않음 → 저장이 끝난 뒤 늦게 도착한 옛 GET /users/me 응답이 방금 고른 값을 되돌리지 않음
+     */
+    private var profileEdits = 0
+
     fun refresh() {
+        val editsAtStart = profileEdits
         refreshJob?.cancel() // 이전 요청 취소. 안의 async 3개도 같이 취소됨
         // 기간 통계는 따로 불러옴 (보고 있던 탭과 기간 그대로. 하위 화면에서 돌아와도 유지됨)
         loadPeriod(_ui.value.period, _ui.value.anchor)
@@ -238,9 +246,9 @@ class MyPageViewModel : ViewModel() {
                     // 받기에 성공한 값만 바꾸고, 실패한 칸은 전에 보던 값을 그대로 둠
                     nickname = m?.nickname ?: s.nickname,
                     // 색·사진은 null도 뜻이 있는 값(안 고름, 사진 없음)이라 ?:를 쓰지 않음.
-                    // 저장 중이면 고른 값을 먼저 보여 주고 있으니 서버 값으로 덮지 않음
-                    profileColor = if (m != null && !s.profileSaving) m.profileColor else s.profileColor,
-                    profileImageUrl = if (m != null && !s.profileSaving) m.profileImageUrl else s.profileImageUrl,
+                    // 이 요청을 보낸 뒤에 저장을 시작했으면(저장 중이든 이미 끝났든) 서버 값이 옛 값일 수 있어서 덮지 않음
+                    profileColor = if (m != null && profileEdits == editsAtStart) m.profileColor else s.profileColor,
+                    profileImageUrl = if (m != null && profileEdits == editsAtStart) m.profileImageUrl else s.profileImageUrl,
                     totalPoint = point.getOrNull()?.totalPoint ?: s.totalPoint,
                     categoryNames = names.getOrNull() ?: s.categoryNames,
                 )
@@ -265,6 +273,7 @@ class MyPageViewModel : ViewModel() {
         val s = _ui.value
         if (s.profileSaving || normalizeProfileColor(s.profileColor) == code) return
         val previous = s.profileColor
+        profileEdits++
         _ui.update { it.profileSaveStarted().copy(profileColor = code) }
         viewModelScope.launch {
             val result = apiCall { Network.api.changeProfileColor(ProfileColorRequest(code)) }.map { it.profileColor }
@@ -278,7 +287,12 @@ class MyPageViewModel : ViewModel() {
      * 지도 화면 인증 사진 올리기(MapScreen.kt의 uploadPhoto)와 같은 방식
      */
     fun uploadProfileImage(resolver: ContentResolver, uri: Uri) {
-        if (_ui.value.profileSaving) return
+        if (_ui.value.profileSaving) {
+            // 다른 저장이 끝나기 전에 사진을 고름 (드묾). 말없이 버리지 않고 알려줌
+            _ui.update { it.copy(profileError = "저장하고 있어요. 잠시 뒤 다시 골라 주세요.") }
+            return
+        }
+        profileEdits++
         _ui.update { it.profileSaveStarted() }
         viewModelScope.launch {
             val result = runCatching { withContext(Dispatchers.IO) { resolver.toProfileJpeg(uri) } }.fold(
@@ -296,6 +310,7 @@ class MyPageViewModel : ViewModel() {
     /** 사진 지우기 (DELETE /users/me/profile-image) → 바탕색 발바닥으로 돌아감. 바탕색은 그대로 */
     fun deleteProfileImage() {
         if (_ui.value.profileSaving) return
+        profileEdits++
         _ui.update { it.profileSaveStarted() }
         viewModelScope.launch {
             val result = apiCall { Network.api.deleteProfileImage() }.map { null }

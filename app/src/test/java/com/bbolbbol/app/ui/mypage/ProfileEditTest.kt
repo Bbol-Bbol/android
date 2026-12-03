@@ -59,6 +59,8 @@ class ProfileEditTest {
     fun paletteHasEightColorsStartingWithPastels() {
         assertEquals(8, ProfileColorCodes.size)
         assertEquals(8, ProfileColorCodes.toSet().size) // 겹치는 색 없음
+        // 바텀시트가 색 이름을 같은 순서(번호)로 꺼내 씀 → 개수가 다르면 시트가 죽음
+        assertEquals(ProfileColorCodes.size, PROFILE_COLOR_NAMES.size)
         assertEquals(BbolPastels, ProfileColorCodes.take(4).map { profileColorOf(it) }) // 앞 4개는 예전 파스텔과 같음
         assertEquals(DEFAULT_PROFILE_COLOR, ProfileColorCodes.first())
         // 모두 서버 형식(대문자 #RRGGBB)이라 PATCH에 그대로 보낼 수 있음

@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
@@ -95,8 +97,8 @@ private const val PROFILE_JPEG_QUALITY = 85
 /** 사진 파일을 읽지 못했을 때(지원하지 않는 형식, 지워진 파일 등) 문구 */
 internal const val PROFILE_PHOTO_READ_FAIL = "사진을 읽을 수 없어요. 다른 사진을 골라 주세요."
 
-/** ProfileColorCodes와 같은 순서의 색 이름. 화면 읽기(TalkBack)용 */
-private val PROFILE_COLOR_NAMES = listOf("연하늘", "연노랑", "연분홍", "연초록", "연보라", "살구", "민트", "연자주")
+/** ProfileColorCodes와 같은 순서의 색 이름. 화면 읽기(TalkBack)용. 개수가 같은지는 ProfileEditTest가 확인함 */
+internal val PROFILE_COLOR_NAMES = listOf("연하늘", "연노랑", "연분홍", "연초록", "연보라", "살구", "민트", "연자주")
 
 /** 바텀시트의 색 동그라미 지름 (손가락으로 누르기 좋은 48dp) */
 private val SWATCH_SIZE = 48.dp
@@ -217,8 +219,9 @@ internal fun EditableProfileAvatar(colorCode: String?, imageUrl: String?, size: 
                 .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primary)
-                .clickable(onClick = onClick)
-                .clearAndSetSemantics { }, // 위 동그라미와 같은 버튼이라 화면 읽기에서는 한 번만
+                // 따로 clickable을 두지 않음: 이 표시를 눌러도 아래 동그라미의 clickable이 받음.
+                // 화면 읽기에서는 "프로필 꾸미기" 버튼 하나로만 읽히게 이 표시는 숨김
+                .clearAndSetSemantics { },
             contentAlignment = Alignment.Center,
         ) {
             Icon(CameraIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(badgeSize * 0.55f))
@@ -248,6 +251,8 @@ internal fun ProfileEditSheet(
     Column(
         Modifier
             .fillMaxWidth()
+            // 가로 화면이나 큰 글꼴에서 아래 버튼이 잘리지 않게 스크롤
+            .verticalScroll(rememberScrollState())
             .padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
     ) {
         Text("프로필 꾸미기", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
@@ -360,7 +365,17 @@ internal fun ContentResolver.toProfileJpeg(uri: Uri): ByteArray {
     } else {
         decodeLegacy(uri)
     }
-    return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, PROFILE_JPEG_QUALITY, it) }.toByteArray()
+    // JPEG에는 투명이 없어서 투명 PNG(스티커, 캡처)를 그대로 압축하면 투명한 곳이 검게 나옴 → 흰 바탕 위에 그려서 압축
+    val opaque = if (bitmap.hasAlpha()) {
+        Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also {
+            val canvas = android.graphics.Canvas(it)
+            canvas.drawColor(android.graphics.Color.WHITE)
+            canvas.drawBitmap(bitmap, 0f, 0f, null)
+        }
+    } else {
+        bitmap
+    }
+    return ByteArrayOutputStream().also { opaque.compress(Bitmap.CompressFormat.JPEG, PROFILE_JPEG_QUALITY, it) }.toByteArray()
 }
 
 /** Android 8(API 26, 27)용: ImageDecoder가 없어서 BitmapFactory로 줄여 읽고 EXIF 회전은 직접 돌림 */
