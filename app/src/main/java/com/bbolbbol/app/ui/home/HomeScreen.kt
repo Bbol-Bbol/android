@@ -92,8 +92,8 @@ import kotlinx.coroutines.launch
 //   3) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore). 있을 때만 보임.
 //      그 장소에 도착해 있으면 [도착 완료]가 생김 → 지도 탭으로 넘어가 도착 인증까지 함
 //   4) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
-//   5) 오늘의 추천 퀘스트: 내 위치 기준 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳.
-//      제목 줄을 누르면 지도의 [오늘의 추천 퀘스트]와 같은 추천 목록 시트가 올라옴.
+//   5) 추천 퀘스트: 내 위치 기준 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳.
+//      제목 줄을 누르면 지도의 [추천 퀘스트]와 같은 추천 목록 시트가 올라옴.
 //      위치 권한이 없으면 추천 대신 지도 탭에서 위치를 허용하라는 안내를 보여줌
 //   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드와 줄, 추천 목록 시트는 마이페이지·지도 화면의 것을 그대로 씀
 //
@@ -127,7 +127,7 @@ internal data class HomeUiState(
 )
 
 /**
- * 사진 보너스 대기, 오늘의 추천 퀘스트의 한 줄.
+ * 사진 보너스 대기, 추천 퀘스트의 한 줄.
  * deadline = 사진 보너스 마감 시각 (사진 보너스 대기 줄에만 있음).
  * tags = 추천 장소 줄에 붙이는 꼬리표 (homeTags)
  */
@@ -367,7 +367,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 카드의 "오늘의 추천 퀘스트" 줄을 누르면 부름. 지도 화면(MapViewModel.loadRecommended)과 같고, 기준은 내 위치.
+     * 카드의 "추천 퀘스트" 줄을 누르면 부름. 지도 화면(MapViewModel.loadRecommended)과 같고, 기준은 내 위치.
      * 내 위치를 모르면 아무것도 안 함 (그때는 카드에 [전체 보기]가 없고 안내를 보여줌)
      */
     fun loadRecommended() {
@@ -488,17 +488,17 @@ fun HomeScreen(
                 }
             }
 
-            // 5) 오늘의 추천 퀘스트. 제목 줄 어디를 눌러도 추천 목록 시트가 올라옴.
+            // 5) 추천 퀘스트. 제목 줄 어디를 눌러도 추천 목록 시트가 올라옴.
             // 내 위치를 모르면 추천을 받을 기준이 없어서 [전체 보기] 대신 그 이유에 맞는 안내를 보여줌
             val card = recommendCard(ui.locationKnown, myLocation.coarse, myLocation.gpsOn, myLocation.timedOut)
             MyPageCard {
                 Column(Modifier.padding(bottom = 6.dp)) {
                     if (card == RecommendCard.READY) {
                         Box(Modifier.clickable(onClick = vm::loadRecommended)) {
-                            CardHeader(title = "오늘의 추천 퀘스트", action = "전체 보기", onAction = vm::loadRecommended)
+                            CardHeader(title = "추천 퀘스트", action = "전체 보기", onAction = vm::loadRecommended)
                         }
                     } else {
-                        CardHeader(title = "오늘의 추천 퀘스트")
+                        CardHeader(title = "추천 퀘스트")
                     }
                     when (card) {
                         RecommendCard.READY -> Unit

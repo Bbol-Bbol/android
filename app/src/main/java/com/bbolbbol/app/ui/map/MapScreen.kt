@@ -292,7 +292,7 @@ class MapViewModel : ViewModel() {
         }
     }
 
-    /** [오늘의 추천 퀘스트]를 누르면 부름. 시트를 바로 띄우고, (lat, lng)에서 가까운 순으로 추천 장소를 불러옴 */
+    /** [추천 퀘스트]를 누르면 부름. 시트를 바로 띄우고, (lat, lng)에서 가까운 순으로 추천 장소를 불러옴 */
     fun loadRecommended(lat: Double, lng: Double) {
         recommendJob?.cancel() // 먼저 보낸 요청이 늦게 도착해서 새 결과를 덮어쓰지 않게
         _ui.update { it.copy(showRecommended = true, recommended = null, recommendedError = null) }
@@ -621,7 +621,7 @@ fun MapScreen(
             }
         }
 
-        // 아래쪽: [오늘의 추천 퀘스트] · [내 위치] 버튼 줄, 그 아래에 진행 중인 퀘스트 띠.
+        // 아래쪽: [추천 퀘스트] · [내 위치] 버튼 줄, 그 아래에 진행 중인 퀘스트 띠.
         // 아래 여백을 넉넉히 줘서 지도 오른쪽 아래의 카카오 로고를 가리지 않게 함
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp)) {
             Row(
@@ -644,7 +644,7 @@ fun MapScreen(
                 ) {
                     Icon(PawIcon, contentDescription = null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("오늘의 추천 퀘스트")
+                    Text("추천 퀘스트")
                 }
                 myLocation?.let { location ->
                     FloatingActionButton(
@@ -869,7 +869,7 @@ private fun PlaceSheet(
 }
 
 /**
- * [오늘의 추천 퀘스트]를 누르면 뜨는 추천 장소 목록. 지도와 홈 화면(HomeScreen.kt)이 같이 씀.
+ * [추천 퀘스트]를 누르면 뜨는 추천 장소 목록. 지도와 홈 화면(HomeScreen.kt)이 같이 씀.
  * sections = 추천 구역 (불러오는 중이거나 실패했으면 null). 서버가 준 순서대로 구역 제목 아래에 장소 줄을 보여줌.
  * 한 장소가 여러 구역에 나오면 구역마다 그대로 보여줌 (서버가 그렇게 설계함). categoryNames = 카테고리 코드 → 이름.
  * 장소를 누르면 onPlaceClick에 그 장소의 id를 넘김
@@ -886,7 +886,7 @@ internal fun RecommendedSheet(
     // 구역이 많으면 화면보다 길어져서 스크롤함
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         Text(
-            "오늘의 추천 퀘스트",
+            "추천 퀘스트",
             Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
             style = MaterialTheme.typography.headlineMedium,
         )
