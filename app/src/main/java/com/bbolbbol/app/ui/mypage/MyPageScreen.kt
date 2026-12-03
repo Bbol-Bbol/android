@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,9 +16,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,11 +42,15 @@ import com.bbolbbol.app.ui.theme.BbolPastels
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import kotlinx.coroutines.Job
 import com.bbolbbol.app.ui.theme.PawAvatar
+import com.bbolbbol.app.ui.theme.PillTabs
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
 
 // =====================================================================================
 // 마이페이지 (아래 탭 "마이")
@@ -53,22 +58,89 @@ import kotlinx.coroutines.launch
 // 와이어프레임 순서 (위 → 아래):
 //   1) 프로필: 사진 | 닉네임 + 톱니바퀴(→ 개인정보 관리, 프로필 수정)
 //                | 1,300점 >   (닉네임 바로 아래 줄. 누르면 → 포인트 내역)
-//      (이메일·로그인 방식은 마이페이지에서 빼고, 개인정보 관리 화면에서만 보여줌)
-//   2) 내 활동 카드: 장소 이름 | +15점 | 2026.11.27, 없으면 "최근 퀘스트가 없습니다", [전체 보기 >] (→ 활동 일지)
-//   3) 통계 카드: 이번 달 방문 / 포인트 / 장소 요약, [전체 보기 >] (→ 통계)
+//   2) 기간 탭: [주간 | 월간 | 연간] 알약 탭 (랭킹·포인트 내역 화면과 같은 PillTabs, 고른 칸 연보라)
+//   3) 기간 카드 (탭에 따라 바뀜):
+//        < 기간 >  /  2,450점 [▼600 지난달보다]  /  인증 N회 · 장소 N곳 · N일 다녀왔어요
+//        주간 = 월~일 한 줄 발바닥 도장, 월간 = 발바닥 달력, 연간 = 12달 히트맵(4x3, 진할수록 점수 많음. 누르면 그 달 월간으로)
+//        도장(300점 이상 진한 보라 / 미만 연보라)을 누르면 바텀시트(MapScreen.kt와 같은 ModalBottomSheet)에 그날 활동(사진, 장소, 시간)
+//        바텀시트 제목 줄 오른쪽 끝 "전체 보기 >" → 활동 일지
+//   4) 카테고리 카드: 같은 기간의 카테고리 도넛 + 오른쪽에 세로 범례 ("이번 주 카테고리" / "12월 카테고리" / "2026년 카테고리")
 //
 // 쓰는 API (ApiService.kt에 정의, api-docs 기준):
 //   GET /users/me               닉네임
 //   GET /users/me/points        totalPoint → 닉네임 아래 포인트 줄
-//   GET /users/me/completions   활동 일지(최신순). 앞에서 몇 개만 받아 최근 퀘스트로 씀
-//   GET /users/me/stats?period=MONTH  이번 달 통계 → 통계 카드
+//   GET /users/me/stats?period=WEEK|MONTH|YEAR&date=보고 있는 날  기간 통계 하나로 3), 4) 카드를 다 그림
+//        timeline(주·월 = 하루하루, 연 = 한 달씩) → 도장/히트맵, totalPoint + previous.totalPoint → 점수와 "지난달보다" 배지,
+//        completionCount / placeCount → 인증 N회 · 장소 N곳, categories → 도넛
+//   GET /place-categories       카테고리 코드 → 이름 (도넛 범례 글자. MyPageCommon.kt의 fetchCategoryNames)
+//   GET /users/me/completions?from=2026-11-05&to=2026-11-05  도장을 누른 그날의 방문 기록 → 바텀시트 (사진, 장소, 시간)
 //
 // 프로필 사진은 서버에 사진 API가 없어서 지금은 발바닥 프로필(PawAvatar)만 보여줌
 // (API가 생기면 ProfileHeader의 PawAvatar 자리만 바꾸면 됨)
+//
+// 파일 나눔 (화면 하나 = UiState + ViewModel + Screen 은 이 파일에 그대로, 그림 부품만 따로):
+//   MyPageCalendar.kt          기간 카드 (발바닥 달력, 주간 한 줄, 연간 히트맵)  → PeriodActivityCard
+//   MyPageCategoryDonut.kt     카테고리 도넛 카드                          → CategoryCard
+//   MyPageDayActivitySheet.kt  도장을 누르면 올라오는 하루 바텀시트 내용        → DayActivitySheet
 // =====================================================================================
 
-/** 내 활동 카드에 보여줄 최근 퀘스트 개수 */
-private const val RECENT_QUEST_COUNT = 3
+/** 바텀시트에서 하루 방문 기록을 한 번에 받는 개수 (api-docs: size 최대 50). 하루에 50곳 넘게 다니는 일은 없다고 봄 */
+private const val DAY_ACTIVITY_SIZE = 50
+
+/**
+ * 통계 기간. 서버에는 이름(WEEK, MONTH, YEAR)을 그대로 보냄.
+ * WEEK는 월~일, MONTH는 1일~말일, YEAR는 1월~12월 (모두 한국 시간)
+ * 원래 통계 화면(StatsScreen.kt)에 있던 것. 통계 화면을 지우면서 이 화면만 쓰게 돼서 여기로 옮김.
+ * 쓰는 곳: 이 파일(탭 글자, MyPageUiState.period, 기간 계산 함수), MyPageCalendar.kt("지난달보다" 배지)
+ */
+enum class StatsPeriod(
+    val label: String, // 버튼 이름
+    val word: String, // "이번 주에는 아직 활동이 없어요"처럼 문장에 들어갈 말
+    val previousWord: String, // 앞 기간 이름 ("지난주보다 +3회")
+    val previousWith: String, // 앞 기간 + 와/과 (받침에 따라 달라서 따로 적음)
+) {
+    WEEK("주간", "이번 주", "지난주", "지난주와"),
+    MONTH("월간", "이번 달", "지난달", "지난달과"),
+    YEAR("연간", "올해", "작년", "작년과"),
+}
+
+/** 기간의 첫날. 주간 = 그 주 월요일, 월간 = 1일, 연간 = 1월 1일 (서버 기간과 같음: WEEK는 월~일). internal: 달력 파일(MyPageCalendar.kt)에서도 씀 */
+internal fun periodStart(period: StatsPeriod, d: LocalDate): LocalDate = when (period) {
+    StatsPeriod.WEEK -> d.with(DayOfWeek.MONDAY)
+    StatsPeriod.MONTH -> d.withDayOfMonth(1)
+    StatsPeriod.YEAR -> d.withDayOfYear(1)
+}
+
+/** 날짜 d를 기간 단위로 n칸 옮김 (n = -1 이면 지난주/지난달/작년, +1 이면 다음) */
+private fun shiftPeriod(period: StatsPeriod, d: LocalDate, n: Long): LocalDate = when (period) {
+    StatsPeriod.WEEK -> d.plusWeeks(n)
+    StatsPeriod.MONTH -> d.plusMonths(n)
+    StatsPeriod.YEAR -> d.plusYears(n)
+}
+
+/** > 를 누를 수 있는지. 다음 기간의 첫날이 오늘보다 뒤면 못 감 (미래 날짜는 서버가 COMMON400, api-docs). internal: 달력 파일(MyPageCalendar.kt)에서도 씀 */
+internal fun canGoNext(period: StatsPeriod, d: LocalDate): Boolean =
+    !periodStart(period, shiftPeriod(period, d, 1)).isAfter(LocalDate.now())
+
+/** 기간 카드 맨 위 제목. 주간 "11/30 ~ 12/6", 월간 "2026년 11월", 연간 "2026년". internal: 달력 파일(MyPageCalendar.kt)에서도 씀 */
+internal fun periodTitle(period: StatsPeriod, d: LocalDate): String = when (period) {
+    StatsPeriod.WEEK -> {
+        val start = periodStart(period, d)
+        val end = start.plusDays(6)
+        "${start.monthValue}/${start.dayOfMonth} ~ ${end.monthValue}/${end.dayOfMonth}"
+    }
+    StatsPeriod.MONTH -> "%d년 %d월".format(d.year, d.monthValue)
+    StatsPeriod.YEAR -> "%d년".format(d.year)
+}
+
+/** 카테고리 카드 제목. 이번 주면 "이번 주 카테고리", 지난 주들은 "11/23 ~ 11/29 카테고리". internal: 도넛 파일(MyPageCategoryDonut.kt)에서 씀 */
+internal fun categoryTitle(period: StatsPeriod, d: LocalDate): String = when (period) {
+    StatsPeriod.WEEK ->
+        if (periodStart(period, d) == periodStart(period, LocalDate.now())) "이번 주 카테고리"
+        else "${periodTitle(period, d)} 카테고리"
+    StatsPeriod.MONTH -> "${d.monthValue}월 카테고리"
+    StatsPeriod.YEAR -> "${d.year}년 카테고리"
+}
 
 data class MyPageUiState(
     val loading: Boolean = false,
@@ -80,11 +152,23 @@ data class MyPageUiState(
     // 1) 프로필의 닉네임 아래 포인트 줄 (GET /users/me/points). 아직 못 받았으면 null이고 화면에는 "-"
     val totalPoint: Long? = null,
 
-    // 2) 내 활동 카드 (GET /users/me/completions). 인증한 적이 없으면 빈 목록
-    val recentQuests: List<CompletionLogItem> = emptyList(),
+    // 2) 기간 탭 + 3) 기간 카드 + 4) 카테고리 카드
+    // StatsPeriod(WEEK, MONTH, YEAR)는 이 파일의 StatsPeriod를 씀 → 탭 글자("주간"...), "지난달" 같은 말도 같음
+    val period: StatsPeriod = StatsPeriod.MONTH, // 고른 탭. 처음엔 월간(발바닥 달력)
+    val anchor: LocalDate = LocalDate.now(), // 보고 있는 기간 안의 아무 날. < > 로 한 주/한 달/한 해씩 움직임. 오늘보다 뒤로는 안 감
+    // 기간 통계 하나로 기간 카드와 카테고리 카드를 같이 그림 (GET /users/me/stats?period=..&date=anchor).
+    // 다른 기간으로 넘어가면 null로 비워서, 이전 기간의 도장·도넛이 잠깐 남아 보이지 않게 함
+    val periodStats: StatsResponse? = null,
+    val periodLoading: Boolean = false,
 
-    // 3) 통계 카드 (GET /users/me/stats?period=MONTH). 못 받았으면 null이고 칸마다 "-"
-    val monthStats: StatsResponse? = null,
+    // 3-1) 도장을 누르면 뜨는 바텀시트 (GET /users/me/completions?from=그날&to=그날)
+    val selectedDay: LocalDate? = null, // 누른 날짜. null이면 바텀시트를 닫은 상태
+    val dayActivities: List<CompletionLogItem> = emptyList(), // 그날 방문 기록 (시간 순서)
+    val dayLoading: Boolean = false,
+    val dayError: String? = null, // 그날 기록 받기 실패 문구 (바텀시트 안에 빨간 글자로)
+
+    // 4) 카테고리 카드 범례 글자
+    val categoryNames: Map<String, String> = emptyMap(), // 카테고리 코드 → 이름 (GET /place-categories). 못 받았으면 비어 있고 코드 그대로 보여줌
 )
 
 class MyPageViewModel : ViewModel() {
@@ -95,31 +179,29 @@ class MyPageViewModel : ViewModel() {
      * 마이 탭에 들어올 때마다 부름 (하위 화면에서 돌아올 때도 → 바뀐 닉네임이 바로 보임).
      * 서로 상관없는 요청이라 모두 동시에 보냄.
      * 지금 진행 중인 불러오기. 탭을 빠르게 오가서 refresh()가 겹치면 이전 것을 취소함
-     * → 늦게 온 이전 응답이 새 값을 덮어쓰지 않음 (StatsScreen.kt의 statsJob, PointHistoryScreen.kt의 historyJob과 같은 방식)
+     * → 늦게 온 이전 응답이 새 값을 덮어쓰지 않음 (PointHistoryScreen.kt의 historyJob과 같은 방식)
      */
     private var refreshJob: Job? = null
 
     fun refresh() {
-        refreshJob?.cancel() // 이전 요청 취소. 안의 async 4개도 같이 취소됨
+        refreshJob?.cancel() // 이전 요청 취소. 안의 async 3개도 같이 취소됨
+        // 기간 통계는 따로 불러옴 (보고 있던 탭과 기간 그대로. 하위 화면에서 돌아와도 유지됨)
+        loadPeriod(_ui.value.period, _ui.value.anchor)
         _ui.update { it.copy(loading = true, error = null) }
         refreshJob = viewModelScope.launch {
             val meCall = async { apiCall { Network.api.me() } }
             val pointCall = async { apiCall { Network.api.pointSummary() } }
-            // 활동 일지는 최신순이라 앞에서 몇 개만 받으면 그게 가장 최근 퀘스트
-            val recentCall = async { apiCall { Network.api.completionLog(size = RECENT_QUEST_COUNT) } }
-            // 이번 달(오늘이 들어 있는 달) 통계. date를 안 보내면 서버가 오늘 기준으로 계산
-            val statsCall = async { apiCall { Network.api.stats("MONTH") } }
+            // 도넛 범례에 쓸 카테고리 이름 (MyPageCommon.kt). 실패해도 코드 그대로 보여주면 돼서 에러로 치지 않음
+            val namesCall = async { fetchCategoryNames() }
 
             val me = meCall.await()
             val point = pointCall.await()
-            val recent = recentCall.await()
-            val stats = statsCall.await()
+            val names = namesCall.await()
 
-            // 화면 핵심(프로필, 포인트, 내 활동) 중 하나라도 실패하면 위쪽에 에러를 보여줌.
-            // 통계는 실패해도 "-"로 대신 보여줄 수 있어서 에러로 치지 않음.
+            // 화면 핵심(프로필, 포인트) 중 하나라도 실패하면 위쪽에 에러를 보여줌.
+            // (기간 통계 실패는 loadPeriod가 따로 알림)
             val failure = me.exceptionOrNull()
                 ?: point.exceptionOrNull()
-                ?: recent.exceptionOrNull()
 
             _ui.update { s ->
                 val m = me.getOrNull()
@@ -129,12 +211,95 @@ class MyPageViewModel : ViewModel() {
                     // 받기에 성공한 값만 바꾸고, 실패한 칸은 전에 보던 값을 그대로 둠
                     nickname = m?.nickname ?: s.nickname,
                     totalPoint = point.getOrNull()?.totalPoint ?: s.totalPoint,
-                    // 성공했으면 빈 목록(= 인증한 적 없음)도 그대로 반영해야 "최근 퀘스트가 없습니다"가 나옴
-                    recentQuests = recent.getOrNull()?.completions?.take(RECENT_QUEST_COUNT) ?: s.recentQuests,
-                    monthStats = stats.getOrNull() ?: s.monthStats,
+                    categoryNames = names.getOrNull() ?: s.categoryNames,
                 )
             }
         }
+    }
+
+    // ---------------- 2), 3), 4) 기간 탭과 기간 통계 ----------------
+
+    /** 지금 진행 중인 기간 통계 불러오기. 탭이나 < > 를 빠르게 누르면 이전 요청을 취소해서 늦게 온 응답이 새 기간을 덮어쓰지 않게 함 */
+    private var periodJob: Job? = null
+
+    /**
+     * period 기간(anchor가 들어 있는 주/달/해)의 통계를 받음.
+     * GET /users/me/stats?period=WEEK|MONTH|YEAR&date=anchor
+     * api-docs: 기준은 "포인트 적립 시각". 사진 보너스도 받은 날의 점수에 들어감. previous = 바로 앞 기간의 횟수와 점수
+     */
+    fun loadPeriod(period: StatsPeriod, anchor: LocalDate) {
+        val date = minOf(anchor, LocalDate.now()) // 미래 날짜는 서버가 COMMON400 → 오늘로 맞춤
+        periodJob?.cancel()
+        _ui.update { s ->
+            // 같은 탭, 같은 기간을 새로고침할 때는 내용을 그대로 둠(깜빡임 방지). 다른 기간이면 비움
+            val same = s.period == period && periodStart(period, s.anchor) == periodStart(period, date)
+            if (same) s.copy(anchor = date, periodLoading = true)
+            else s.copy(period = period, anchor = date, periodStats = null, periodLoading = true)
+        }
+        periodJob = viewModelScope.launch {
+            apiCall { Network.api.stats(period.name, date.toString()) } // date = "2026-12-01"
+                .onSuccess { st -> _ui.update { it.copy(periodLoading = false, periodStats = st) } }
+                .onFailure { e ->
+                    // 화면 위쪽 떠 있는 알림으로 보여줌 (프로필 실패와 같은 자리)
+                    _ui.update { it.copy(periodLoading = false, error = e.message) }
+                }
+        }
+    }
+
+    /** 탭을 고름. 보고 있던 날짜는 유지 (예: 11월을 보다가 주간을 누르면 그 날짜가 들어 있는 주) */
+    fun selectPeriod(period: StatsPeriod) {
+        if (period != _ui.value.period) loadPeriod(period, _ui.value.anchor)
+    }
+
+    /** < : 지난주 / 지난달 / 작년 */
+    fun prevPeriod() {
+        val s = _ui.value
+        loadPeriod(s.period, shiftPeriod(s.period, s.anchor, -1))
+    }
+
+    /** > : 다음 주 / 다음 달 / 다음 해. 이번 기간이면 안 감 */
+    fun nextPeriod() {
+        val s = _ui.value
+        if (canGoNext(s.period, s.anchor)) loadPeriod(s.period, shiftPeriod(s.period, s.anchor, 1))
+    }
+
+    /** 연간 히트맵에서 달을 누름 → 월간 탭으로 바꾸고 그 달을 보여줌 */
+    fun openMonth(month: YearMonth) = loadPeriod(StatsPeriod.MONTH, month.atDay(1))
+
+    /** "오늘" 버튼: 지금 탭 그대로 오늘이 들어 있는 주/달로 돌아감 */
+    fun goToday() = loadPeriod(_ui.value.period, LocalDate.now())
+
+    // ---------------- 3-1) 하루 바텀시트 ----------------
+
+    /** 지금 진행 중인 하루 기록 불러오기. 다른 날을 빨리 누르면 이전 요청 취소 */
+    private var dayJob: Job? = null
+
+    /**
+     * 도장을 누른 날의 방문 기록을 받음.
+     * GET /users/me/completions?from=그날&to=그날 (api-docs: 한국 시간 기준, to는 그날 끝까지 포함)
+     * 줄마다 placeName(장소), photoUrl(사진, 없으면 null), completedAt(시간), earnedPoint(사진 보너스 포함 합계)가 옴.
+     * earnedPoint에 보너스가 이미 합쳐져 와서 포인트 내역 화면처럼 completionId로 묶을 필요가 없음
+     */
+    fun openDay(day: LocalDate) {
+        dayJob?.cancel()
+        _ui.update { it.copy(selectedDay = day, dayActivities = emptyList(), dayLoading = true, dayError = null) }
+        dayJob = viewModelScope.launch {
+            val d = day.toString() // "2026-11-05"
+            apiCall { Network.api.myCompletions(from = d, to = d, size = DAY_ACTIVITY_SIZE) }
+                .onSuccess { page ->
+                    // 서버는 최신순으로 줌 → 바텀시트에서는 하루 흐름대로 이른 시간부터 보여줌
+                    _ui.update { it.copy(dayLoading = false, dayActivities = page.completions.sortedBy { c -> c.completedAt }) }
+                }
+                .onFailure { e ->
+                    _ui.update { it.copy(dayLoading = false, dayError = e.message ?: "기록을 불러오지 못했어요") }
+                }
+        }
+    }
+
+    /** 바텀시트 닫기 (아래로 끌어내리거나 바깥을 누름) */
+    fun closeDay() {
+        dayJob?.cancel()
+        _ui.update { it.copy(selectedDay = null) }
     }
 }
 
@@ -142,15 +307,14 @@ class MyPageViewModel : ViewModel() {
  * 누르면 다른 화면으로 가는 곳들. 실제 이동은 AppNavHost가 함
  *   onOpenPersonalInfo: 닉네임 옆 톱니바퀴 → 개인정보 관리 (닉네임·성별·나이대·관심 카테고리 수정, 로그아웃, 탈퇴)
  *   onOpenPointHistory: 닉네임 아래 포인트 줄("1,300점 >") → 포인트 내역 (PointHistoryScreen)
- *   onOpenActivityLog : 내 활동 [전체 보기 >] → 활동 일지
- *   onOpenStats       : 통계 [전체 보기 >] → 통계
+ *   onOpenActivityLog : 하루 바텀시트 제목 줄의 "전체 보기 >" → 활동 일지
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MyPageScreen(
     onOpenPersonalInfo: () -> Unit,
     onOpenPointHistory: () -> Unit,
     onOpenActivityLog: () -> Unit,
-    onOpenStats: () -> Unit,
     vm: MyPageViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -159,14 +323,11 @@ fun MyPageScreen(
     LaunchedEffect(Unit) { vm.refresh() }
 
     // Box로 겹쳐 그림: 아래층 = 카드들(스크롤), 위층 = 에러 알림(화면 위쪽 가운데에 떠 있음).
-    // 예전에는 에러 문구가 카드들 사이(Column 안)에 끼어 있어서, 인터넷이 끊겨 문구가 생길 때마다
-    // 그 높이만큼 아래 카드들이 밀려 내려갔음. 지도 화면(MapScreen.kt)의 "인터넷 연결을 확인해 주세요" 알림처럼
-    // 카드 위에 띄우면 문구가 생기고 사라져도 카드 위치는 그대로임
     Box(Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()) // 작은 폰에서도 통계 카드까지 내려갈 수 있게
+                .verticalScroll(rememberScrollState()) // 작은 폰에서도 카테고리 카드까지 내려갈 수 있게
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -176,11 +337,27 @@ fun MyPageScreen(
                 onOpenPersonalInfo = onOpenPersonalInfo,
                 onOpenPointHistory = onOpenPointHistory, // 포인트 줄을 누르면 포인트 내역으로
             )
-            ActivityCard(ui, onSeeAll = onOpenActivityLog)
-            StatsCard(ui.monthStats, onSeeAll = onOpenStats)
+            // 기간 탭: 주간 | 월간 | 연간. 랭킹·포인트 내역 화면과 같은 알약 탭 (ui/theme/PillTabs.kt).
+            // strong = false → 글자 길이만큼만 차지하고 고른 칸은 연보라
+            PillTabs(
+                labels = StatsPeriod.entries.map { it.label }, // "주간", "월간", "연간"
+                selected = ui.period.ordinal,
+                strong = false,
+            ) { index -> vm.selectPeriod(StatsPeriod.entries[index]) }
+            // 기간 카드: < 기간 > / 점수 + 비교 배지 / 한 줄 요약 / 도장(주간·월간) 또는 히트맵(연간)
+            PeriodActivityCard(
+                ui,
+                onPrev = vm::prevPeriod,
+                onNext = vm::nextPeriod,
+                onToday = vm::goToday, // "오늘" 버튼
+                onDayClick = vm::openDay, // 도장 → 그날 바텀시트
+                onMonthClick = vm::openMonth, // 연간 히트맵의 달 → 그 달 월간
+            )
+            // 같은 기간의 카테고리 도넛
+            CategoryCard(ui)
         }
 
-        // 불러오기 실패 알림 (MyPageCommon.kt의 FloatingErrorBanner, 알약 모양. 글자 크기는 지도 화면 알림과 같음).
+        // 불러오기 실패 알림 (ui.theme의 FloatingErrorBanner, 알약 모양. 글자 크기는 지도 화면 알림과 같음).
         // 다시 시도 버튼은 없음: 마이 탭에 다시 들어오면 위의 LaunchedEffect가 새로 불러옴.
         // 스크롤 Column 밖에 있어서 카드를 내려도 알림은 항상 화면 위쪽에 보임
         ui.error?.let {
@@ -188,7 +365,23 @@ fun MyPageScreen(
                 it,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(start = 12.dp, end = 12.dp, top = 68.dp, bottom = 12.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 100.dp, bottom = 12.dp),
+            )
+        }
+    }
+
+    // 도장을 누른 날이 있으면 아래에서 바텀시트가 올라옴.
+    // 지도 화면(MapScreen.kt)의 장소 시트와 같은 ModalBottomSheet 기본 모양(위쪽 손잡이, 흰 바탕, 둥근 윗모서리)
+    ui.selectedDay?.let { day ->
+        ModalBottomSheet(onDismissRequest = vm::closeDay) {
+            DayActivitySheet(
+                day,
+                ui,
+                // "전체 보기 >": 바텀시트를 먼저 닫고 활동 일지로 (돌아왔을 때 시트가 다시 떠 있지 않게)
+                onSeeAll = {
+                    vm.closeDay()
+                    onOpenActivityLog()
+                },
             )
         }
     }
@@ -227,7 +420,7 @@ private fun ProfileHeader(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically, // 사진과 오른쪽 덩어리(닉네임 줄 + 포인트 줄)의 가운데 선을 맞춤
     ) {
-        // 프로필 사진 자리: 파스텔 동그라미 안의 발바닥 (ui/theme/Theme.kt의 PawAvatar).
+        // 프로필 사진 자리: 파스텔 동그라미 안의 발바닥 (ui/theme/Paw.kt의 PawAvatar).
         // 랭킹 화면의 프로필 동그라미와 같은 모양이라 앱 전체가 같은 그림으로 보임.
         // 바탕색은 BbolPastels[0](연하늘), 발바닥 크기는 PawAvatar가 동그라미의 55%로 알아서 맞춤.
         // 사진 API가 생기면 여기를 Image로 바꾸면 됨
@@ -243,7 +436,7 @@ private fun ProfileHeader(
         Column(
             modifier = Modifier.weight(1f),
         ) {
-            // ---- 윗줄: 닉네임 + 톱니바퀴 (예전 코드 그대로, 바깥 modifier만 fillMaxWidth로) ----
+            // ---- 윗줄: 닉네임 + 톱니바퀴  ----
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically, // 닉네임과 톱니바퀴끼리 같은 가운데 선
@@ -283,7 +476,7 @@ private fun ProfileHeader(
  *   [1,300점][>]
  *
  * 닉네임 바로 아래에 붙는 "현재 포인트" 줄 (GET /users/me/points 의 totalPoint).
- * - 아직 못 받았으면(null) "-" 로 보여줌 (예전 포인트 카드와 같은 규칙)
+ * - 아직 못 받았으면(null) "-" 로 보여줌
  * - 누르면 포인트 내역 화면(PointHistoryScreen)으로 감. ">" 화살표(Chevron, MyPageCommon.kt)로 눌리는 곳인 걸 알려줌
  * - 줄 전체 폭이 아니라 "1,300점 >" 글자 부분만 눌림 → 옆 빈 곳을 눌러서 잘못 넘어가는 일이 없음
  * - clip(둥근 모서리) → clickable 순서: 누를 때 생기는 물결(ripple)이 둥근 모양 안에서만 보임
@@ -301,123 +494,14 @@ private fun PointLine(totalPoint: Long?, onClick: () -> Unit) {
         OneLineText(
             totalPoint?.let { formatPoint(it) } ?: "-", // 1300 → "1,300점" (MyPageCommon.kt)
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.primary, // 앱 대표색으로 눈에 띄게 (내 활동 카드의 "+15점"과 같은 색)
+            color = MaterialTheme.colorScheme.primary, // 앱 대표색으로 눈에 띄게
         )
         Spacer(Modifier.width(2.dp)) // 글자와 화살표 사이 간격
         Chevron(tint = MaterialTheme.colorScheme.onSurfaceVariant) // 흐린 ">" (카드 제목 줄의 화살표와 같은 색)
     }
 }
 
-// ---------------- 2) 내 활동 카드 ----------------
-
-/** 내 활동 줄에서 장소 이름과 점수 사이 간격 */
-private val QUEST_NAME_POINT_GAP = 12.dp
-
-/** 내 활동 줄의 날짜 칸 고정 폭 ("2026.11.27"이 들어가는 폭) */
-private val QUEST_DATE_WIDTH = 84.dp
-
-/**
- *   내 활동                           전체 보기 >
- *   ─────────────────────────────────────────
- *   [장소 이름][12dp][+15점] ......(빈 공간)...... [2026.11.27 (84dp)]
- *
- * 최근 퀘스트가 없으면 가운데에 "최근 퀘스트가 없습니다".
- * 점수는 장소 이름 바로 뒤(12dp 띄움)에 붙어서, 이름 길이에 따라 줄마다 점수 위치가 달라짐.
- * 날짜는 고정 폭 + 오른쪽 정렬이라 줄마다 오른쪽 끝선이 같음
- */
-@Composable
-private fun ActivityCard(ui: MyPageUiState, onSeeAll: () -> Unit) {
-    MyPageCard {
-        Column {
-            CardHeader(title = "내 활동", action = "전체 보기", onAction = onSeeAll)
-            Column(
-                modifier = Modifier.padding(horizontal = CARD_H_PADDING, vertical = CARD_BODY_V_PADDING), // 제목 줄과 같은 좌우선
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                when {
-                    ui.recentQuests.isNotEmpty() -> ui.recentQuests.forEach { RecentQuestRow(it) }
-                    // 불러오는 중에는 안내 문구를 숨김 (잠깐 "없습니다"가 깜빡이지 않게)
-                    !ui.loading -> OneLineText(
-                        "최근 퀘스트가 없습니다",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** 최근 퀘스트 한 줄. 점수는 이 방문으로 받은 합계(기본 + 사진 보너스 = earnedPoint) */
-@Composable
-private fun RecentQuestRow(quest: CompletionLogItem) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        // 왼쪽 덩어리 [장소 이름][간격][점수]: 날짜 칸을 뺀 남는 폭을 다 차지함 (weight 1f, fill = true).
-        // 덩어리 안에서 왼쪽부터 채워서, 점수가 장소 이름 바로 뒤에 붙음
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            // 장소 이름: 글자 길이만큼만 차지 (fill = false). 너무 길면 점수 자리를 남기고 ...으로 줄어듦
-            OneLineText(
-                quest.placeName,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(Modifier.width(QUEST_NAME_POINT_GAP)) // 장소 이름과 점수 사이 간격
-            // 점수: 글자 길이만큼. weight가 없어서 이름이 길어도 줄어들지 않고 항상 다 보임
-            OneLineText(
-                formatPointGain(quest.earnedPoint), // "+15점" (MyPageCommon.kt)
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        // 날짜: 고정 폭, 오른쪽 정렬 → 카드 오른쪽 끝선(제목 줄의 ">"와 같은 선)에 맞음
-        OneLineText(
-            formatDateOnly(quest.completedAt),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(QUEST_DATE_WIDTH),
-        )
-    }
-}
-
-// ---------------- 3) 통계 카드 ----------------
-
-/**
- *   통계                              전체 보기 >
- *   ─────────────────────────────────────────
- *        방문          포인트          장소        ← 이번 달
- *        12회          150점           8곳
- *
- * 세 칸이 모두 weight(1f)라 폭이 똑같이 나뉘고, 칸 안에서 가운데 정렬 → 숫자 자릿수가 바뀌어도
- * 칸의 가운데 위치는 그대로. 이번 달 통계를 못 받았으면 숫자 대신 "-"
- */
-@Composable
-private fun StatsCard(stats: StatsResponse?, onSeeAll: () -> Unit) {
-    MyPageCard {
-        Column {
-            CardHeader(title = "통계", action = "전체 보기", onAction = onSeeAll)
-            Column(Modifier.padding(horizontal = CARD_H_PADDING, vertical = CARD_BODY_V_PADDING)) {
-                OneLineText(
-                    "이번 달",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    StatCell("방문", stats?.let { "%,d회".format(it.completionCount) } ?: "-", Modifier.weight(1f))
-                    StatCell("포인트", stats?.let { formatPoint(it.totalPoint) } ?: "-", Modifier.weight(1f))
-                    StatCell("장소", stats?.let { "%,d곳".format(it.placeCount) } ?: "-", Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-/** 통계 카드의 한 칸: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬. 홈 화면(HomeScreen.kt)도 같이 씀 */
+/** 숫자 칸 하나: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬. 홈 화면(HomeScreen.kt)에서 씀 */
 @Composable
 internal fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {

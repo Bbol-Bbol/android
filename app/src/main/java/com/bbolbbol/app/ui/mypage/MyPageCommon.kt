@@ -41,7 +41,7 @@ import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.FloatingNoticeBanner
 
 // =====================================================================================
-// 마이페이지 묶음(마이페이지, 개인정보 관리, 내 프로필 수정, 포인트 내역, 활동 일지, 통계)이
+// 마이페이지 묶음(마이페이지, 개인정보 관리, 내 프로필 수정, 포인트 내역, 활동 일지)이
 // 같이 쓰는 부품과 문구를 모아 둔 파일.
 //
 // ★ 박스 안 글자 위치 규칙 (이번에 새로 만들면서 가장 신경 쓴 부분)
@@ -61,7 +61,7 @@ import com.bbolbbol.app.ui.theme.FloatingNoticeBanner
 //   위아래:
 //     - 제목 줄(CardHeader)이 있는 카드의 내용 부분 : CARD_BODY_V_PADDING(12dp)
 //       (제목 줄 위는 CardHeader가 CARD_V_PADDING을 줌)
-//     - 제목 줄 없는 카드 (포인트 카드, 포인트 내역 요약, 목록 한 줄, 통계 그래프 카드) : CARD_V_PADDING(16dp)
+//     - 제목 줄 없는 카드 (포인트 내역 요약, 목록 한 줄, 마이페이지 기간 카드·카테고리 카드) : CARD_V_PADDING(16dp)
 //   → 쓰는 법: Modifier.padding(horizontal = CARD_H_PADDING, vertical = CARD_V_PADDING 또는 CARD_BODY_V_PADDING)
 
 /** 카드 안쪽 좌우 여백. 제목, 구분선, 내용 줄이 모두 이 선에서 시작하고 끝남 */
@@ -79,6 +79,12 @@ internal val LABEL_COLUMN_WIDTH = 96.dp
 /** 오른쪽 화살표(>) 아이콘 크기. 화살표가 있는 줄은 모두 같은 크기라 오른쪽 끝선이 맞음 */
 internal val CHEVRON_SIZE = 20.dp
 
+/**
+ * 큰 제목 글자를 아이콘과 눈으로 가운데 맞추려고 아래로 내리는 양.
+ * titleLarge 같은 큰 글자는 폰트 위쪽 여백 때문에 아이콘보다 살짝 위로 떠 보임 → 3dp 내려서 맞춤.
+ * (centeredText처럼 여백을 잘라내는 대신 위치만 옮기는 간단한 방법. 줄 높이는 그대로라 Row 높이가 안 바뀜)
+ * 쓰는 곳: BackTopBar의 제목 (← 화살표와 가운데 맞춤) → 설정, 포인트 내역, 활동 기록 화면 위쪽
+ */
 internal val FONT_CENTER_FIX = 3.dp
 
 // ---------------- 누르는 영역 넓히기 ----------------
@@ -131,7 +137,7 @@ internal fun Modifier.expandTouchArea(horizontal: Dp, vertical: Dp): Modifier = 
  *   2) 줄 높이(lineHeight) 여백: 글자 크기보다 줄 높이가 크면 남는 공간이 생김
  *      → LineHeightStyle로 글자를 줄 가운데에 두고(Center), 첫 줄 위·마지막 줄 아래 남는 공간을 잘라냄(Trim.Both)
  *
- * 쓰는 법: val style = centeredText(MaterialTheme.typography.headlineSmall)
+ * 쓰는 법: val style = centeredText(MaterialTheme.typography.headlineMedium)
  * 쓰는 곳: MyPageScreen.kt의 닉네임 (사진, 톱니바퀴와 가운데 맞춤)
  */
 internal fun centeredText(style: TextStyle): TextStyle = style.copy(
@@ -326,7 +332,7 @@ internal fun OneLineText(
 }
 
 /**
- * 하위 화면(개인정보 관리, 내 프로필 수정, 포인트 내역, 활동 일지, 통계) 맨 위 줄: 뒤로 화살표 + 제목.
+ * 하위 화면(개인정보 관리, 내 프로필 수정, 포인트 내역, 활동 일지) 맨 위 줄: 뒤로 화살표 + 제목.
  * 이 화면들은 아래 탭 바가 안 보여서 이 화살표로 마이페이지에 돌아감
  */
 @Composable
@@ -350,7 +356,7 @@ internal fun BackTopBar(title: String, onBack: () -> Unit) {
 
 /**
  * 카드 안에 넣는 에러 문구 한 줄 (빨간 글자만, [다시 시도] 버튼 없음).
- * 쓰는 곳: PointHistoryScreen.kt 요약 카드 (화면 전체가 아니라 카드 하나만 실패했을 때)
+ * 쓰는 곳: MyPageDayActivitySheet.kt, PointHistoryScreen.kt 요약 카드 (화면 전체가 아니라 카드 하나만 실패했을 때)
  */
 @Composable
 internal fun ErrorLine(message: String) {
@@ -468,7 +474,7 @@ internal sealed interface CenterMessage {
 }
 
 /**
- * 마이페이지 하위 화면(통계, 개인정보 관리, 포인트 내역, 내 프로필 수정, 활동 일지)이 같이 쓰는 틀.
+ * 마이페이지 하위 화면(개인정보 관리, 포인트 내역, 내 프로필 수정, 활동 일지)이 같이 쓰는 틀.
  *
  *   [← 제목]                      ← BackTopBar
  *   ┌───────────────────────────┐
@@ -480,7 +486,7 @@ internal sealed interface CenterMessage {
  *   └───────────────────────────┘
  *
  * 왜 이렇게 했나:
- *   다섯 화면 모두 "상단 바 아래 영역의 정가운데" 한 곳에만 문구를 둠.
+ *   세 화면 모두 "상단 바 아래 영역의 정가운데" 한 곳에만 문구를 둠.
  *   위에 카드나 탭이 있어도 문구는 내용 흐름과 상관없이 겹쳐서 그려지므로 위치가 항상 같고,
  *   문구가 생기고 사라져도 위의 카드·탭이 밀리지 않음.
  *
@@ -532,7 +538,7 @@ internal fun SubPageLayout(
 // 모양을 바꾸고 싶으면 아래 두 함수만 고치면 마이페이지 전체가 같이 바뀜.
 // Number를 받아서 Int(earnedPoint, point)와 Long(totalPoint) 둘 다 그대로 넣을 수 있음
 
-/** 1300 → "1,300점" (누적 포인트, 통계 합계 등) */
+/** 1300 → "1,300점" (누적 포인트, 기간 카드 점수 등) */
 internal fun formatPoint(point: Number): String = "%,d점".format(point.toLong())
 
 /** 15 → "+15점" (적립 한 줄, 오늘 받은 포인트처럼 "받은" 점수) */
@@ -543,7 +549,7 @@ internal fun formatPointGain(point: Number): String = "+" + formatPoint(point)
 /**
  * GET /place-categories 를 받아서 (코드 → 이름) 표로 바꿈. 예: {"CAFE" to "카페", "PARK" to "공원"}
  *
- * 마이페이지, 활동 일지, 통계, 내 프로필 수정이 모두 "카테고리 코드를 글자로 보여주려고" 같은 요청을 보내서 한곳에 둠.
+ * 마이페이지, 활동 일지, 내 프로필 수정이 모두 "카테고리 코드를 글자로 보여주려고" 같은 요청을 보내서 한곳에 둠.
  * - 순서: 서버가 준 순서 그대로 (associate는 LinkedHashMap이라 순서가 유지됨) → 내 프로필 수정의 칩 순서도 그대로
  * - 실패하면 Result.failure. 대부분 화면은 실패해도 코드 그대로 보여주면 돼서 onSuccess만 씀
  */
@@ -560,12 +566,8 @@ internal fun formatDateTime(s: String): String {
     return if (time.isEmpty()) date else "$date $time"
 }
 
-/** 서버 시각 "2026-11-25T14:30:00" → "2026.11.25" (날짜만. 내 활동 카드에서 씀) */
-internal fun formatDateOnly(s: String): String = s.substringBefore('T').replace('-', '.')
-
 /**
  * 연령대 (서버 값, 화면 문구). 서버 값은 api-docs "온보딩 저장"의 ageGroup 값.
- * 문구는 온보딩 화면(OnboardingScreen.kt의 AGE_GROUPS)과 같게 맞춤
  */
 internal val AGE_GROUP_OPTIONS = listOf(
     "TEENS" to "10대",
@@ -576,17 +578,8 @@ internal val AGE_GROUP_OPTIONS = listOf(
     "UNDISCLOSED" to "선택 안 함",
 )
 
-/** 성별 (서버 값, 화면 문구). 온보딩 화면의 GENDERS와 같은 문구 */
+/** 성별 (서버 값, 화면 문구). */
 internal val GENDER_OPTIONS = listOf("MALE" to "남성", "FEMALE" to "여성", "UNDISCLOSED" to "선택 안 함")
-
-private val AGE_GROUP_LABELS = AGE_GROUP_OPTIONS.toMap()
-private val GENDER_LABELS = GENDER_OPTIONS.toMap()
-
-/** 연령대 화면 문구. 온보딩 전(null)이면 "-" */
-internal fun ageGroupLabel(value: String?): String = value?.let { AGE_GROUP_LABELS[it] ?: it } ?: "-"
-
-/** 성별 화면 문구. 온보딩 전(null)이면 "-" */
-internal fun genderLabel(value: String?): String = value?.let { GENDER_LABELS[it] ?: it } ?: "-"
 
 /** 로그인 방식 화면 문구 (MeResponse.loginType = EMAIL 또는 KAKAO). 아직 모르면 빈 문자열 */
 internal fun loginTypeLabel(value: String): String = when (value) {

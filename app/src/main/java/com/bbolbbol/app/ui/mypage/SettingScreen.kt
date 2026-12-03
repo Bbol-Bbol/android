@@ -416,10 +416,10 @@ fun SettingScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .heightIn(min = areaHeight)
-                    // bottom 24dp: 맨 아래 버튼이 화면 끝에 딱 붙지 않게.
+                    // bottom 16dp: 맨 아래 버튼이 화면 끝에 딱 붙지 않게.
                     // 시스템 내비게이션 바 높이는 AppNavHost의 Scaffold padding이 이미 빼 줘서 따로 안 더함
-                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp), // 맨 아래 여백 24 → 16dp
-                verticalArrangement = Arrangement.spacedBy(CARD_GAP), // 카드 사이 12dp (예전 16dp)
+                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(CARD_GAP), // 카드 사이 12dp
             ) {
                 AccountCard(ui, onEditNickname = vm::openNicknameDialog)
 
@@ -516,7 +516,7 @@ private fun AccountCard(ui: SettingUiState, onEditNickname: () -> Unit) {
  *
  * 세 카드는 CompactCardHeader + 칩 터치 여백 0으로 다른 카드보다 낮게 그림 (한 화면에 다 들어가게)
  *
- * 부모 Column의 spacedBy(16dp) 간격을 그대로 쓰려고 Column으로 감싸지 않고 바로 늘어놓음
+ * 부모 Column의 spacedBy(CARD_GAP = 12dp) 간격을 그대로 쓰려고 Column으로 감싸지 않고 바로 늘어놓음
  * (이 함수는 부모 Column 안에서 불리므로 카드들이 계정 카드와 같은 간격으로 쌓임)
  */
 @Composable
