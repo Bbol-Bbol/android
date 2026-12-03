@@ -1,5 +1,8 @@
 package com.bbolbbol.app.ui.mypage
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -36,20 +40,28 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import android.content.ContentResolver
+import android.net.Uri
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
+import com.bbolbbol.app.data.ProfileColorRequest
 import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
-import com.bbolbbol.app.ui.theme.BbolPastels
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
-import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PillTabs
+import com.bbolbbol.app.ui.theme.normalizeProfileColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -58,7 +70,7 @@ import java.time.YearMonth
 // 마이페이지 (아래 탭 "마이")
 //
 // 와이어프레임 순서 (위 → 아래):
-//   1) 프로필: 사진 | 닉네임 + 톱니바퀴(→ 개인정보 관리, 프로필 수정)
+//   1) 프로필: 사진(카메라 표시, 누르면 "프로필 꾸미기" 바텀시트) | 닉네임 + 톱니바퀴(→ 개인정보 관리, 프로필 수정)
 //                | 1,300점 >   (닉네임 바로 아래 줄. 누르면 → 포인트 내역)
 //   2) 기간 탭: [주간 | 월간 | 연간] 알약 탭 (랭킹·포인트 내역 화면과 같은 PillTabs, 고른 칸 연보라)
 //   3) 기간 카드 (탭에 따라 바뀜):
@@ -69,7 +81,7 @@ import java.time.YearMonth
 //   4) 카테고리 카드: 같은 기간의 카테고리 도넛 + 오른쪽에 세로 범례 ("이번 주 카테고리" / "12월 카테고리" / "2026년 카테고리")
 //
 // 쓰는 API (ApiService.kt에 정의, api-docs 기준):
-//   GET /users/me               닉네임
+//   GET /users/me               닉네임, 프로필 바탕색(profileColor), 프로필 사진 주소(profileImageUrl)
 //   GET /users/me/points        totalPoint → 닉네임 아래 포인트 줄
 //   GET /users/me/stats?period=WEEK|MONTH|YEAR&date=보고 있는 날  기간 통계 하나로 3), 4) 카드를 다 그림
 //        timeline(주·월 = 하루하루, 연 = 한 달씩) → 도장/히트맵, totalPoint + previous.totalPoint → 점수와 "지난달보다" 배지,
@@ -77,17 +89,22 @@ import java.time.YearMonth
 //   GET /place-categories       카테고리 코드 → 이름 (도넛 범례 글자. MyPageCommon.kt의 fetchCategoryNames)
 //   GET /users/me/completions?from=2026-11-05&to=2026-11-05  도장을 누른 그날의 방문 기록 → 바텀시트 (사진, 장소, 시간)
 //
-// 프로필 사진은 서버에 사진 API가 없어서 지금은 발바닥 프로필(PawAvatar)만 보여줌
-// (API가 생기면 ProfileHeader의 PawAvatar 자리만 바꾸면 됨)
+// 프로필 동그라미: 사진이 있으면 사진, 없으면 고른 바탕색 동그라미 안의 발바닥(PawAvatar, 발바닥 모양은 그대로).
+// 누르면 "프로필 꾸미기" 바텀시트(바탕색 8개, 앨범에서 사진 고르기, 사진 지우기). 고르는 즉시 저장
+//   PATCH /users/me/profile, POST·DELETE /users/me/profile-image (자세한 것은 ProfileEditSheet.kt)
 //
 // 파일 나눔 (화면 하나 = UiState + ViewModel + Screen 은 이 파일에 그대로, 그림 부품만 따로):
 //   MyPageCalendar.kt          기간 카드 (발바닥 달력, 주간 한 줄, 연간 히트맵)  → PeriodActivityCard
 //   MyPageCategoryDonut.kt     카테고리 도넛 카드                          → CategoryCard
 //   MyPageDayActivitySheet.kt  도장을 누르면 올라오는 하루 바텀시트 내용        → DayActivitySheet
+//   ProfileEditSheet.kt        프로필 동그라미와 "프로필 꾸미기" 바텀시트 내용   → EditableProfileAvatar, ProfileEditSheet
 // =====================================================================================
 
 /** 바텀시트에서 하루 방문 기록을 한 번에 받는 개수 (api-docs: size 최대 50). 하루에 50곳 넘게 다니는 일은 없다고 봄 */
 private const val DAY_ACTIVITY_SIZE = 50
+
+/** 프로필 꾸미기 바텀시트의 성공 안내("프로필 사진을 바꿨어요.")를 보여 주는 시간 */
+private const val PROFILE_NOTICE_MILLIS = 3_000L
 
 /**
  * 통계 기간. 서버에는 이름(WEEK, MONTH, YEAR)을 그대로 보냄.
@@ -150,6 +167,14 @@ data class MyPageUiState(
 
     // 1) 프로필 (GET /users/me)
     val nickname: String = "", // 닉네임이 없는 계정(온보딩 전 카카오 가입자)이면 빈 문자열
+    val profileColor: String? = null, // 프로필 바탕색 "#DCEAFF". null이면 기본색 (Color.kt의 profileColorOf)
+    val profileImageUrl: String? = null, // 프로필 사진 주소 "/files/profiles/..". null이면 사진 없음 → 색 발바닥
+
+    // 1-1) 프로필 꾸미기 바텀시트 (ProfileEditSheet.kt)
+    val profileSheetOpen: Boolean = false,
+    val profileSaving: Boolean = false, // 색·사진 저장 중. 이때는 시트의 버튼을 모두 막음
+    val profileError: String? = null, // 저장 실패 문구 (시트 안에 빨간 글자)
+    val profileNotice: String? = null, // 저장 성공 안내 (시트 안에 보라 글자, 잠깐 보였다 사라짐)
 
     // 1) 프로필의 닉네임 아래 포인트 줄 (GET /users/me/points). 아직 못 받았으면 null이고 화면에는 "-"
     val totalPoint: Long? = null,
@@ -212,10 +237,81 @@ class MyPageViewModel : ViewModel() {
                     error = failure?.message,
                     // 받기에 성공한 값만 바꾸고, 실패한 칸은 전에 보던 값을 그대로 둠
                     nickname = m?.nickname ?: s.nickname,
+                    // 색·사진은 null도 뜻이 있는 값(안 고름, 사진 없음)이라 ?:를 쓰지 않음.
+                    // 저장 중이면 고른 값을 먼저 보여 주고 있으니 서버 값으로 덮지 않음
+                    profileColor = if (m != null && !s.profileSaving) m.profileColor else s.profileColor,
+                    profileImageUrl = if (m != null && !s.profileSaving) m.profileImageUrl else s.profileImageUrl,
                     totalPoint = point.getOrNull()?.totalPoint ?: s.totalPoint,
                     categoryNames = names.getOrNull() ?: s.categoryNames,
                 )
             }
+        }
+    }
+
+    // ---------------- 1-1) 프로필 꾸미기 바텀시트 ----------------
+
+    /** 프로필 동그라미를 누름 → 바텀시트를 엶. 지난번 문구는 지움 */
+    fun openProfileSheet() = _ui.update { it.copy(profileSheetOpen = true, profileError = null, profileNotice = null) }
+
+    /** 바텀시트 닫기 (끌어내리거나 바깥을 누름). 저장 중이었으면 저장은 끝까지 하고 결과는 동그라미에 반영됨 */
+    fun closeProfileSheet() = _ui.update { it.copy(profileSheetOpen = false, profileError = null, profileNotice = null) }
+
+    /**
+     * 바탕색을 고름 → 바로 저장 (PATCH /users/me/profile).
+     * 고른 색을 먼저 보여 주고(기다리지 않게), 실패하면 원래 색으로 되돌림 (colorSaveFinished, ProfileEditSheet.kt).
+     * 저장 중이거나 이미 고른 색을 또 누르면 아무것도 안 함
+     */
+    fun changeProfileColor(code: String) {
+        val s = _ui.value
+        if (s.profileSaving || normalizeProfileColor(s.profileColor) == code) return
+        val previous = s.profileColor
+        _ui.update { it.profileSaveStarted().copy(profileColor = code) }
+        viewModelScope.launch {
+            val result = apiCall { Network.api.changeProfileColor(ProfileColorRequest(code)) }.map { it.profileColor }
+            _ui.update { it.colorSaveFinished(previous, result) }
+        }
+    }
+
+    /**
+     * 사진 선택기에서 고른 사진을 줄여 JPEG로 올림 (POST /users/me/profile-image, 파트 이름 photo).
+     * 이미 사진이 있으면 서버가 바꿔 주고 새 주소를 줌 → 그 주소로 동그라미를 다시 그림.
+     * 지도 화면 인증 사진 올리기(MapScreen.kt의 uploadPhoto)와 같은 방식
+     */
+    fun uploadProfileImage(resolver: ContentResolver, uri: Uri) {
+        if (_ui.value.profileSaving) return
+        _ui.update { it.profileSaveStarted() }
+        viewModelScope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { resolver.toProfileJpeg(uri) } }.fold(
+                onSuccess = { jpeg ->
+                    val part = MultipartBody.Part.createFormData("photo", "profile.jpg", jpeg.toRequestBody("image/jpeg".toMediaType()))
+                    apiCall { Network.api.uploadProfileImage(part) }.map { it.profileImageUrl }
+                },
+                onFailure = { Result.failure(Exception(PROFILE_PHOTO_READ_FAIL)) }, // 고른 파일을 그림으로 읽지 못함
+            )
+            _ui.update { it.imageSaveFinished(result, "프로필 사진을 바꿨어요.") }
+            if (result.isSuccess) clearProfileNoticeLater()
+        }
+    }
+
+    /** 사진 지우기 (DELETE /users/me/profile-image) → 바탕색 발바닥으로 돌아감. 바탕색은 그대로 */
+    fun deleteProfileImage() {
+        if (_ui.value.profileSaving) return
+        _ui.update { it.profileSaveStarted() }
+        viewModelScope.launch {
+            val result = apiCall { Network.api.deleteProfileImage() }.map { null }
+            _ui.update { it.imageSaveFinished(result, "프로필 사진을 지웠어요.") }
+            if (result.isSuccess) clearProfileNoticeLater()
+        }
+    }
+
+    /** 성공 안내를 지우는 예약. 새 안내가 뜨면 이전 예약은 취소하고 다시 셈 (SettingScreen.kt의 showNoticeForAWhile과 같은 방식) */
+    private var profileNoticeJob: Job? = null
+
+    private fun clearProfileNoticeLater() {
+        profileNoticeJob?.cancel()
+        profileNoticeJob = viewModelScope.launch {
+            delay(PROFILE_NOTICE_MILLIS)
+            _ui.update { it.copy(profileNotice = null) }
         }
     }
 
@@ -324,6 +420,13 @@ fun MyPageScreen(
     // 이 화면이 그려질 때마다(탭 이동, 하위 화면에서 돌아옴) 새로 불러옴
     LaunchedEffect(Unit) { vm.refresh() }
 
+    // 프로필 사진 고르기: 안드로이드 사진 선택기 (이미지만). 사진 선택기는 권한을 묻지 않음.
+    // 고르지 않고 돌아오면 uri가 null이라 아무것도 안 함
+    val context = LocalContext.current
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.uploadProfileImage(context.contentResolver, uri)
+    }
+
     // Box로 겹쳐 그림: 아래층 = 카드들(스크롤), 위층 = 에러 알림(화면 위쪽 가운데에 떠 있음).
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -338,6 +441,7 @@ fun MyPageScreen(
                 ui,
                 onOpenPersonalInfo = onOpenPersonalInfo,
                 onOpenPointHistory = onOpenPointHistory, // 포인트 줄을 누르면 포인트 내역으로
+                onEditProfile = vm::openProfileSheet, // 프로필 동그라미 → 프로필 꾸미기 바텀시트
             )
             // 기간 탭: 주간 | 월간 | 연간. 랭킹·포인트 내역 화면과 같은 알약 탭 (ui/theme/PillTabs.kt).
             // strong = false → 글자 길이만큼만 차지하고 고른 칸은 연보라
@@ -395,6 +499,18 @@ fun MyPageScreen(
             )
         }
     }
+
+    // 프로필 동그라미를 누르면 "프로필 꾸미기" 바텀시트 (하루 바텀시트와 같은 ModalBottomSheet 기본 모양)
+    if (ui.profileSheetOpen) {
+        ModalBottomSheet(onDismissRequest = vm::closeProfileSheet) {
+            ProfileEditSheet(
+                ui,
+                onPickColor = vm::changeProfileColor,
+                onPickPhoto = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onDeletePhoto = vm::deleteProfileImage,
+            )
+        }
+    }
 }
 
 // ---------------- 1) 프로필 ----------------
@@ -421,6 +537,7 @@ private fun ProfileHeader(
     ui: MyPageUiState,
     onOpenPersonalInfo: () -> Unit,
     onOpenPointHistory: () -> Unit, // 닉네임 아래 포인트 줄을 누르면 부름 → 포인트 내역
+    onEditProfile: () -> Unit, // 프로필 동그라미를 누르면 부름 → 프로필 꾸미기 바텀시트
 ) {
     // 닉네임 글자: titleLarge(22sp)보다 조금 크게 headlineMedium(28sp).
     // centeredText(MyPageCommon.kt): 글자 위아래 여백을 잘라서 글자 모양이 톱니바퀴의 가운데 선에 오게 함
@@ -430,11 +547,10 @@ private fun ProfileHeader(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically, // 사진과 오른쪽 덩어리(닉네임 줄 + 포인트 줄)의 가운데 선을 맞춤
     ) {
-        // 프로필 사진 자리: 파스텔 동그라미 안의 발바닥 (ui/theme/Paw.kt의 PawAvatar).
-        // 랭킹 화면의 프로필 동그라미와 같은 모양이라 앱 전체가 같은 그림으로 보임.
-        // 바탕색은 BbolPastels[0](연하늘), 발바닥 크기는 PawAvatar가 동그라미의 55%로 알아서 맞춤.
-        // 사진 API가 생기면 여기를 Image로 바꾸면 됨
-        PawAvatar(BbolPastels[0], PROFILE_PHOTO_SIZE)
+        // 프로필 동그라미 (ProfileEditSheet.kt의 EditableProfileAvatar):
+        // 사진이 있으면 동그란 사진, 없으면 고른 바탕색(안 골랐으면 연하늘) 동그라미 안의 발바닥(ui/theme/Paw.kt의 PawAvatar).
+        // 오른쪽 아래 작은 보라 카메라 표시. 누르면 "프로필 꾸미기" 바텀시트
+        EditableProfileAvatar(ui.profileColor, ui.profileImageUrl, PROFILE_PHOTO_SIZE, onClick = onEditProfile)
         Spacer(Modifier.width(16.dp))
 
         // ★ 오른쪽 덩어리: 위 = 닉네임 + 톱니바퀴, 아래 = 현재 포인트
