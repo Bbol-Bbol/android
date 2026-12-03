@@ -331,13 +331,14 @@ data class PointHistoryPage(
 @Serializable
 data class PointHistoryItem(
     val historyId: Long,
-    val type: String, // QUEST_COMPLETE 또는 PHOTO_BONUS
+    val type: String, // QUEST_COMPLETE, PHOTO_BONUS, USER_QUEST_BONUS(같이 퀘스트 성공 보너스)
     val point: Int,
-    val completionId: Long,
-    val placeId: Long,
+    val completionId: Long? = null, // 같이 퀘스트 성공 보너스(USER_QUEST_BONUS) 줄은 null
+    val placeId: Long? = null, // 같이 퀘스트 성공 보너스 줄은 null
     val placeName: String,
     val category: String,
     val createdAt: String,
+    val userQuestId: Long? = null, // 같이 퀘스트 성공 보너스 줄에만 있음
 )
 
 /** 기간별 활동 통계. 날짜는 모두 한국 시간 */

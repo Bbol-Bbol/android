@@ -195,6 +195,28 @@ class UserQuestSamplesTest {
         assertTrue(page.items.all { it.isMember && it.distance == null })
     }
 
+    // ---------------- 포인트 내역 ----------------
+
+    @Test
+    fun pointHistoryHasTheUserQuestBonusRowWithoutCompletionOrPlace() {
+        val page = read<PointHistoryPage>(UserQuestSamples.POINT_HISTORIES)
+        assertEquals(listOf("QUEST_COMPLETE", "USER_QUEST_BONUS", "QUEST_COMPLETE", "QUEST_COMPLETE", "QUEST_COMPLETE", "QUEST_COMPLETE"), page.histories.map { it.type })
+        val bonus = page.histories[1]
+        assertNull(bonus.completionId)
+        assertNull(bonus.placeId)
+        assertEquals(6L, bonus.userQuestId)
+        assertEquals("카페 같이 가요", bonus.placeName)
+        assertEquals("CAFE", bonus.category) // 카테고리가 없는 장소일 때만 빈 문자열
+        assertEquals(100, bonus.point)
+        assertEquals("2026.12.02 04:12", formatDateTime(bonus.createdAt))
+        // 다른 줄은 전과 같음
+        assertEquals(63L, page.histories[0].completionId)
+        assertEquals(1L, page.histories[0].placeId)
+        assertNull(page.histories[0].userQuestId)
+        assertFalse(page.hasNext)
+        assertNull(page.nextCursor)
+    }
+
     // ---------------- 실패 ----------------
 
     @Test

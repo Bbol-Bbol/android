@@ -74,6 +74,7 @@ import java.util.Locale
 //   서버는 적립을 건마다 따로 줌 (도착 인증 QUEST_COMPLETE 한 건 + 사진 보너스 PHOTO_BONUS 한 건).
 //   두 건의 completionId(도착 인증 ID)가 같으면 같은 방문이라 점수를 더해서 한 줄로 보여줌.
 //   서버 응답은 그대로 두고, 화면에 그리기 직전에 묶음 (PointHistoryUiState.dayGroups)
+//   같이 퀘스트 성공 보너스(USER_QUEST_BONUS)는 방문이 아니라서 묶지 않고 따로 한 줄 (pointVisitKey)
 
 /**
  * 목록 필터. type은 서버에 보내는 값 (null이면 보내지 않음 = 전체).
@@ -93,10 +94,12 @@ enum class PointFilter(val label: String, val type: String?) {
  *   hasPhotoBonus : 사진 보너스 점수가 들어 있는지
  *   placeId       : 장소 ID. 재방문인지 볼 때 씀
  *   isRevisit     : 재방문으로 보이는지 (서버가 알려 주지 않아서 화면에서 추정한 값. dayGroups 설명 참고)
+ *   isUserQuestBonus : 같이 퀘스트 성공 보너스 줄. completionId·placeId가 null이고 placeName은 퀘스트 제목
+ *   key           : 목록(LazyColumn) key. 보통 "v{completionId}", 보너스 줄은 "b{historyId}" (pointVisitKey)
  */
 data class PointVisit(
-    val completionId: Long,
-    val placeId: Long,
+    val completionId: Long?,
+    val placeId: Long?,
     val placeName: String,
     val category: String,
     val point: Int,
@@ -104,7 +107,21 @@ data class PointVisit(
     val hasQuest: Boolean,
     val hasPhotoBonus: Boolean,
     val isRevisit: Boolean = false,
+    val isUserQuestBonus: Boolean = false,
+    val key: String = "v$completionId",
 )
+
+/** 서버 적립 종류: 같이 퀘스트 성공 보너스 */
+internal const val USER_QUEST_BONUS = "USER_QUEST_BONUS"
+
+/**
+ * 적립 한 건을 어느 줄에 묶을지 정하는 열쇠.
+ * 도착 인증·사진 보너스는 completionId가 같으면 같은 방문("v{completionId}").
+ * 같이 퀘스트 보너스나 completionId가 없는 건은 방문이 아니라서 자기 historyId로 따로 한 줄("b{historyId}").
+ * null끼리 한 줄로 뭉치지 않게 하려는 것
+ */
+internal fun pointVisitKey(item: PointHistoryItem): String =
+    if (item.type == USER_QUEST_BONUS || item.completionId == null) "b${item.historyId}" else "v${item.completionId}"
 
 /** 날짜 하나의 묶음. date = "2026-12-01" (서버 시각의 날짜 부분, 한국 시간) */
 data class PointDay(val date: String, val visits: List<PointVisit>) {
@@ -146,9 +163,8 @@ data class PointHistoryUiState(
      */
     val dayGroups: List<PointDay>
         get() = histories.items
-            .groupBy { it.completionId }
-            .values
-            .map { records ->
+            .groupBy { pointVisitKey(it) } // 같이 퀘스트 보너스는 따로 한 줄
+            .map { (key, records) ->
                 val quest = records.firstOrNull { it.type == "QUEST_COMPLETE" }
                 val first = quest ?: records.first()
                 PointVisit(
@@ -160,14 +176,17 @@ data class PointHistoryUiState(
                     visitedAt = first.createdAt,
                     hasQuest = quest != null,
                     hasPhotoBonus = records.any { it.type == "PHOTO_BONUS" },
+                    isUserQuestBonus = first.type == USER_QUEST_BONUS,
+                    key = key,
                 )
             }
             .sortedBy { it.visitedAt } // 재방문을 따지려고 먼저 오래된 순으로 ("2026-12-01T14:20:00" 모양이라 글자 순서 = 시간 순서)
             .let { oldestFirst ->
                 val seenPlaces = mutableSetOf<Long>() // 지금까지 도착 인증한 적 있는 장소들
                 oldestFirst.map { visit ->
-                    if (!visit.hasQuest) return@map visit // 사진 보너스만 있는 줄은 그대로
-                    val revisit = !seenPlaces.add(visit.placeId) // add가 false = 이미 본 장소 = 재방문
+                    val placeId = visit.placeId
+                    if (!visit.hasQuest || placeId == null) return@map visit // 사진 보너스만 있는 줄, 같이 퀘스트 보너스 줄은 그대로
+                    val revisit = !seenPlaces.add(placeId) // add가 false = 이미 본 장소 = 재방문
                     visit.copy(isRevisit = revisit)
                 }
             }
@@ -285,7 +304,7 @@ fun PointHistoryScreen(onBack: () -> Unit, vm: PointHistoryViewModel = viewModel
                     // 날짜 줄: "오늘 ............ +350점"
                     item(key = "d${day.date}") { DayHeader(day) }
                     // 그날의 방문들
-                    items(day.visits, key = { "v${it.completionId}" }) { VisitRow(it) }
+                    items(day.visits, key = { it.key }) { VisitRow(it) }
                 }
                 // 목록 끝 (MyPageCommon.kt의 pagingFooter): 다음 페이지 자동 받기, 로딩 동그라미, 중간 페이지 실패 문구.
                 // 빈 목록 문구와 첫 페이지 실패 문구는 위의 centerMessage가 화면 가운데에 띄움.
@@ -487,6 +506,7 @@ private fun VisitRow(visit: PointVisit) {
 private fun visitDetail(visit: PointVisit): String {
     val time = visit.visitedAt.substringAfter('T', "").take(5) // "2026-12-01T14:20:00" → "14:20"
     val extra = when {
+        visit.isUserQuestBonus -> "파티 퀘스트 성공" // 파티 퀘스트 보너스 줄 (이름 자리는 퀘스트 제목)
         visit.hasQuest && visit.hasPhotoBonus -> "사진 보너스 포함" // 도착 인증 + 사진 보너스를 합친 줄
         !visit.hasQuest && visit.hasPhotoBonus -> "사진 보너스" // 사진 보너스만 (필터가 사진 보너스일 때 등)
         visit.isRevisit -> "재방문" // 같은 장소의 예전 도착 인증이 있음 (재방문은 사진 보너스가 없어서 위 두 경우와 안 겹침)

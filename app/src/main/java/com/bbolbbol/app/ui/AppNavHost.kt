@@ -42,6 +42,11 @@ import com.bbolbbol.app.ui.mypage.PointHistoryScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
 import com.bbolbbol.app.ui.ranking.RankingScreen
 import com.bbolbbol.app.ui.theme.BbolSky
+import com.bbolbbol.app.ui.userquest.UserQuestDetailRoute
+import com.bbolbbol.app.ui.userquest.UserQuestFormRoute
+import com.bbolbbol.app.ui.userquest.UserQuestListRoute
+import com.bbolbbol.app.ui.userquest.UserQuestMineRoute
+import com.bbolbbol.app.ui.userquest.userQuestGraph
 import kotlinx.serialization.Serializable
 
 /**
@@ -179,16 +184,26 @@ fun AppNavHost() {
                     onOpenMap = { openTab(Route.Map) },
                     onPlaceClick = { placeId -> openOnMap(placeId) },
                     onPlaceComplete = { placeId -> openOnMap(placeId, complete = true) },
+                    onOpenUserQuests = { nav.navigate(UserQuestListRoute) },
+                    onOpenUserQuest = { nav.navigate(UserQuestDetailRoute(it)) },
                 )
             }
             composable<Route.Map> {
-                MapScreen(placeToOpen = placeToOpen, completeOnOpen = completeOnOpen, onPlaceOpened = { placeToOpen = null })
+                MapScreen(
+                    placeToOpen = placeToOpen,
+                    completeOnOpen = completeOnOpen,
+                    onPlaceOpened = { placeToOpen = null },
+                    onCreateUserQuest = { placeId -> nav.navigate(UserQuestFormRoute(placeId = placeId)) },
+                )
             }
             composable<Route.Ranking> {
                 RankingScreen(onPlaceClick = { placeId -> openOnMap(placeId) })
             }
+            // 같이 퀘스트 화면들 (목록, 내 퀘스트, 상세, 만들기·수정). 화면 사이의 이동은 그쪽에서 정함
+            userQuestGraph(nav, openOnMap = { placeId -> openOnMap(placeId) })
             composable<Route.MyPage> {
                 MyPageScreen(
+                    onOpenUserQuests = { nav.navigate(UserQuestMineRoute) },
                     onOpenPersonalInfo = { nav.navigate(Route.Setting) },
                     onOpenPointHistory = { nav.navigate(Route.PointHistory) },
                     onOpenActivityLog = { nav.navigate(Route.ActivityLog) },
