@@ -81,7 +81,8 @@ import kotlinx.coroutines.launch
 //   1) 고르기: [추천 퀘스트] 칩 + 카테고리 칩(뽑을 수 있는 곳 수, 0곳은 흐림) → [뽑기] 또는 휴대폰 흔들기
 //   2) 연출: 후보 이름이 슬롯처럼 돌다가 느려지며 멈춤 + 짧은 진동.
 //      [뽑기]로 시작하면 [멈춤]을 누르거나 5초 뒤, 흔들어서 시작하면 2초 뒤 저절로 멈춤. 후보가 1곳이면 바로 결과
-//   3) 결과: [퀘스트 수락](기기에 저장 → 지도에서 그 장소를 "진행 중"으로 엶), [자세히 보기], [다시 뽑기], [다른 카테고리]
+//   3) 결과: [퀘스트 수락](기기에 저장 → 지도에서 그 장소를 "진행 중"으로 엶), [자세히 보기], [다시 뽑기], [다른 카테고리].
+//      그 장소 쪽을 가리키는 나침반 화살표와 거리 (QuestCompass.kt)
 // 뽑는 규칙(후보, 무게, 셔플 백, 흔들기 판정)은 QuestDraw.kt. 시트를 닫으면 뽑은 기록을 비움
 // =====================================================================================
 
@@ -550,7 +551,7 @@ private fun ResultContent(
     SheetText("${sourceName(ui.source, ui.categoryNames)}에서 뽑았어요!", MaterialTheme.colorScheme.primary)
     val meters = here?.let { distanceMeters(GeoPoint(it.latitude, it.longitude), GeoPoint(result.lat, result.lng)) }
         ?: result.distance?.toDouble()
-    ResultCard(result, ui.categoryNames[result.category], meters)
+    ResultCard(result, ui.categoryNames[result.category], meters, here)
 
     Column(Modifier.padding(horizontal = SHEET_PADDING), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = onAccept, modifier = Modifier.fillMaxWidth().height(56.dp)) {
@@ -579,10 +580,16 @@ private fun ResultContent(
     }
 }
 
-/** 뽑힌 장소 카드: 카테고리·첫 방문 꼬리표, 이름, 거리와 걸어서 걸리는 시간, 받을 점수 */
+/**
+ * 뽑힌 장소 카드: 카테고리·첫 방문 꼬리표, 이름, 나침반 화살표와 거리·걸어서 걸리는 시간, 받을 점수.
+ * here = 지금 내 위치. 나침반 화살표는 센서가 있고 정확할 때만 보임 (QuestCompass.kt)
+ */
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
-private fun ResultCard(result: DrawCandidate, categoryName: String?, meters: Double?) {
+private fun ResultCard(result: DrawCandidate, categoryName: String?, meters: Double?, here: Location?) {
+    // 결과 카드가 보이는 동안만 나침반 센서를 켬
+    val compass = rememberCompass(here)
+    val arrow = arrowTo(here?.let { GeoPoint(it.latitude, it.longitude) }, GeoPoint(result.lat, result.lng), compass.heading)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shape = MaterialTheme.shapes.medium,
@@ -609,11 +616,25 @@ private fun ResultCard(result: DrawCandidate, categoryName: String?, meters: Dou
             }
             Text(result.name, style = MaterialTheme.typography.headlineMedium)
             meters?.let {
-                Text(
-                    "여기서 ${distanceText(it.toFloat())} · 걸어서 약 ${walkMinutes(it)}분",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    arrow?.let { degrees -> CompassArrow(degrees.toFloat()) }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "여기서 ${distanceText(it.toFloat())} · 걸어서 약 ${walkMinutes(it)}분",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        when {
+                            arrow != null -> Text("화살표 쪽으로 가면 돼요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            // 센서는 있는데 정확도가 낮거나 아직 방향을 모름 → 화살표 없이 거리만
+                            compass.hasSensor && here != null -> Text(
+                                "방향을 잡는 중이에요",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PawAvatar(MaterialTheme.colorScheme.surface, 40.dp)

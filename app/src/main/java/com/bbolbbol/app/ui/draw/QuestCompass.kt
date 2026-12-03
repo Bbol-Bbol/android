@@ -1,0 +1,180 @@
+package com.bbolbbol.app.ui.draw
+
+import android.content.Context
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.view.Surface
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.bbolbbol.app.ui.home.GeoPoint
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+// =====================================================================================
+// 퀘스트 나침반 (뽑기 결과 카드). 지도를 열지 않아도 "저쪽으로 650m"를 화살표로 보여줌.
+//   - 폰이 향한 방위: 회전 벡터 센서(TYPE_ROTATION_VECTOR)의 방위각(자북 기준) + GeomagneticField의 편각 → 진북 기준
+//   - 장소 방위각: 내 위치에서 장소로 가는 처음 방향 (구면 삼각법, 직접 계산)
+//   - 화살표 각도 = 장소 방위각 − 폰 방위. 흔들림은 저역 필터로 부드럽게 (0/360 경계를 넘을 때도 짧은 쪽으로)
+//   - 센서가 없거나 정확도가 낮으면 화살표를 숨기고 거리만
+// 결과 카드가 보이는 동안만 센서를 켬 (화면이 안 보이면 끔). 위치는 홈과 같이 5초마다 받는 값
+// =====================================================================================
+
+/** 폰 방위를 부드럽게 하는 저역 필터 비율 (새 값을 이만큼 반영). 작을수록 부드럽지만 늦게 따라옴 */
+internal const val HEADING_SMOOTHING = 0.15
+
+/**
+ * 이 정확도 이상일 때만 화살표를 보여줌. SensorManager.SENSOR_STATUS_ACCURACY_* 값:
+ * 0 = UNRELIABLE, 1 = LOW, 2 = MEDIUM, 3 = HIGH. 휴대폰에서 화살표가 안 나오면 낮춰 봄
+ */
+internal const val MIN_COMPASS_ACCURACY = 2
+
+/** 각도를 0 이상 360 미만으로 */
+internal fun normalizeDegrees(degrees: Double): Double = ((degrees % 360) + 360) % 360
+
+/** from에서 to로 가는 처음 방향. 진북에서 시계 방향 각도(0 이상 360 미만). 같은 점이면 0 */
+internal fun bearingDegrees(from: GeoPoint, to: GeoPoint): Double {
+    val lat1 = Math.toRadians(from.lat)
+    val lat2 = Math.toRadians(to.lat)
+    val dLng = Math.toRadians(to.lng - from.lng)
+    val y = sin(dLng) * cos(lat2)
+    val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLng)
+    return normalizeDegrees(Math.toDegrees(atan2(y, x)))
+}
+
+/** 화살표 각도: 폰이 향한 방위(heading)에서 장소 방위각(bearing)까지 시계 방향 (0 = 폰 위쪽) */
+internal fun arrowDegrees(bearing: Double, heading: Double): Double = normalizeDegrees(bearing - heading)
+
+/** here에서 target을 가리키는 화살표 각도. 내 위치나 폰 방위를 모르면 null (화살표를 숨김) */
+internal fun arrowTo(here: GeoPoint?, target: GeoPoint, heading: Double?): Double? {
+    if (here == null || heading == null) return null
+    return arrowDegrees(bearingDegrees(here, target), heading)
+}
+
+/**
+ * 폰 방위를 부드럽게: prev에서 next 쪽으로 짧은 방향(−180~180도)으로 alpha만큼 옮김.
+ * 359도 → 1도처럼 0/360 경계를 넘어도 반대로 한 바퀴 돌지 않음. prev가 없으면 next 그대로
+ */
+internal fun smoothHeading(prev: Double?, next: Double, alpha: Double = HEADING_SMOOTHING): Double {
+    if (prev == null) return normalizeDegrees(next)
+    val diff = ((next - prev) % 360 + 540) % 360 - 180
+    return normalizeDegrees(prev + alpha * diff)
+}
+
+/** 센서 정확도(SensorEvent.accuracy)로 화살표를 보여줄지 */
+internal fun compassReliable(accuracy: Int): Boolean = accuracy >= MIN_COMPASS_ACCURACY
+
+/** 나침반 상태. hasSensor = 회전 벡터 센서가 있음, heading = 폰이 향한 방위(진북 기준). 정확도가 낮거나 아직 모르면 null */
+internal data class CompassState(val hasSensor: Boolean, val heading: Double?)
+
+/** 이 폰에 회전 벡터 센서가 있는지. 없으면 나침반 없이 거리만 */
+private fun hasRotationVector(context: Context): Boolean =
+    context.getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
+
+/**
+ * 폰이 향한 방위(진북 기준). 이 함수가 화면에 있고 화면이 보이는 동안만 회전 벡터 센서를 켬.
+ * here = 내 위치. 자북과 진북의 차이(편각, 서울은 서쪽으로 약 9도)를 셀 때 씀. 모르면 편각 0
+ */
+@Composable
+internal fun rememberCompass(here: Location?): CompassState {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val hasSensor = remember { hasRotationVector(context) }
+    var heading by remember { mutableStateOf<Double?>(null) }
+    // 위치가 바뀔 때(5초마다)만 다시 셈
+    val declination = remember(here) {
+        here?.let { GeomagneticField(it.latitude.toFloat(), it.longitude.toFloat(), it.altitude.toFloat(), System.currentTimeMillis()).declination }
+            ?: 0f
+    }
+    val currentDeclination by rememberUpdatedState(declination)
+
+    LifecycleResumeEffect(Unit) {
+        val manager = context.getSystemService(SensorManager::class.java)
+        val sensor = manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        // 가로 화면이면 폰의 "위쪽"이 바뀌어서 좌표계를 화면에 맞춤. 화면을 돌리면 다시 보일 때(resume) 새로 읽음
+        val displayRotation = view.display?.rotation ?: Surface.ROTATION_0
+        val listener = if (manager != null && sensor != null) {
+            object : SensorEventListener {
+                private val matrix = FloatArray(9)
+                private val remapped = FloatArray(9)
+                private val orientation = FloatArray(3)
+                private var smoothed: Double? = null
+
+                override fun onSensorChanged(event: SensorEvent) {
+                    if (!compassReliable(event.accuracy)) {
+                        smoothed = null
+                        heading = null
+                        return
+                    }
+                    SensorManager.getRotationMatrixFromVector(matrix, event.values)
+                    remapForDisplay(matrix, displayRotation, remapped)
+                    SensorManager.getOrientation(remapped, orientation)
+                    val magnetic = Math.toDegrees(orientation[0].toDouble()) // 자북 기준 (−180~180)
+                    smoothed = smoothHeading(smoothed, magnetic + currentDeclination)
+                    heading = smoothed
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }.also { manager.registerListener(it, sensor, SensorManager.SENSOR_DELAY_UI) }
+        } else {
+            null
+        }
+        onPauseOrDispose {
+            listener?.let { manager?.unregisterListener(it) }
+            heading = null
+        }
+    }
+    return CompassState(hasSensor, heading)
+}
+
+/** 화면 회전(Surface.ROTATION_*)에 맞춰 회전 행렬의 좌표계를 바꿈 */
+private fun remapForDisplay(matrix: FloatArray, rotation: Int, out: FloatArray) {
+    val (x, y) = when (rotation) {
+        Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+        Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+        Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+        else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+    }
+    SensorManager.remapCoordinateSystem(matrix, x, y, out)
+}
+
+/** 동그라미 안의 화살표. degrees = 폰 위쪽에서 시계 방향 각도 (arrowDegrees) */
+@Composable
+internal fun CompassArrow(degrees: Float, modifier: Modifier = Modifier) {
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(modifier.size(56.dp).background(MaterialTheme.colorScheme.surface, CircleShape)) {
+        rotate(degrees) {
+            val w = size.width
+            val h = size.height
+            // 길쭉한 화살촉 (아래가 안쪽으로 파인 모양). 위쪽 끝이 가리키는 방향
+            val arrow = Path().apply {
+                moveTo(w * 0.5f, h * 0.15f)
+                lineTo(w * 0.75f, h * 0.8f)
+                lineTo(w * 0.5f, h * 0.66f)
+                lineTo(w * 0.25f, h * 0.8f)
+                close()
+            }
+            drawPath(arrow, color)
+        }
+    }
+}
