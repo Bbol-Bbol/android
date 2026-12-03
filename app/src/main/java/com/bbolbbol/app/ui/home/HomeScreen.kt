@@ -3,25 +3,37 @@ package com.bbolbbol.app.ui.home
 import android.app.Application
 import android.content.Context
 import android.location.Location
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,12 +47,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bbolbbol.app.R
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.QuestStore
@@ -48,6 +63,7 @@ import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.UserQuestSummary
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.draw.QuestDrawSheet
 import com.bbolbbol.app.ui.map.ArrivalVibration
 import com.bbolbbol.app.ui.map.ArriveButton
 import com.bbolbbol.app.ui.map.PHOTO_BONUS_POINT
@@ -102,7 +118,7 @@ import kotlinx.coroutines.launch
 
 // =====================================================================================
 // 홈 (아래 탭 "홈"). 로그인·온보딩을 마치면 처음 보이는 화면
-//   1) 인사 + [지도에서 퀘스트 찾기]
+//   1) 인사 + [지도에서 퀘스트 찾기] [퀘스트 뽑기]. 뽑기는 내 위치 2km 안에서 한 곳을 골라 주는 시트 (ui/draw/)
 //   2) 오늘: 완료한 곳 / 받은 점수 / 연속 참여
 //   3) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
 //   4) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore)과 내 파티 퀘스트(ui/userquest/). 있을 때만 보임.
@@ -419,7 +435,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
 /**
  *   onOpenMap      : [지도에서 퀘스트 찾기] → 지도 탭
- *   onPlaceClick   : 퀘스트 한 줄 → 지도 탭에서 그 장소를 엶
+ *   onPlaceClick   : 퀘스트 한 줄, 퀘스트 뽑기 결과의 [퀘스트 수락]·[자세히 보기] → 지도 탭에서 그 장소를 엶
  *   onPlaceComplete: 진행 중인 퀘스트의 [도착 완료] → 지도 탭에서 그 장소를 열면서 도착 인증까지 함
  *   onOpenUserQuests: 파티 퀘스트 카드의 제목 줄·버튼 → 파티 퀘스트 목록 (ui/userquest/)
  *   onOpenUserQuest : 진행 중인 퀘스트의 파티 줄, 파티 퀘스트 카드의 파티 줄 → 그 파티 퀘스트 상세
@@ -453,6 +469,9 @@ fun HomeScreen(
     LaunchedEffect(Unit) { vm.refresh() }
     // 위치가 올 때마다 알려줌. 추천은 처음 알게 됐을 때와 멀리(500m 넘게) 이동했을 때만 다시 받음 (locationUpdated)
     LaunchedEffect(myLocation.location) { myLocation.location?.let(vm::locationUpdated) }
+    // 내 위치 상태. 추천 퀘스트 카드와 퀘스트 뽑기 시트가 같은 안내를 보여줌
+    val card = recommendCard(ui.locationKnown, myLocation.coarse, myLocation.gpsOn, myLocation.timedOut)
+    var showDraw by rememberSaveable { mutableStateOf(false) } // 퀘스트 뽑기 시트 (ui/draw/)
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -462,19 +481,39 @@ fun HomeScreen(
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // 1) 인사. 시작 화면과 같은 하늘색 + 마스코트
+            // 1) 인사. 시작 화면과 같은 하늘색 + 마스코트. 그 아래 카드 전체 폭에 [지도에서 퀘스트 찾기] + [퀘스트 뽑기].
+            // 버튼을 인사 옆 칸에 두면 360dp 폰에서 두 버튼이 넘쳐서 카드 아래 줄로 내림
             Surface(shape = MaterialTheme.shapes.medium, color = BbolSky, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(CARD_H_PADDING), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(CARD_H_PADDING), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             // 닉네임을 받기 전에도 두 줄이라 받은 뒤에 카드 높이가 바뀌지 않음
                             if (ui.nickname.isEmpty()) "오늘도 뽈뽈\n다녀볼까요?" else "${ui.nickname}님,\n오늘도 뽈뽈 다녀볼까요?",
+                            Modifier.weight(1f),
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
-                        Button(onClick = onOpenMap) { Text("지도에서 퀘스트 찾기") }
+                        PawMascot(Modifier.size(96.dp))
                     }
-                    PawMascot(Modifier.size(96.dp))
+                    // 버튼 안 여백을 줄이고, 그래도 넘치면 글자를 줄여서 한 줄로 (OneLineText)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenMap,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                        ) { OneLineText("지도에서 퀘스트 찾기") }
+                        // 퀘스트 뽑기: 흰 바탕 + 보라 테두리 (하늘색 카드 위에서 보이게)
+                        OutlinedButton(
+                            onClick = { showDraw = true },
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                        ) {
+                            Icon(painterResource(R.drawable.ic_dice), contentDescription = null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            OneLineText("퀘스트 뽑기")
+                        }
+                    }
                 }
             }
 
@@ -532,8 +571,7 @@ fun HomeScreen(
             UserQuestHomeCard(open = ui.parties, mine = ui.userQuests, onOpenList = onOpenUserQuests, onOpenQuest = openUserQuest)
 
             // 6) 추천 퀘스트. 앞의 2줄만 보이고, 제목 줄 어디를 눌러도 추천 목록 시트가 올라옴.
-            // 내 위치를 모르면 추천을 받을 기준이 없어서 [전체 보기] 대신 그 이유에 맞는 안내를 보여줌
-            val card = recommendCard(ui.locationKnown, myLocation.coarse, myLocation.gpsOn, myLocation.timedOut)
+            // 내 위치를 모르면 추천을 받을 기준이 없어서 [전체 보기] 대신 그 이유에 맞는 안내를 보여줌 (card는 위에서 정함)
             MyPageCard {
                 Column(Modifier.padding(bottom = 6.dp)) {
                     if (card == RecommendCard.READY) {
@@ -613,7 +651,45 @@ fun HomeScreen(
         }
     }
 
+    if (showDraw) {
+        // 시트를 닫고 한 번 그려진 뒤에 넘어감 (추천 목록 시트와 같은 이유)
+        val closeDrawThen = { go: () -> Unit ->
+            scope.launch {
+                showDraw = false
+                withFrameNanos { }
+                go()
+            }
+            Unit
+        }
+        // 고르기·연출·결과가 한 시트에서 바뀌어서, 반만 펼친 상태 없이 내용 높이만큼 바로 펼침
+        ModalBottomSheet(
+            onDismissRequest = { showDraw = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            QuestDrawSheet(
+                card = card,
+                location = myLocation.location,
+                categoryNames = ui.categoryNames,
+                onAllowOnMap = { closeDrawThen(onOpenMap) }, // 위치 권한은 지도 탭이 요청함
+                onRetryLocation = { locationRetry++ },
+                onOpenPlace = { placeId -> closeDrawThen { onPlaceClick(placeId) } }, // 지도 탭에서 그 장소를 엶
+            )
+        }
+    }
+
     if (ui.achieved.isNotEmpty()) Celebration("업적 달성!", ui.achieved, vm::celebrated)
+}
+
+/** 한 줄에 안 들어가면 글자를 줄여서 한 줄로. 작은 폰에서 홈 맨 위 버튼 글자가 두 줄이 되지 않게 */
+@Composable
+private fun OneLineText(text: String) {
+    val style = LocalTextStyle.current // 버튼 안이면 labelLarge
+    BasicText(
+        text,
+        style = style.copy(color = LocalContentColor.current),
+        maxLines = 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
 }
 
 /** 진행 중인 퀘스트 한 줄. 두 종류가 섞여 보여서 모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인", 파티 퀘스트는 "파티" (UserQuestHomeRows.kt) */
@@ -643,9 +719,9 @@ private fun InProgressRow(
         UserQuestProgressRow(row.quest, today, onClick = { onOpenUserQuest(row.quest.userQuestId) }, horizontalPadding = horizontalPadding)
 }
 
-/** 내 위치를 몰라서 추천을 못 보여줄 때 추천 카드에 보여주는 안내 한 줄과 버튼 */
+/** 내 위치를 몰라서 추천을 못 보여줄 때 추천 카드에 보여주는 안내 한 줄과 버튼. 퀘스트 뽑기 시트(ui/draw/)도 같은 안내를 씀 */
 @Composable
-private fun LocationGuide(message: String, action: String, onAction: () -> Unit) = Row(
+internal fun LocationGuide(message: String, action: String, onAction: () -> Unit) = Row(
     Modifier.fillMaxWidth().padding(start = CARD_H_PADDING, end = CARD_H_PADDING - 12.dp, bottom = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
@@ -658,9 +734,9 @@ private fun LocationGuide(message: String, action: String, onAction: () -> Unit)
     TextButton(onClick = onAction) { Text(action) }
 }
 
-/** 위치 권한이 있고 기기 위치도 켜져 있는데 내 위치를 아직 못 받았을 때 추천 카드에 보여줌 */
+/** 위치 권한이 있고 기기 위치도 켜져 있는데 내 위치를 아직 못 받았을 때 추천 카드(와 퀘스트 뽑기 시트)에 보여줌 */
 @Composable
-private fun FindingLocation() = Row(
+internal fun FindingLocation() = Row(
     Modifier.fillMaxWidth().padding(horizontal = CARD_H_PADDING, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(10.dp),

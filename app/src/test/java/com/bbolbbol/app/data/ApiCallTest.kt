@@ -39,7 +39,14 @@ class ApiCallTest {
     fun placesResponseFromServerDecodes() {
         val body = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"places":[{"placeId":1,"name":"경복궁","category":"HERITAGE","lat":37.5796,"lng":126.977,"distance":0,"radius":300,"notifyRadius":400,"rewardPoint":300,"expectedPoint":300,"isHot":true,"hotType":"CURATED","visitedBefore":false,"isCompleted":false}]}}"""
         val place = Network.json.decodeFromString<ApiResponse<PlaceListResponse>>(body).data!!.places.single()
-        assertEquals(Place(placeId = 1, name = "경복궁", lat = 37.5796, lng = 126.977, isHot = true, isCompleted = false, category = "HERITAGE"), place)
+        assertEquals(
+            Place(
+                placeId = 1, name = "경복궁", lat = 37.5796, lng = 126.977, isHot = true, isCompleted = false, category = "HERITAGE",
+                // 퀘스트 뽑기가 쓰는 필드 (ui/draw/)
+                distance = 0, radius = 300, expectedPoint = 300, visitedBefore = false,
+            ),
+            place,
+        )
     }
 
     @Test
