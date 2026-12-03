@@ -70,6 +70,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -125,6 +126,7 @@ import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
 import com.bbolbbol.app.ui.theme.categoryColor
+import com.bbolbbol.app.ui.userquest.UserQuestPlaceButton
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -431,6 +433,7 @@ private fun File.toUploadJpeg(): ByteArray {
 /**
  *   placeToOpen    : 홈·랭킹에서 고른 장소. 들어오자마자 그 장소를 엶
  *   completeOnOpen : 홈의 [도착 완료]를 눌러 넘어온 것이면 true. 장소를 열면서 도착 인증까지 함
+ *   onCreateUserQuest: 장소 시트의 [이 장소로 같이 퀘스트 만들기] → 그 장소로 같이 퀘스트 만들기 화면 (ui/userquest/)
  */
 @SuppressLint("MissingPermission") // 위치 요청은 권한이 있을 때만 함 (if (coarse))
 @OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
@@ -439,9 +442,11 @@ fun MapScreen(
     placeToOpen: Long? = null,
     completeOnOpen: Boolean = false,
     onPlaceOpened: () -> Unit = {},
+    onCreateUserQuest: (placeId: Long) -> Unit = {},
     vm: MapViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope() // 장소 시트에서 같이 퀘스트 만들기로 넘어갈 때 씀 (아래)
     val context = LocalContext.current
     val activity = LocalActivity.current
     val density = LocalDensity.current.density
@@ -712,6 +717,14 @@ fun MapScreen(
                 onGiveUp = { QuestStore.remove(place.placeId) },
                 onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
                 onTakePhoto = ::takePhoto,
+                onCreateUserQuest = {
+                    scope.launch {
+                        vm.closePlace()
+                        // 시트가 빠진 화면이 한 번 그려진 뒤에 넘어감. 바로 넘어가면 탭이 바뀌는 동안 시트가 남아 비침
+                        withFrameNanos { }
+                        onCreateUserQuest(place.placeId)
+                    }
+                },
             )
         }
     }
@@ -768,6 +781,7 @@ private fun PlaceSheet(
     onGiveUp: () -> Unit,
     onCheckIn: () -> Unit,
     onTakePhoto: () -> Unit,
+    onCreateUserQuest: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val detail = ui.detail
@@ -888,6 +902,7 @@ private fun PlaceSheet(
                         Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                UserQuestPlaceButton(onClick = onCreateUserQuest) // 이 장소로 같이 퀘스트 만들기 (ui/userquest/)
                 // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
                 TextButton(
                     onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
