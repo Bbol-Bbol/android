@@ -22,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,13 +72,16 @@ import kotlinx.coroutines.launch
 /** api-docs 규칙: 2~10자 한글·영문·숫자 */
 private val NICKNAME_REGEX = Regex("^[가-힣a-zA-Z0-9]{2,10}$")
 private const val MAX_INTERESTS = 3
+
 /**
  * 2단계 관심 카테고리 타일의 높이. 가로는 한 줄을 두 타일이 반씩 나눠 가지므로 화면 너비에 따라 정해짐.
  * 타일 크기를 바꾸려면 이 값만 고치면 됨 (아이콘·여백이 이 높이에 비례해서 따라감)
  */
 private val TILE_HEIGHT = 100.dp
+
 /** 타일 사이 간격 (가로·세로 같음) */
 private val TILE_GAP = 10.dp
+
 /** MeResponse.loginType 값 (EMAIL 또는 KAKAO). 서버 LoginType enum 이름 그대로 */
 private const val LOGIN_TYPE_KAKAO = "KAKAO"
 
@@ -108,6 +112,8 @@ data class OnboardingUiState(
     val needsNickname: Boolean = false,
     val nickname: String = "",
     val nicknameError: String? = null,
+    val checkedNickname: String? = null, // 중복 확인을 통과한 닉네임. 입력이 이것과 다르면 다시 확인해야 함
+    val checkingNickname: Boolean = false, // [중복 확인] 서버 응답 기다리는 중 (버튼 중복 클릭 막기)
     val ageGroup: String? = null, // 아직 안 골랐으면 null. 1단계 [다음]을 누르려면 꼭 골라야 함
     val gender: String? = null, // 아직 안 골랐으면 null. 1단계 [다음]을 누르려면 꼭 골라야 함
     val categories: List<Category> = emptyList(),
@@ -118,10 +124,16 @@ data class OnboardingUiState(
 ) {
     val isNicknameFormatValid get() = NICKNAME_REGEX.matches(nickname)
 
-    /** 1단계 [다음]: 불러오기가 끝났고, (카카오 첫 가입이면 닉네임 형식이 맞고) 성별·연령대를 둘 다 골랐을 때 */
+    /** 지금 입력한 닉네임이 [중복 확인]을 통과했는지. 확인 뒤 한 글자라도 바꾸면 false가 됨 (SignUpScreen.kt와 같음) */
+    val isNicknameChecked get() = checkedNickname != null && checkedNickname == nickname
+
+    /**
+     * 1단계 [다음]: 불러오기가 끝났고, (카카오 첫 가입이면 닉네임 [중복 확인]을 통과했고) 성별·연령대를 둘 다 골랐을 때.
+     * 예전에는 형식(2~10자)만 봐서 중복·금칙어 닉네임도 2단계로 넘어갔음 → 이제 서버 확인을 통과해야 넘어감
+     */
     val canGoNext
         get() = !initialLoading && loadError == null &&
-                (!needsNickname || isNicknameFormatValid) &&
+                (!needsNickname || isNicknameChecked) &&
                 ageGroup != null && gender != null
 
     /** 2단계 [시작하기]: 1단계 조건을 그대로 만족하고 관심 카테고리를 1개 이상 골랐을 때 */
@@ -172,8 +184,41 @@ class OnboardingViewModel : ViewModel() {
         _ui.update { if (it.nickname.isEmpty()) it.copy(nickname = suggested) else it }
     }
 
+    // 입력이 바뀌면 checkedNickname과 달라져서 isNicknameChecked가 저절로 false → 다시 [중복 확인]을 눌러야 함
     fun onNicknameChange(value: String) =
         _ui.update { it.copy(nickname = value, nicknameError = null, error = null) }
+
+    /**
+     * [중복 확인]. GET /auth/nickname-availability 로 중복·금칙어·형식을 한 번에 확인함 (SignUpScreen.kt의 checkNickname과 같음)
+     * - available = true  → checkedNickname에 기억 → [다음]이 켜짐
+     * - available = false → reason을 화면 문구로 바꿔서 입력창 아래에 빨간 글자로 보여줌
+     */
+    fun checkNickname() {
+        val nickname = _ui.value.nickname
+        _ui.update { it.copy(checkingNickname = true, nicknameError = null) }
+        viewModelScope.launch {
+            apiCall { Network.api.nicknameAvailability(nickname) }
+                .onSuccess { res ->
+                    _ui.update {
+                        when {
+                            it.nickname != nickname -> it // 확인하는 사이 입력이 바뀜. 결과는 버림
+                            res.available -> it.copy(checkedNickname = nickname)
+                            else -> it.copy(nicknameError = nicknameReasonMessage(res.reason))
+                        }
+                    }
+                }
+                .onFailure { e -> _ui.update { it.copy(nicknameError = e.message) } }
+            _ui.update { it.copy(checkingNickname = false) }
+        }
+    }
+
+    /** 중복 확인 API의 reason(명세서 값)을 화면 문구로 바꿈. 문구는 회원가입 화면과 같음 */
+    private fun nicknameReasonMessage(reason: String?) = when (reason) {
+        "INVALID_FORMAT" -> "2~10자 한글·영문·숫자만 쓸 수 있어요."
+        "FORBIDDEN_WORD" -> "쓸 수 없는 단어가 들어 있어요."
+        "DUPLICATED" -> "이미 사용 중인 닉네임이에요."
+        else -> "쓸 수 없는 닉네임이에요."
+    }
 
     /**
      * 성별·연령대는 필수라서 한 번 고르면 해제되지 않음 (SettingScreen.kt와 같은 방식).
@@ -255,8 +300,23 @@ class OnboardingViewModel : ViewModel() {
     // 닉네임 오류는 1단계에 있는 칸이라, 2단계에서 저장하다 걸리면 1단계로 되돌려서 칸 아래에 보여줌
     private fun handleSubmitError(e: Throwable) {
         when ((e as? ApiException)?.code) {
-            "USER4092" -> _ui.update { it.copy(nicknameError = "이미 사용 중인 닉네임이에요.", step = OnboardingStep.PROFILE) }
-            "USER4001" -> _ui.update { it.copy(nicknameError = "쓸 수 없는 단어가 들어 있어요.", step = OnboardingStep.PROFILE) }
+            // 중복 확인 뒤에 누가 먼저 그 닉네임을 쓴 경우 등 → 확인 기록을 지워서 다시 [중복 확인]을 누르게 함
+            "USER4092" -> _ui.update {
+                it.copy(
+                    nicknameError = "이미 사용 중인 닉네임이에요.",
+                    checkedNickname = null,
+                    step = OnboardingStep.PROFILE
+                )
+            }
+
+            "USER4001" -> _ui.update {
+                it.copy(
+                    nicknameError = "쓸 수 없는 단어가 들어 있어요.",
+                    checkedNickname = null,
+                    step = OnboardingStep.PROFILE
+                )
+            }
+
             else -> _ui.update { it.copy(error = e.message) }
         }
     }
@@ -305,6 +365,7 @@ fun OnboardingScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
             OnboardingStep.INTERESTS -> {
                 Text("어떤 장소를 좋아하나요?", style = MaterialTheme.typography.headlineMedium)
                 Text(
@@ -345,38 +406,85 @@ fun OnboardingScreen(
 /** 1단계: 닉네임(카카오 첫 가입만) · 성별 · 연령대 → [다음] */
 @Composable
 private fun ProfileStep(ui: OnboardingUiState, vm: OnboardingViewModel) {
+    // 성별·연령대는 설정 화면(개인정보 관리)과 같은 모양: 항목마다 흰 카드(MyPageCard) 하나 + 제목 줄(CompactCardHeader) + 칩
+    // MyPageCard·CompactCardHeader·ChipGroup은 ui/mypage/MyPageCommon.kt 것을 그대로 가져다 씀
+
+    // 닉네임 (카카오 첫 가입만). 회원가입 화면(SignUpScreen.kt)과 같은 모양:
+    //   [흰 알약 입력창 ............][중복 확인]
+    // 바탕(연하늘) 위에 흰 입력창이라 카드 없이도 잘 보이고, "닉네임" 라벨이 입력창 안에 있어서 제목 줄도 필요 없음
     if (ui.needsNickname) {
         val formatInvalid = ui.nickname.isNotEmpty() && !ui.isNicknameFormatValid
-        PillTextField(
-            value = ui.nickname,
-            onValueChange = vm::onNicknameChange,
-            label = { Text("닉네임") },
-            singleLine = true,
-            isError = ui.nicknameError != null || formatInvalid,
-            supportingText = {
-                Text(
-                    ui.nicknameError
-                        ?: if (formatInvalid) "2~10자 한글·영문·숫자만 쓸 수 있어요." else "2~10자 한글·영문·숫자",
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        // 입력창 아래 안내 문구: (문구, 빨간 글자인지, 보라 글자인지). 위에서부터 먼저 맞는 것 하나만 보여줌
+        val (nicknameHint, hintIsError, hintIsOk) = when {
+            ui.nicknameError != null -> Triple(
+                ui.nicknameError,
+                true,
+                false
+            ) // 서버가 알려준 문제 (중복·금칙어 등)
+            formatInvalid -> Triple("2~10자 한글·영문·숫자만 쓸 수 있어요.", true, false)
+            ui.isNicknameChecked -> Triple("사용할 수 있는 닉네임이에요.", false, true)
+            ui.isNicknameFormatValid -> Triple("중복 확인을 해 주세요.", false, false)
+            else -> Triple("2~10자 한글·영문·숫자", false, false)
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top, // 입력창 아래 안내 문구가 있어도 버튼은 입력창 높이에 맞춰 위쪽에 붙음
+        ) {
+            PillTextField(
+                value = ui.nickname,
+                onValueChange = vm::onNicknameChange,
+                label = { Text("닉네임") },
+                singleLine = true,
+                isError = hintIsError,
+                supportingText = {
+                    Text(
+                        nicknameHint,
+                        color = if (hintIsOk) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                    )
+                },
+                modifier = Modifier.weight(1f), // 버튼 자리를 빼고 남은 폭을 다 씀
+            )
+            // 형식이 맞고, 아직 확인 안 했고, 확인 중이 아닐 때만 누를 수 있음
+            OutlinedButton(
+                onClick = vm::checkNickname,
+                enabled = !ui.checkingNickname && ui.isNicknameFormatValid && !ui.isNicknameChecked,
+                modifier = Modifier.height(56.dp), // 입력창(56dp)과 같은 높이
+            ) {
+                Text(if (ui.checkingNickname) "확인 중" else "중복 확인")
+            }
+        }
     }
 
     // 성별·연령대는 둘 다 골라야 [다음]이 켜짐.
     // 성별: 흰 카드 하나. 제목 줄 오른쪽에 흐린 글자로 "필수"
     MyPageCard {
         Column {
-            CompactCardHeader(title = "성별", trailing = "필수", trailingStyle = MaterialTheme.typography.labelSmall)
-            ChipGroup(options = GENDERS, isSelected = { it == ui.gender }, onClick = vm::onGenderSelect)
+            CompactCardHeader(
+                title = "성별",
+                trailing = "필수",
+                trailingStyle = MaterialTheme.typography.labelSmall
+            )
+            ChipGroup(
+                options = GENDERS,
+                isSelected = { it == ui.gender },
+                onClick = vm::onGenderSelect
+            )
         }
     }
 
     // 연령대: 흰 카드 하나
     MyPageCard {
         Column {
-            CompactCardHeader(title = "연령대", trailing = "필수", trailingStyle = MaterialTheme.typography.labelSmall)
-            ChipGroup(options = AGE_GROUPS, isSelected = { it == ui.ageGroup }, onClick = vm::onAgeGroupSelect)
+            CompactCardHeader(
+                title = "연령대",
+                trailing = "필수",
+                trailingStyle = MaterialTheme.typography.labelSmall
+            )
+            ChipGroup(
+                options = AGE_GROUPS,
+                isSelected = { it == ui.ageGroup },
+                onClick = vm::onAgeGroupSelect
+            )
         }
     }
 
@@ -497,7 +605,12 @@ private fun CategoryTile(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             // 지도 핀 가운데와 같은 발바닥 (theme/Paw.kt의 PawIcon). 정사각형 타일에 맞게 크게
-            Icon(PawIcon, contentDescription = null, modifier = Modifier.size(iconSize), tint = iconTint)
+            Icon(
+                PawIcon,
+                contentDescription = null,
+                modifier = Modifier.size(iconSize),
+                tint = iconTint
+            )
             // 이름은 아이콘 아래에 작은 글씨로
             Text(
                 category.name,
