@@ -80,7 +80,7 @@ import kotlinx.coroutines.launch
 // 퀘스트 뽑기 바텀시트 (홈 맨 위 [퀘스트 뽑기]). 내 위치 2km 안에서 추천 퀘스트나 카테고리 하나를 골라 그중 한 곳을 뽑음.
 //   1) 고르기: [추천 퀘스트] 칩 + 카테고리 칩(뽑을 수 있는 곳 수, 0곳은 흐림) → [뽑기] 또는 휴대폰 흔들기
 //   2) 연출: 후보 이름이 슬롯처럼 돌다가 느려지며 멈춤 + 짧은 진동.
-//      [뽑기]로 시작하면 [멈춤]을 누르거나 5초 뒤, 흔들어서 시작하면 2초 뒤 저절로 멈춤. 후보가 1곳이면 바로 결과
+//      [뽑기]로 시작하면 [멈춤]을 누르거나 3초 뒤, 흔들어서 시작하면 2초 뒤 저절로 멈춤. 후보가 1곳이면 바로 결과
 //   3) 결과: [퀘스트 수락](기기에 저장 → 지도에서 그 장소를 "진행 중"으로 엶), [자세히 보기], [다시 뽑기], [다른 카테고리].
 //      그 장소 쪽을 가리키는 나침반 화살표와 거리 (QuestCompass.kt)
 // 뽑는 규칙(후보, 무게, 셔플 백, 흔들기 판정)은 QuestDraw.kt. 시트를 닫으면 뽑은 기록을 비움
@@ -528,7 +528,7 @@ private fun SpinContent(ui: DrawUiState, shown: String, onStop: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = SHEET_PADDING).height(56.dp),
     ) { Text("멈춤", style = MaterialTheme.typography.titleLarge) }
     Text(
-        if (ui.spinBy == SpinStart.SHAKE) "잠시 뒤 저절로 멈춰요" else "누르지 않으면 5초 뒤에 저절로 멈춰요",
+        if (ui.spinBy == SpinStart.SHAKE) "잠시 뒤 저절로 멈춰요" else "누르지 않으면 3초 뒤에 저절로 멈춰요",
         Modifier.fillMaxWidth().padding(horizontal = SHEET_PADDING),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

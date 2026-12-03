@@ -81,6 +81,19 @@ internal fun smoothHeading(prev: Double?, next: Double, alpha: Double = HEADING_
     return normalizeDegrees(prev + alpha * diff)
 }
 
+/**
+ * 회전 행렬(기기 → 세계, 행 우선 3x3, 세계 축은 X=동 Y=북 Z=위)에서 폰이 향한 방위(자북 기준, 0 이상 360 미만).
+ * 폰 위쪽(기기 Y축)과 폰 뒷면(기기 −Z축)을 더한 방향을 땅에 눕혀서 잼.
+ *   - 눕혀 들면 뒷면이 땅을 보니 위쪽 방향만 남음(SensorManager.getOrientation과 같은 값)
+ *   - 세워 들면 위쪽이 하늘을 보니 뒷면 방향만 남음. getOrientation은 이때 위쪽 축이 땅에 거의 안 걸려 방위가 튐
+ *   - 그 사이 기울기에서도 두 축이 같은 앞쪽을 가리켜 어느 자세든 흔들리지 않음
+ */
+internal fun headingFromRotationMatrix(r: FloatArray): Double {
+    val east = r[1] - r[2]
+    val north = r[4] - r[5]
+    return normalizeDegrees(Math.toDegrees(atan2(east.toDouble(), north.toDouble())))
+}
+
 /** 센서 정확도(SensorEvent.accuracy)로 화살표를 보여줄지 */
 internal fun compassReliable(accuracy: Int): Boolean = accuracy >= MIN_COMPASS_ACCURACY
 
@@ -117,7 +130,6 @@ internal fun rememberCompass(here: Location?): CompassState {
             object : SensorEventListener {
                 private val matrix = FloatArray(9)
                 private val remapped = FloatArray(9)
-                private val orientation = FloatArray(3)
                 private var smoothed: Double? = null
 
                 override fun onSensorChanged(event: SensorEvent) {
@@ -128,8 +140,7 @@ internal fun rememberCompass(here: Location?): CompassState {
                     }
                     SensorManager.getRotationMatrixFromVector(matrix, event.values)
                     remapForDisplay(matrix, displayRotation, remapped)
-                    SensorManager.getOrientation(remapped, orientation)
-                    val magnetic = Math.toDegrees(orientation[0].toDouble()) // 자북 기준 (−180~180)
+                    val magnetic = headingFromRotationMatrix(remapped) // 자북 기준. 눕혀 들든 세워 들든 앞쪽 방향
                     smoothed = smoothHeading(smoothed, magnetic + currentDeclination)
                     heading = smoothed
                 }

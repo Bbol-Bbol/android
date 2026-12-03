@@ -41,7 +41,7 @@ internal const val WALK_METERS_PER_MIN = 67.0
 internal const val SPIN_FRAME_MS = 70L
 
 /** [뽑기] 버튼으로 시작했을 때 [멈춤]을 안 누르면 저절로 멈추는 시간 */
-internal const val BUTTON_AUTO_STOP_MS = 5_000L
+internal const val BUTTON_AUTO_STOP_MS = 3_000L
 
 /** 흔들어서 시작했을 때 저절로 멈추는 시간 (흔드는 동안은 손이 바빠 버튼을 누르기 어려움) */
 internal const val SHAKE_AUTO_STOP_MS = 2_000L

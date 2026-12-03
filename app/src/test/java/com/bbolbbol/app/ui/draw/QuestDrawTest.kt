@@ -183,7 +183,7 @@ class QuestDrawTest {
 
     @Test
     fun spinStopsByItselfAndSlowsDownOntoTheResult() {
-        assertEquals(5_000L, autoStopMs(SpinStart.BUTTON))
+        assertEquals(3_000L, autoStopMs(SpinStart.BUTTON))
         assertEquals(2_000L, autoStopMs(SpinStart.SHAKE))
         // 약 0.6초 동안 점점 느려짐
         assertEquals(600L, SLOWDOWN_FRAMES_MS.sum())

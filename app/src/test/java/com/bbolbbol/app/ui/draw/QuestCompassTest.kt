@@ -63,6 +63,24 @@ class QuestCompassTest {
     }
 
     @Test
+    fun headingStaysStableFlatTiltedAndUpright() {
+        // 회전 행렬은 행 우선, 열 = 기기 X·Y·Z축이 세계(동·북·위)에서 가리키는 방향
+        // 눕혀 들고 위쪽이 북: 0도
+        assertEquals(0.0, headingFromRotationMatrix(floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)), 1e-6)
+        // 눕혀 들고 위쪽이 동: 기기 X=남, Y=동, Z=위 → 90도
+        assertEquals(90.0, headingFromRotationMatrix(floatArrayOf(0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f)), 1e-6)
+        // 북쪽을 보며 45도 기울여 듦: 기기 Y=(0, c, s), Z=(0, −s, c) → 0도
+        val c = Math.cos(Math.PI / 4).toFloat()
+        val s = Math.sin(Math.PI / 4).toFloat()
+        assertEquals(0.0, headingFromRotationMatrix(floatArrayOf(1f, 0f, 0f, 0f, c, -s, 0f, s, c)), 1e-6)
+        // 세워 들고 뒷면이 동: 기기 X=남, Y=위, Z=서(화면이 나를 봄) → 90도. getOrientation이면 위쪽 축이 땅에 안 걸려 값이 없음
+        assertEquals(90.0, headingFromRotationMatrix(floatArrayOf(0f, 0f, -1f, -1f, 0f, 0f, 0f, 1f, 0f)), 1e-6)
+        // 세워 들고 뒷면이 남서(225도): 기기 X=북서, Y=위, Z=북동
+        val h = (Math.sqrt(2.0) / 2).toFloat()
+        assertEquals(225.0, headingFromRotationMatrix(floatArrayOf(-h, 0f, h, h, 0f, h, 0f, 1f, 0f)), 1e-4)
+    }
+
+    @Test
     fun lowAccuracyHidesTheArrow() {
         // SensorManager.SENSOR_STATUS_*: 0 = UNRELIABLE, 1 = LOW, 2 = MEDIUM, 3 = HIGH
         assertFalse(compassReliable(0))
