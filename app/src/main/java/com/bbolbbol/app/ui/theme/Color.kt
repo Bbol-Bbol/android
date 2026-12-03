@@ -18,6 +18,32 @@ val BbolSky = Color(0xFFCFE2FF)
 /** 프로필 동그라미 등에 번갈아 쓰는 파스텔 색 */
 val BbolPastels = listOf(Color(0xFFDCEAFF), Color(0xFFFFE9A8), Color(0xFFFFE6ED), Color(0xFFDDF3E2))
 
+/**
+ * 마이페이지 "프로필 꾸미기"에서 고를 수 있는 바탕색 8개 (서버에 보내는 "#RRGGBB" 대문자 글자 그대로).
+ * 앞 4개는 BbolPastels와 같은 색: 연하늘, 연노랑, 연분홍, 연초록 / 뒤 4개: 연보라, 살구, 민트, 연자주.
+ * 서버는 형식(#RRGGBB)만 보고 목록은 앱이 정함
+ */
+val ProfileColorCodes = listOf("#DCEAFF", "#FFE9A8", "#FFE6ED", "#DDF3E2", "#E8E3FF", "#FFE2CC", "#D6F5F0", "#F3E3FF")
+
+/** 아직 색을 안 골랐을 때(GET /users/me의 profileColor가 null)의 바탕색 = 연하늘. 예전 마이페이지 발바닥과 같은 색 */
+const val DEFAULT_PROFILE_COLOR = "#DCEAFF"
+
+/** "#RRGGBB" 한 형식만 받음 (서버 ProfileColorPolicy와 같은 규칙, 대소문자 모두) */
+private val PROFILE_COLOR_FORMAT = Regex("^#[0-9A-Fa-f]{6}$")
+
+/** 서버 글자 "#dceaff" / "#DCEAFF" → 색. 형식이 다르거나 null이면 null */
+fun parseProfileColor(code: String?): Color? {
+    if (code == null || !PROFILE_COLOR_FORMAT.matches(code)) return null
+    return Color(0xFF000000 or code.substring(1).toLong(16)) // 앞에 불투명(FF)을 붙인 ARGB
+}
+
+/** 프로필 동그라미에 칠할 색. 잘못된 값이나 null이면 기본색(연하늘) */
+fun profileColorOf(code: String?): Color = parseProfileColor(code) ?: parseProfileColor(DEFAULT_PROFILE_COLOR)!!
+
+/** 비교용으로 맞춘 글자: "#dceaff" → "#DCEAFF", 잘못된 값이나 null → 기본색 글자. 고른 색 동그라미에 테두리를 그릴 때 씀 */
+fun normalizeProfileColor(code: String?): String =
+    if (code != null && PROFILE_COLOR_FORMAT.matches(code)) code.uppercase() else DEFAULT_PROFILE_COLOR
+
 /** 랭킹 시상대의 메달 색: 금, 은, 동 (1~3위 순서). 금색은 왕관에도 씀 */
 val MedalColors = listOf(Color(0xFFFFC94D), Color(0xFFD5D9E6), Color(0xFFF0B48A))
 

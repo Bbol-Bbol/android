@@ -271,7 +271,18 @@ data class MeResponse(
     val nickname: String? = null,
     val loginType: String, // EMAIL 또는 KAKAO
     val onboardingCompleted: Boolean,
+    val profileColor: String? = null, // 프로필 동그라미 바탕색 "#DCEAFF"(대문자). 아직 안 골랐으면 null → 기본색 (Color.kt의 profileColorOf)
+    val profileImageUrl: String? = null, // 프로필 사진 주소 "/files/profiles/..."(상대 경로, 받을 때 로그인 필요). 없으면 null → 색 발바닥
 )
+
+/** 프로필 바탕색 바꾸기 요청. 서버는 #RRGGBB 형식만 보고(아니면 COMMON400) 대문자로 저장함 */
+@Serializable data class ProfileColorRequest(val profileColor: String)
+
+/** 프로필 바탕색 바꾸기 결과. 저장된 값(대문자) */
+@Serializable data class ProfileColorResponse(val profileColor: String)
+
+/** 프로필 사진 올리기 결과. 올릴 때마다 새 주소가 됨 */
+@Serializable data class ProfileImageResponse(val profileImageUrl: String)
 
 @Serializable data class CategoryListResponse(val categories: List<Category>)
 
@@ -320,13 +331,14 @@ data class PointHistoryPage(
 @Serializable
 data class PointHistoryItem(
     val historyId: Long,
-    val type: String, // QUEST_COMPLETE 또는 PHOTO_BONUS
+    val type: String, // QUEST_COMPLETE, PHOTO_BONUS, USER_QUEST_BONUS(같이 퀘스트 성공 보너스)
     val point: Int,
-    val completionId: Long,
-    val placeId: Long,
+    val completionId: Long? = null, // 같이 퀘스트 성공 보너스(USER_QUEST_BONUS) 줄은 null
+    val placeId: Long? = null, // 같이 퀘스트 성공 보너스 줄은 null
     val placeName: String,
     val category: String,
     val createdAt: String,
+    val userQuestId: Long? = null, // 같이 퀘스트 성공 보너스 줄에만 있음
 )
 
 /** 기간별 활동 통계. 날짜는 모두 한국 시간 */
@@ -475,6 +487,23 @@ interface ApiService {
     /** 닉네임 변경. 금칙어 USER4001, 30일 안 지남 USER4002(data.nextChangeableAt), 중복 USER4092 */
     @PATCH("users/me")
     suspend fun changeNickname(@Body body: NicknameChangeRequest): ApiResponse<NicknameChangeResponse>
+
+    /** 프로필 바탕색 바꾸기. 형식이 #RRGGBB가 아니면 COMMON400 */
+    @PATCH("users/me/profile")
+    suspend fun changeProfileColor(@Body body: ProfileColorRequest): ApiResponse<ProfileColorResponse>
+
+    /**
+     * 프로필 사진 올리기(이미 있으면 바꿈). 성공하면 HTTP 201. 파트 이름은 photo, 10MB 이하.
+     * 10MB 초과 FILE413, 그림이 아니거나 너무 큼(1600만 화소 또는 한 변 16384px 초과) FILE4001,
+     * 사진 처리 요청이 몰림 FILE503(잠시 뒤 다시), 탈퇴 처리 중 USER404
+     */
+    @Multipart
+    @POST("users/me/profile-image")
+    suspend fun uploadProfileImage(@Part photo: MultipartBody.Part): ApiResponse<ProfileImageResponse>
+
+    /** 프로필 사진 지우기. 사진이 없어도 성공. 바탕색은 그대로 */
+    @DELETE("users/me/profile-image")
+    suspend fun deleteProfileImage(): ApiResponse<Unit>
 
     /** 회원 탈퇴. 되돌릴 수 없음. 성공하면 모든 기기에서 로그아웃됨 */
     @DELETE("users/me")

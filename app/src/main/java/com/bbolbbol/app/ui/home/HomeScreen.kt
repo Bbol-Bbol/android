@@ -26,15 +26,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,6 +48,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
+import com.bbolbbol.app.data.UserQuestSummary
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.map.ArrivalVibration
 import com.bbolbbol.app.ui.map.ArriveButton
@@ -69,6 +73,17 @@ import com.bbolbbol.app.ui.theme.BbolSky
 import com.bbolbbol.app.ui.theme.Celebration
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PawMascot
+import com.bbolbbol.app.ui.userquest.HOME_PROGRESS_LIMIT
+import com.bbolbbol.app.ui.userquest.HomeProgressRow
+import com.bbolbbol.app.ui.userquest.ProgressKind
+import com.bbolbbol.app.ui.userquest.ProgressQuestRow
+import com.bbolbbol.app.ui.userquest.UserQuestHomeCard
+import com.bbolbbol.app.ui.userquest.UserQuestProgressRow
+import com.bbolbbol.app.ui.userquest.fetchActiveUserQuests
+import com.bbolbbol.app.ui.userquest.fetchOpenParties
+import com.bbolbbol.app.ui.userquest.homeProgressRows
+import com.bbolbbol.app.ui.userquest.progressCardTitle
+import com.bbolbbol.app.ui.userquest.resumedOnly
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -91,10 +106,13 @@ import kotlinx.coroutines.launch
 // 홈 (아래 탭 "홈"). 로그인·온보딩을 마치면 처음 보이는 화면
 //   1) 인사 + [지도에서 퀘스트 찾기]
 //   2) 오늘: 완료한 곳 / 받은 점수 / 연속 참여
-//   3) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore). 있을 때만 보임.
-//      그 장소에 도착해 있으면 [도착 완료]가 생김 → 지도 탭으로 넘어가 도착 인증까지 함
-//   4) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
-//   5) 추천 퀘스트: 내 위치 기준 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳.
+//   3) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
+//   4) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore)과 내 파티 퀘스트(ui/userquest/). 있을 때만 보임.
+//      그 장소에 도착해 있으면 [도착 완료]가 생김 → 지도 탭으로 넘어가 도착 인증까지 함.
+//      모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인"(회색), 파티 퀘스트는 "파티"(보라). 파티 줄을 누르면 그 상세.
+//      최대 3줄, 더 있으면 [전체 보기] 시트 (UserQuestHomeRows.kt)
+//   5) 파티 퀘스트: 모집 중인 공개 파티 2줄과 [코드로 참여]·[파티 만들기] (UserQuestHomeCard.kt)
+//   6) 추천 퀘스트: 내 위치 기준 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳. 앞의 2줄만 보임.
 //      제목 줄을 누르면 지도의 [추천 퀘스트]와 같은 추천 목록 시트가 올라옴.
 //      위치 권한이 없으면 추천 대신 지도 탭에서 위치를 허용하라는 안내를 보여줌
 //   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드는 MyPageCommon.kt, 줄·추천 목록 시트는 MapHomeCommon.kt 것을 씀
@@ -104,6 +122,9 @@ import kotlinx.coroutines.launch
 
 /** 홈에 보여줄 추천 장소 수 */
 private const val TODO_COUNT = 3
+
+/** 홈 추천 퀘스트 카드에 보이는 줄 수 (추천 장소와 오늘 인증한 곳을 합쳐서). 나머지는 제목 줄을 눌러 추천 목록 시트에서 봄 */
+private const val RECOMMEND_ROWS = 2
 
 /** 서버의 "오늘"과 인증 시각은 한국 시간 기준 */
 private val KST = ZoneId.of("Asia/Seoul")
@@ -118,6 +139,8 @@ internal data class HomeUiState(
     val streakDays: Int? = null,
     val photoBonus: List<HomeQuest> = emptyList(), // 사진을 올리면 보너스를 받을 수 있는 인증
     val quests: List<HomeQuest> = emptyList(),
+    val userQuests: List<UserQuestSummary> = emptyList(), // 진행 중인 퀘스트 카드에 섞을 내 파티 퀘스트 (아직 할 일이 남은 것)
+    val parties: List<UserQuestSummary>? = null, // 파티 퀘스트 카드의 모집 중인 공개 파티. 아직 못 받았으면 null
     val categoryNames: Map<String, String> = emptyMap(), // 카테고리 코드 → 이름 (GET /place-categories). 추천 장소의 꼬리표에 씀
     val achieved: List<String> = emptyList(), // 새로 달성한 업적 문구. 비어 있지 않으면 축하 창을 띄움
     val locationKnown: Boolean = false, // 추천받을 내 위치를 앎. 모르면 추천 카드에 안내나 불러오는 중을 보여줌
@@ -312,6 +335,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val doneCall = async { apiCall { Network.api.myCompletions(from = today, to = today) } }
             val rankCall = async { apiCall { Network.api.userRanking("WEEK") } } // 화면에는 안 보이고 업적에만 씀
             val categoryCall = async { fetchCategoryNames() } // 실패하면 카테고리 꼬리표만 안 보임
+            val userQuestCall = async { fetchActiveUserQuests() } // 실패하면(null) 오류 없이 전에 받은 파티 퀘스트를 그대로 둠
+            val partyFrom = myLocation // 알면 근처 파티, 모르면 전체
+            val partyCall = async { fetchOpenParties(partyFrom?.lat, partyFrom?.lng) } // 실패하면(null) 전에 받은 목록을 그대로 둠
 
             val me = meCall.await()
             val point = pointCall.await()
@@ -348,6 +374,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             val categoryNames = categoryCall.await().getOrNull()
+            val userQuests = userQuestCall.await()
+            val parties = partyCall.await()
             done.onSuccess { doneToday = it.completions }
             _ui.update { s ->
                 s.copy(
@@ -363,6 +391,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     photoBonus = photoBonus ?: s.photoBonus,
                     quests = questsFor(s, categoryNames ?: s.categoryNames),
                     categoryNames = categoryNames ?: s.categoryNames,
+                    userQuests = userQuests ?: s.userQuests,
+                    parties = parties ?: s.parties,
                     achieved = s.achieved + achieved,
                 )
             }
@@ -394,6 +424,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
  *   onOpenMap      : [지도에서 퀘스트 찾기] → 지도 탭
  *   onPlaceClick   : 퀘스트 한 줄 → 지도 탭에서 그 장소를 엶
  *   onPlaceComplete: 진행 중인 퀘스트의 [도착 완료] → 지도 탭에서 그 장소를 열면서 도착 인증까지 함
+ *   onOpenUserQuests: 파티 퀘스트 카드의 제목 줄·버튼 → 파티 퀘스트 목록 (ui/userquest/)
+ *   onOpenUserQuest : 진행 중인 퀘스트의 파티 줄, 파티 퀘스트 카드의 파티 줄 → 그 파티 퀘스트 상세
  */
 @OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
 @Composable
@@ -401,6 +433,8 @@ fun HomeScreen(
     onOpenMap: () -> Unit,
     onPlaceClick: (placeId: Long) -> Unit,
     onPlaceComplete: (placeId: Long) -> Unit,
+    onOpenUserQuests: () -> Unit = {},
+    onOpenUserQuest: (id: Long) -> Unit = {},
     vm: HomeViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -412,6 +446,11 @@ fun HomeScreen(
     val quests = questProgresses(accepted, myLocation.precise)
     ArrivalVibration(quests) // 도착하면 진동
     val scope = rememberCoroutineScope() // 추천 목록 시트에서 장소를 누를 때 씀 (아래)
+    // 진행 중인 퀘스트: 혼자 퀘스트와 내 파티 퀘스트를 한 목록으로 (순서는 UserQuestHomeRows.kt)
+    val today = LocalDate.now(KST)
+    val inProgress = remember(quests, ui.userQuests, today) { homeProgressRows(quests, ui.userQuests, today) }
+    var showInProgress by rememberSaveable { mutableStateOf(false) } // 진행 중인 퀘스트 [전체 보기] 시트 (추천 시트와 따로)
+    val openUserQuest = resumedOnly(onOpenUserQuest) // 연타해도 파티 퀘스트 상세가 두 겹 쌓이지 않게
 
     // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨). 추천은 그때 알고 있는 내 위치로 받음
     LaunchedEffect(Unit) { vm.refresh() }
@@ -473,6 +512,8 @@ fun HomeScreen(
             }
 
             // 4) 사진 보너스 대기. 누르면 지도에서 그 장소가 열리고, 거기서 [사진 올리기]를 누름
+            // 3) 사진 보너스 대기. 누르면 지도에서 그 장소가 열리고, 거기서 [사진 올리기]를 누름.
+            // 진행 중인 퀘스트·파티 퀘스트·추천 퀘스트가 이어 붙게 그 위로 올림 (마감이 1시간이라 위에 있어야 놓치지 않음)
             if (ui.photoBonus.isNotEmpty()) {
                 // 마감까지 남은 시간을 1초마다 다시 셈. 마감이 지난 줄은 사라지고, 다 사라지면 카드도 사라짐
                 val now by produceState(LocalDateTime.now(KST)) {
@@ -492,7 +533,30 @@ fun HomeScreen(
                 }
             }
 
-            // 5) 추천 퀘스트. 제목 줄 어디를 눌러도 추천 목록 시트가 올라옴.
+            // 4) 진행 중인 퀘스트. 혼자 퀘스트는 누르면 지도에서 그 장소가 열리고, 도착해 있으면 [도착 완료]가 생김.
+            // 파티 퀘스트는 누르면 그 상세. 앞의 3줄만 보이고 더 있으면 [전체 보기]로 시트에서 전부 보임
+            if (inProgress.isNotEmpty()) {
+                MyPageCard {
+                    Column(Modifier.padding(bottom = 6.dp)) {
+                        val more = inProgress.size > HOME_PROGRESS_LIMIT
+                        if (more) {
+                            Box(Modifier.clickable { showInProgress = true }) {
+                                CardHeader(title = progressCardTitle(inProgress.size), action = "전체 보기", onAction = { showInProgress = true })
+                            }
+                        } else {
+                            CardHeader(title = progressCardTitle(inProgress.size))
+                        }
+                        inProgress.take(HOME_PROGRESS_LIMIT).forEach { row ->
+                            InProgressRow(row, today, CARD_H_PADDING, onPlaceClick, onPlaceComplete, openUserQuest)
+                        }
+                    }
+                }
+            }
+
+            // 5) 파티 퀘스트: 모집 중인 파티 2줄과 [코드로 참여]·[파티 만들기]. 제목 줄은 파티 목록, 파티 줄은 그 상세 (ui/userquest/)
+            UserQuestHomeCard(open = ui.parties, mine = ui.userQuests, onOpenList = onOpenUserQuests, onOpenQuest = openUserQuest)
+
+            // 6) 추천 퀘스트. 앞의 2줄만 보이고, 제목 줄 어디를 눌러도 추천 목록 시트가 올라옴.
             // 내 위치를 모르면 추천을 받을 기준이 없어서 [전체 보기] 대신 그 이유에 맞는 안내를 보여줌
             val card = recommendCard(ui.locationKnown, myLocation.coarse, myLocation.gpsOn, myLocation.timedOut)
             MyPageCard {
@@ -513,7 +577,7 @@ fun HomeScreen(
                         RecommendCard.NOT_FOUND -> LocationGuide("내 위치를 찾지 못했어요", "다시 시도") { locationRetry++ }
                         RecommendCard.FINDING -> FindingLocation()
                     }
-                    ui.quests.forEach { HomeQuestRow(it, onPlaceClick) }
+                    ui.quests.take(RECOMMEND_ROWS).forEach { HomeQuestRow(it, onPlaceClick) } // 안 간 곳 먼저, 그다음 오늘 인증한 곳
                     // 불러오는 중이거나 내 위치를 모를 때는 안내 문구를 숨김 (잠깐 깜빡이지 않게)
                     if (ui.quests.isEmpty() && ui.locationKnown && !ui.loading && !ui.recommendLoading && ui.error == null) {
                         Text(
@@ -543,7 +607,65 @@ fun HomeScreen(
         }
     }
 
+    if (showInProgress) {
+        // 시트를 닫고 한 번 그려진 뒤에 넘어감 (추천 목록 시트와 같은 이유)
+        val closeThen = { go: () -> Unit ->
+            scope.launch {
+                showInProgress = false
+                withFrameNanos { }
+                go()
+            }
+            Unit
+        }
+        ModalBottomSheet(onDismissRequest = { showInProgress = false }) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                Text(
+                    progressCardTitle(inProgress.size),
+                    Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+                inProgress.forEach { row ->
+                    InProgressRow(
+                        row,
+                        today,
+                        horizontalPadding = 24.dp,
+                        onPlaceClick = { placeId -> closeThen { onPlaceClick(placeId) } },
+                        onPlaceComplete = { placeId -> closeThen { onPlaceComplete(placeId) } },
+                        onOpenUserQuest = { id -> closeThen { openUserQuest(id) } },
+                    )
+                }
+            }
+        }
+    }
+
     if (ui.achieved.isNotEmpty()) Celebration("업적 달성!", ui.achieved, vm::celebrated)
+}
+
+/** 진행 중인 퀘스트 한 줄. 두 종류가 섞여 보여서 모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인", 파티 퀘스트는 "파티" (UserQuestHomeRows.kt) */
+@Composable
+private fun InProgressRow(
+    row: HomeProgressRow,
+    today: LocalDate,
+    horizontalPadding: Dp,
+    onPlaceClick: (placeId: Long) -> Unit,
+    onPlaceComplete: (placeId: Long) -> Unit,
+    onOpenUserQuest: (id: Long) -> Unit,
+) = when (row) {
+    is HomeProgressRow.Solo -> {
+        val progress = row.progress
+        val quest = progress.quest
+        ProgressQuestRow(
+            kind = ProgressKind.PERSONAL,
+            name = quest.name,
+            sub = questStatus(progress), // "여기서 350m", "도착했어요!"
+            trailing = "${quest.expectedPoint}점",
+            onClick = { onPlaceClick(quest.placeId) },
+            horizontalPadding = horizontalPadding,
+            action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
+        )
+    }
+    is HomeProgressRow.Together ->
+        UserQuestProgressRow(row.quest, today, onClick = { onOpenUserQuest(row.quest.userQuestId) }, horizontalPadding = horizontalPadding)
 }
 
 /** 내 위치를 몰라서 추천을 못 보여줄 때 추천 카드에 보여주는 안내 한 줄과 버튼 */

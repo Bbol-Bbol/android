@@ -453,8 +453,9 @@ internal fun RemotePhoto(
  *   사진 주소가 S3 같은 외부 저장소일 때 Authorization 헤더가 붙으면 오히려 거절될 수 있어서.
  * - photoUrl이 "http"로 시작하지 않으면(예: "/uploads/a.jpg") 서버 주소(BuildConfig.SERVER_URL)를 앞에 붙임
  * - 실패(인터넷 끊김, 404, 그림이 아닌 파일)하면 null
+ * internal: 마이페이지 프로필 사진(ProfileEditSheet.kt의 ProfileAvatar)도 같은 방식(토큰 붙여 받기, 메모리 보관)으로 받아서 private 대신 internal
  */
-private object PhotoLoader {
+internal object PhotoLoader {
     private val externalClient = OkHttpClient()
 
     /** 키 = "주소|크기". 최대 약 20MB까지 보관하고 넘치면 오래된 것부터 버림 */
