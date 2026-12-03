@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -21,9 +21,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,9 +42,9 @@ import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.BbolPastels
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
-import kotlinx.coroutines.Job
 import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PillTabs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -372,15 +374,23 @@ fun MyPageScreen(
 
     // 도장을 누른 날이 있으면 아래에서 바텀시트가 올라옴.
     // 지도 화면(MapScreen.kt)의 장소 시트와 같은 ModalBottomSheet 기본 모양(위쪽 손잡이, 흰 바탕, 둥근 윗모서리)
+    // 시트를 코드로 내리려고(hide) 상태를 직접 들고 있음
+    val sheetState = rememberModalBottomSheetState()
+    // hide()는 내려가는 애니메이션이 끝날 때까지 기다리는 suspend 함수라 코루틴에서 부름
+    val scope = rememberCoroutineScope()
     ui.selectedDay?.let { day ->
-        ModalBottomSheet(onDismissRequest = vm::closeDay) {
+        ModalBottomSheet(onDismissRequest = vm::closeDay, sheetState = sheetState) {
             DayActivitySheet(
                 day,
                 ui,
-                // "전체 보기 >": 바텀시트를 먼저 닫고 활동 일지로 (돌아왔을 때 시트가 다시 떠 있지 않게)
+                // "전체 보기 >": ① 시트를 아래로 내리는 애니메이션이 끝날 때까지 기다린 뒤
+                //               ② 시트 상태를 지우고(closeDay, 돌아왔을 때 시트가 다시 떠 있지 않게) ③ 활동 일지로 넘어감
+                // (예전에는 closeDay와 화면 이동을 한꺼번에 불러서, 화면이 먼저 넘어간 뒤에 시트가 내려갔음)
                 onSeeAll = {
-                    vm.closeDay()
-                    onOpenActivityLog()
+                    scope.launch { sheetState.hide() }.invokeOnCompletion {
+                        vm.closeDay()
+                        onOpenActivityLog()
+                    }
                 },
             )
         }

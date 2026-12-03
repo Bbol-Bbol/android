@@ -500,7 +500,7 @@ private fun visitDetail(visit: PointVisit): String {
  *   오늘 → "오늘", 어제 → "어제", 올해 → "11월 28일 금", 다른 해 → "2025년 11월 28일 금"
  * 오늘 날짜는 한국 시간 기준 (서버 시각도 한국 시간). 모양이 이상한 값이 오면 그대로 보여줌
  */
-private fun dayLabel(date: String): String {
+internal fun dayLabel(date: String): String {
     val d = runCatching { LocalDate.parse(date) }.getOrNull() ?: return date
     val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
     if (d == today) return "오늘"

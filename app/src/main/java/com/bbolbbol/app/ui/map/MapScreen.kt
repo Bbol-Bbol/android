@@ -24,10 +24,10 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -103,18 +103,18 @@ import com.bbolbbol.app.data.Category
 import com.bbolbbol.app.data.CompletionRequest
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
+import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.PlaceDetail
-import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.BbolPastels
 import com.bbolbbol.app.ui.theme.Celebration
+import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
-import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.categoryColor
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -1025,10 +1025,28 @@ internal fun ArriveButton(onClick: () -> Unit, onPrimary: Boolean = false) {
 /**
  * 지도 위 카테고리 버튼 줄: [전체] [유적지] [카페] ... 옆으로 밀어서 봄.
  * 버튼의 색 점은 그 카테고리의 마커 색. selected = 고른 카테고리 코드(null = 전체)
+ * 지도 화면 것인데, 활동 일지(ActivityLogScreen.kt)가 가져다 씀 → private 대신 internal.
+ * 쓰는 곳:
+ *  - MapScreen        : 지도 위에 떠 있는 버튼 (elevated = true, 그림자 있음)
+ *  - ActivityLogScreen: 활동 일지 목록 위 (elevated = false, 그림자 없음)
+ * 활동 일지에서 칩을 빼게 되면 internal → private로 돌리고, elevated / contentPadding 옵션도 지워도 됨
+ * (지도는 두 옵션 모두 기본값을 씀)
  */
 @Composable
-private fun CategoryChips(categories: List<Category>, selected: String?, onSelect: (code: String?) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun CategoryChips(
+    categories: List<Category>,
+    selected: String?,
+    onSelect: (code: String?) -> Unit,
+    modifier: Modifier = Modifier,
+    elevated: Boolean = true,
+    contentPadding: Dp = 0.dp,
+) {
+    Row(
+        modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = contentPadding),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         val all = listOf<Pair<String?, String>>(null to "전체") + categories.map { it.code to it.name }
         all.forEach { (code, name) ->
             val on = code == selected
@@ -1040,7 +1058,7 @@ private fun CategoryChips(categories: List<Category>, selected: String?, onSelec
                 // 고른 버튼은 그 카테고리 색을 옅게 칠하고 테두리를 두름
                 color = if (on) color.copy(alpha = 0.22f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
                 border = if (on) BorderStroke(1.5.dp, color) else null,
-                shadowElevation = 2.dp,
+                shadowElevation = if (elevated) 2.dp else 0.dp, // 그림자는 elevated일 때만
             ) {
                 Row(
                     Modifier.height(36.dp).padding(horizontal = 12.dp),
