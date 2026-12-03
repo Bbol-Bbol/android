@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,10 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,8 +44,12 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.OnboardingRequest
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.mypage.ChipGroup
+import com.bbolbbol.app.ui.mypage.CompactCardHeader
+import com.bbolbbol.app.ui.mypage.MyPageCard
 import com.bbolbbol.app.ui.theme.CategoryColors
 import com.bbolbbol.app.ui.theme.PawIcon
+import com.bbolbbol.app.ui.theme.PillTextField
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -346,9 +346,8 @@ fun OnboardingScreen(
 @Composable
 private fun ProfileStep(ui: OnboardingUiState, vm: OnboardingViewModel) {
     if (ui.needsNickname) {
-        SectionTitle("닉네임")
         val formatInvalid = ui.nickname.isNotEmpty() && !ui.isNicknameFormatValid
-        OutlinedTextField(
+        PillTextField(
             value = ui.nickname,
             onValueChange = vm::onNicknameChange,
             label = { Text("닉네임") },
@@ -365,11 +364,21 @@ private fun ProfileStep(ui: OnboardingUiState, vm: OnboardingViewModel) {
     }
 
     // 성별·연령대는 둘 다 골라야 [다음]이 켜짐.
-    SectionTitle("성별", "필수")
-    ChipGroup(options = GENDERS, isSelected = { it == ui.gender }, onClick = vm::onGenderSelect)
+    // 성별: 흰 카드 하나. 제목 줄 오른쪽에 흐린 글자로 "필수"
+    MyPageCard {
+        Column {
+            CompactCardHeader(title = "성별", trailing = "필수", trailingStyle = MaterialTheme.typography.labelSmall)
+            ChipGroup(options = GENDERS, isSelected = { it == ui.gender }, onClick = vm::onGenderSelect)
+        }
+    }
 
-    SectionTitle("연령대", "필수")
-    ChipGroup(options = AGE_GROUPS, isSelected = { it == ui.ageGroup }, onClick = vm::onAgeGroupSelect)
+    // 연령대: 흰 카드 하나
+    MyPageCard {
+        Column {
+            CompactCardHeader(title = "연령대", trailing = "필수", trailingStyle = MaterialTheme.typography.labelSmall)
+            ChipGroup(options = AGE_GROUPS, isSelected = { it == ui.ageGroup }, onClick = vm::onAgeGroupSelect)
+        }
+    }
 
     ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Button(
@@ -519,25 +528,4 @@ private fun SectionTitle(title: String, hint: String? = null) {
         style = MaterialTheme.typography.titleSmall,
         modifier = Modifier.padding(top = 8.dp),
     )
-}
-
-/** (서버 값, 화면 문구) 목록을 칩으로 줄바꿈해서 늘어놓음. 1단계 성별·연령대에서만 씀 */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChipGroup(
-    options: List<Pair<String, String>>,
-    isSelected: (String) -> Boolean,
-    onClick: (String) -> Unit,
-    isEnabled: (String) -> Boolean = { true },
-) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (value, label) ->
-            FilterChip(
-                selected = isSelected(value),
-                onClick = { onClick(value) },
-                enabled = isEnabled(value),
-                label = { Text(label) },
-            )
-        }
-    }
 }

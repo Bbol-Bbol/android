@@ -3,8 +3,6 @@ package com.bbolbbol.app.ui.mypage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,19 +13,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -99,19 +92,6 @@ private val REQUIRED_GENDER_OPTIONS = GENDER_OPTIONS.filter { it.first != UNDISC
 
 /** 나이대 칩 목록: AGE_GROUP_OPTIONS에서 "선택 안 함"만 뺌 (온보딩 화면의 AGE_GROUPS와 같음) */
 private val REQUIRED_AGE_GROUP_OPTIONS = AGE_GROUP_OPTIONS.filter { it.first != UNDISCLOSED }
-
-// ---- 작은 카드 (성별·나이대·관심 카테고리 카드만. 계정 카드와 다른 화면 카드는 MyPageCommon.kt 값 그대로) ----
-// 카드 3개 + 계정 카드 + 버튼이 스크롤 없이 한 화면에 들어가도록 위아래 여백만 줄임. 좌우 여백(CARD_H_PADDING)은 그대로라
-// 글자 시작선은 다른 카드와 같음. 더 줄이거나 늘리고 싶으면 이 세 값만 고치면 됨
-
-/** 작은 카드 제목 줄 위 여백 (보통 카드는 CARD_V_PADDING = 16dp) */
-private val COMPACT_HEADER_TOP: Dp = 10.dp
-
-/** 작은 카드 제목 줄 아래(구분선 위) 여백 (보통 카드는 12dp) */
-private val COMPACT_HEADER_BOTTOM: Dp = 8.dp
-
-/** 작은 카드 칩 줄의 위아래 여백 (보통 카드는 CARD_BODY_V_PADDING = 12dp) */
-private val COMPACT_BODY_V: Dp = 8.dp
 
 /** 카드와 카드 사이 간격 (예전 화면은 16dp) */
 private val CARD_GAP: Dp = 12.dp
@@ -576,83 +556,6 @@ private fun ProfileEditSection(ui: SettingUiState, vm: SettingViewModel) {
         enabled = ui.canSaveProfile, // 다 골랐고 저장 중이 아닐 때만
         modifier = Modifier.fillMaxWidth(),
     ) { Text(if (ui.profileSaving) "저장 중..." else "프로필 저장") }
-}
-
-/**
- * 작은 카드용 제목 줄 + 구분선. MyPageCommon.kt의 CardHeader와 모양은 같고 위아래 여백만 작음
- * (CardHeader는 다른 화면도 같이 써서 직접 고치지 않고 여기에 작은 버전을 따로 둠)
- *
- *   [제목 ..................... (weight 1f)][trailing (예: "2/3")]
- *   ───────────────────────────────────────────────
- *
- * trailing은 관심 카테고리의 "고른 수/최대"처럼 오른쪽 끝에 붙는 흐린 글자. 제목 칸이 weight(1f)라
- * 숫자가 바뀌어도 제목과 숫자 위치가 그대로
- */
-@Composable
-private fun CompactCardHeader(title: String, trailing: String? = null) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = CARD_H_PADDING)
-                .padding(top = COMPACT_HEADER_TOP, bottom = COMPACT_HEADER_BOTTOM),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OneLineText(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            if (trailing != null) {
-                OneLineText(
-                    trailing,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-        }
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = CARD_H_PADDING),
-            color = MaterialTheme.colorScheme.outline,
-        )
-    }
-}
-
-/**
- * (서버 값, 화면 문구) 목록을 칩으로 줄바꿈해서 늘어놓음.
- * - 위아래 여백은 COMPACT_BODY_V(8dp)로 보통 카드(12dp)보다 작게
- * - LocalMinimumInteractiveComponentSize = 0: Material 칩은 기본으로 누르는 영역을 48dp 높이로 잡아서
- *   칩(32dp) 위아래에 8dp씩 빈칸이 생김. 이걸 꺼서 줄 높이를 32dp로 줄이고, 줄 사이는 verticalArrangement 6dp로 띄움
- *   (칩 사이가 6~8dp 떨어져 있어서 손가락으로 눌러도 옆 칩이 잘못 눌리지 않음)
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChipGroup(
-    options: List<Pair<String, String>>,
-    isSelected: (String) -> Boolean,
-    onClick: (String) -> Unit,
-    isEnabled: (String) -> Boolean = { true },
-) {
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp), // 칩 줄이 넘어갈 때 줄 사이 간격
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = CARD_H_PADDING, vertical = COMPACT_BODY_V),
-        ) {
-            options.forEach { (value, label) ->
-                FilterChip(
-                    selected = isSelected(value),
-                    onClick = { onClick(value) },
-                    enabled = isEnabled(value),
-                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                )
-            }
-        }
-    }
 }
 
 /** 닉네임 변경 다이얼로그. 규칙에 안 맞으면 [저장] 비활성화 + 입력칸 아래 안내 */

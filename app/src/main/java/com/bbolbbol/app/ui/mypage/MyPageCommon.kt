@@ -1,8 +1,11 @@
 package com.bbolbbol.app.ui.mypage
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,10 +21,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +44,7 @@ import androidx.compose.ui.unit.offset
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.FloatingNoticeBanner
+import com.bbolbbol.app.ui.theme.PillChip
 
 // =====================================================================================
 // 마이페이지 묶음(마이페이지, 개인정보 관리, 내 프로필 수정, 포인트 내역, 활동 일지)이
@@ -568,6 +574,7 @@ internal fun formatDateTime(s: String): String {
 
 /**
  * 연령대 (서버 값, 화면 문구). 서버 값은 api-docs "온보딩 저장"의 ageGroup 값.
+ * 문구는 온보딩 화면(OnboardingScreen.kt의 AGE_GROUPS)과 같게 맞춤
  */
 internal val AGE_GROUP_OPTIONS = listOf(
     "TEENS" to "10대",
@@ -586,4 +593,107 @@ internal fun loginTypeLabel(value: String): String = when (value) {
     "KAKAO" -> "카카오 로그인"
     "EMAIL" -> "이메일 로그인"
     else -> ""
+}
+
+// ---------------- 작은 카드 (설정 화면 · 온보딩 1단계 공용) ----------------
+// 원래 SettingScreen.kt 안에 있던 것을 온보딩도 같이 쓰게 되면서 공용 파일인 여기로 옮김 (코드 내용은 그대로)
+
+// ---- 작은 카드 여백 (설정 화면 성별·나이대·관심 카테고리 카드, 온보딩 1단계 카드. 다른 카드는 위 CARD_* 값 그대로) ----
+// 카드 3개 + 계정 카드 + 버튼이 스크롤 없이 한 화면에 들어가도록 위아래 여백만 줄임. 좌우 여백(CARD_H_PADDING)은 그대로라
+// 글자 시작선은 다른 카드와 같음. 더 줄이거나 늘리고 싶으면 이 세 값만 고치면 됨
+
+/** 작은 카드 제목 줄 위 여백 (보통 카드는 CARD_V_PADDING = 16dp) */
+private val COMPACT_HEADER_TOP: Dp = 10.dp
+
+/** 작은 카드 제목 줄 아래(구분선 위) 여백 (보통 카드는 12dp) */
+private val COMPACT_HEADER_BOTTOM: Dp = 8.dp
+
+/** 작은 카드 칩 줄의 위아래 여백 (보통 카드는 CARD_BODY_V_PADDING = 12dp) */
+private val COMPACT_BODY_V: Dp = 8.dp
+
+/**
+ * 작은 카드용 제목 줄 + 구분선. MyPageCommon.kt의 CardHeader와 모양은 같고 위아래 여백만 작음
+ * (CardHeader는 다른 화면도 같이 써서 직접 고치지 않고 여기에 작은 버전을 따로 둠)
+ *
+ *   [제목 ..................... (weight 1f)][trailing (예: "2/3")]
+ *   ───────────────────────────────────────────────
+ *
+ * trailing은 관심 카테고리의 "고른 수/최대"처럼 오른쪽 끝에 붙는 흐린 글자. 제목 칸이 weight(1f)라
+ * 숫자가 바뀌어도 제목과 숫자 위치가 그대로
+ * 쓰는 곳: 설정 화면(SettingScreen.kt), 온보딩 1단계(OnboardingScreen.kt)
+ * trailingStyle: 오른쪽 흐린 글자의 크기. 기본은 labelLarge(설정 화면 "2/3"),
+ *                온보딩의 "필수"처럼 더 작게 보이고 싶으면 labelSmall 등을 넘김
+ */
+@Composable
+internal fun CompactCardHeader(
+    title: String,
+    trailing: String? = null,
+    trailingStyle: TextStyle = MaterialTheme.typography.labelLarge, // 오른쪽 흐린 글자 크기
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CARD_H_PADDING)
+                .padding(top = COMPACT_HEADER_TOP, bottom = COMPACT_HEADER_BOTTOM),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OneLineText(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (trailing != null) {
+                OneLineText(
+                    trailing,
+                    style = trailingStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = CARD_H_PADDING),
+            color = MaterialTheme.colorScheme.outline,
+        )
+    }
+}
+
+/**
+ * (서버 값, 화면 문구) 목록을 칩으로 줄바꿈해서 늘어놓음.
+ * - 위아래 여백은 COMPACT_BODY_V(8dp)로 보통 카드(12dp)보다 작게
+ * - LocalMinimumInteractiveComponentSize = 0: Material 칩은 기본으로 누르는 영역을 48dp 높이로 잡아서
+ *   칩(32dp) 위아래에 8dp씩 빈칸이 생김. 이걸 꺼서 줄 높이를 32dp로 줄이고, 줄 사이는 verticalArrangement 6dp로 띄움
+ *   (칩 사이가 6~8dp 떨어져 있어서 손가락으로 눌러도 옆 칩이 잘못 눌리지 않음)
+ */
+// 쓰는 곳: 설정 화면(성별·나이대·관심 카테고리), 온보딩 1단계(성별·연령대)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChipGroup(
+    options: List<Pair<String, String>>,
+    isSelected: (String) -> Boolean,
+    onClick: (String) -> Unit,
+    isEnabled: (String) -> Boolean = { true },
+) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp), // 칩 줄이 넘어갈 때 줄 사이 간격
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CARD_H_PADDING, vertical = COMPACT_BODY_V),
+        ) {
+            options.forEach { (value, label) ->
+                // 앱 공용 알약 칩 (ui/theme/PillChip.kt). compact = true라서 높이 32dp + 작은 글자
+                PillChip(
+                    label = label,
+                    selected = isSelected(value),
+                    onClick = { onClick(value) },
+                    enabled = isEnabled(value),
+                    compact = true,
+                )
+            }
+        }
+    }
 }
