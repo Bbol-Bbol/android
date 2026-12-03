@@ -3,9 +3,11 @@ package com.bbolbbol.app.ui.map
 import com.bbolbbol.app.data.AcceptedQuest
 import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.ApiResponse
+import com.bbolbbol.app.data.Badge
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlaceListResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,17 +82,61 @@ class PlaceDetailTest {
     }
 
     @Test
-    fun recommendedPlacesAreReadAndDistanceIsShort() {
-        // 서버(local 프로파일)가 실제로 준 GET /places/recommendations 응답에서 장소 하나만 남김
-        val body = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"places":[{"placeId":23,"name":"국립현대미술관 서울관","category":"MUSEUM","lat":37.5791,"lng":126.9804,"distance":219,"radius":100,"notifyRadius":200,"rewardPoint":300,"expectedPoint":300,"isHot":true,"hotType":"CURATED","visitedBefore":false,"isCompleted":false,"reason":"뽈뽈이 고른 추천 장소, 아직 가보지 않았어요"}]}}"""
-        val place = Network.json.decodeFromString<ApiResponse<RecommendedPlaceListResponse>>(body).data!!.places.single()
+    fun recommendedSectionsAreReadAndDistanceIsShort() {
+        // 서버 PR #59의 GET /places/recommendations 응답 모양(구역 + 배지). 구역 둘에 같은 장소가 나옴
+        val place = """{"placeId":23,"name":"국립현대미술관 서울관","category":"MUSEUM","lat":37.5791,"lng":126.9804,"distance":219,"radius":100,"notifyRadius":200,"rewardPoint":300,"expectedPoint":300,"isHot":true,"hotType":"CURATED","visitedBefore":false,"isCompleted":false,"isAccepted":false,"reason":"뽈뽈이 고른 추천 장소, 아직 가보지 않았어요","badges":[{"type":"AGE_POPULAR","label":"20대 인기"},{"type":"CURATED","label":"뽈뽈 추천"}]}"""
+        val body = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"sections":[{"type":"AGE","title":"20대 인기","category":null,"places":[$place]},{"type":"CURATED","title":"뽈뽈 추천","category":null,"places":[$place]}]}}"""
+        val sections = Network.json.decodeFromString<ApiResponse<RecommendedPlaceListResponse>>(body).data!!.sections
+        assertEquals(listOf("20대 인기", "뽈뽈 추천"), sections.map { it.title })
+        val museum = sections.first().places.single()
         // 목록의 꼬리표에 쓰는 값. 서버가 주는 추천 이유(reason) 문장은 화면에 안 써서 읽지 않음
-        assertEquals("MUSEUM", place.category)
-        assertTrue(place.isHot)
-        assertEquals(300, place.expectedPoint)
+        assertEquals("MUSEUM", museum.category)
+        assertTrue(museum.isHot)
+        assertEquals(300, museum.expectedPoint)
+        assertEquals(listOf(Badge("AGE_POPULAR", "20대 인기"), Badge("CURATED", "뽈뽈 추천")), museum.badges)
+
+        // 예전 응답(data.places)이 와도 깨지지 않고 빈 목록
+        val old = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"places":[]}}"""
+        assertEquals(emptyList<RecommendationSection>(), Network.json.decodeFromString<ApiResponse<RecommendedPlaceListResponse>>(old).data!!.sections)
 
         assertEquals("219m", distanceText(219.6f))
         assertEquals("1.2km", distanceText(1234f))
+    }
+
+    @Test
+    fun rowTagsAreBadgesThenCategoryWithoutDuplicates() {
+        val popular = Badge("AGE_GENDER_POPULAR", "20대 남성 인기")
+        val cafe = Badge("INTEREST", "카페")
+        val curated = Badge("CURATED", "뽈뽈 추천")
+        // 배지 전부(서버 순서) 뒤에 카테고리 이름. 관심 카테고리 배지가 카테고리 이름과 같으면 하나만
+        assertEquals(
+            listOf(RowTag("20대 남성 인기", TagKind.POPULAR), RowTag("카페", TagKind.CATEGORY), RowTag("뽈뽈 추천", TagKind.CURATED)),
+            questTags(listOf(popular, cafe, curated), isHot = true, categoryName = "카페"),
+        )
+        assertEquals(
+            listOf(RowTag("20대 남성 인기", TagKind.POPULAR), RowTag("카페", TagKind.CATEGORY)),
+            questTags(listOf(popular), isHot = false, categoryName = "카페"),
+        )
+        // 배지를 안 주는 옛 서버면 전처럼 뽈뽈 추천 + 카테고리 이름. 이름을 모르면 카테고리 꼬리표는 뺌
+        assertEquals(
+            listOf(RowTag("뽈뽈 추천", TagKind.CURATED), RowTag("카페", TagKind.CATEGORY)),
+            questTags(emptyList(), isHot = true, categoryName = "카페"),
+        )
+        assertEquals(emptyList<RowTag>(), questTags(emptyList(), isHot = false, categoryName = null))
+        // 모르는 배지 종류는 인기 색으로
+        assertEquals(RowTag("새 배지", TagKind.POPULAR), badgeTag(Badge("NEW_KIND", "새 배지")))
+    }
+
+    @Test
+    fun detailShowsOnlyBadgesNotAlreadyShownAsChips() {
+        // 서버 PR #59부터 상세에도 badges가 옴. 예전 응답(badges 없음)이면 빈 목록
+        val place = Network.json.decodeFromString<ApiResponse<PlaceDetail>>(body).data!!
+        assertEquals(emptyList<RowTag>(), detailBadgeTags(place))
+        val withBadges = Network.json.decodeFromString<ApiResponse<PlaceDetail>>(
+            body.replace(""""myLastCompletedAt":null""", """"myLastCompletedAt":null,"badges":[{"type":"AGE_POPULAR","label":"20대 인기"},{"type":"INTEREST","label":"유적지"},{"type":"CURATED","label":"뽈뽈 추천"}]"""),
+        ).data!!
+        // 분류 칩(유적지)과 뽈뽈 추천 칩은 이미 있으니 겹치는 배지는 빼고 인기 배지만
+        assertEquals(listOf(RowTag("20대 인기", TagKind.POPULAR)), detailBadgeTags(withBadges))
     }
 
     @Test

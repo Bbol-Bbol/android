@@ -54,8 +54,28 @@ data class Place(
     val category: String = "", // 카테고리 코드(GET place-categories의 code). 지도의 카테고리 버튼과 마커 색에 씀
 )
 
+/**
+ * 추천 장소 응답. 서버가 정한 순서의 구역(연령대+성별 인기 → 관심 카테고리마다 → 연령대 인기 → 성별 인기 → 뽈뽈 추천)으로 나뉘어 옴.
+ * 장소가 없는 구역은 빠지고, 한 장소가 여러 구역에 나올 수 있음
+ */
 @Serializable
-data class RecommendedPlaceListResponse(val places: List<RecommendedPlace>)
+data class RecommendedPlaceListResponse(val sections: List<RecommendationSection> = emptyList())
+
+/** 추천 구역 하나. title은 화면에 그대로 쓰는 머리글(예: "20대 남성 인기"), category는 관심 카테고리 구역에만 있음 */
+@Serializable
+data class RecommendationSection(
+    val type: String = "", // AGE_GENDER, INTEREST, AGE, GENDER, CURATED. 서버가 종류를 늘려도 깨지지 않게 문자열로 받음
+    val title: String,
+    val category: String? = null,
+    val places: List<RecommendedPlace> = emptyList(),
+)
+
+/**
+ * 추천 근거 배지. label은 화면에 그대로 쓰는 글자(예: "20대 남성 인기", "카페", "뽈뽈 추천").
+ * type: AGE_GENDER_POPULAR, AGE_POPULAR, GENDER_POPULAR, INTEREST, CURATED. 꼬리표 색을 고를 때 씀
+ */
+@Serializable
+data class Badge(val type: String = "", val label: String)
 
 /** 추천 장소 하나. 서버는 주변 장소와 같은 필드를 더 주지만 지금 쓰는 것만 적음 */
 @Serializable
@@ -68,6 +88,7 @@ data class RecommendedPlace(
     val isCompleted: Boolean, // 오늘 이미 인증함
     val isHot: Boolean, // 뽈뽈 추천 장소. 목록에 "뽈뽈 추천" 꼬리표를 붙임
     val category: String = "", // 카테고리 코드. 목록에 카테고리 이름 꼬리표를 붙임
+    val badges: List<Badge> = emptyList(), // 이 장소가 해당하는 추천 근거 전부. 옛 서버는 안 줘서 빈 목록
 )
 
 /** 장소 상세(마커를 눌렀을 때 뜨는 바텀시트). 서버는 필드를 더 주지만 지금 쓰는 것만 적음 */
@@ -91,6 +112,7 @@ data class PlaceDetail(
     val completedCount: Long, // 모든 사용자가 이 장소를 인증한 횟수
     val visitedBefore: Boolean, // 내가 한 번이라도 인증한 적이 있는지
     val isCompleted: Boolean, // 오늘 이미 인증함
+    val badges: List<Badge> = emptyList(), // 추천 근거 배지. 근거가 없거나 옛 서버면 빈 목록
 )
 
 /** 도착 인증 요청. [도착 완료]를 누른 시점의 내 위치를 보냄 */
