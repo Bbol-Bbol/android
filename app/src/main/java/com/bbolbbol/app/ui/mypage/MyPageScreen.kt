@@ -54,6 +54,7 @@ import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -447,6 +448,7 @@ class MyPageViewModel : ViewModel() {
  *   onOpenPersonalInfo: 닉네임 옆 톱니바퀴 → 개인정보 관리 (닉네임·성별·나이대·관심 카테고리 수정, 로그아웃, 탈퇴)
  *   onOpenPointHistory: 닉네임 아래 포인트 줄("1,300점 >") → 포인트 내역 (PointHistoryScreen)
  *   onOpenActivityLog : 하루 바텀시트 제목 줄의 "전체 보기 >" → 활동 일지
+ *   onOpenUserQuests  : 프로필 머리 아래 "내 같이 퀘스트" 줄 → 내 같이 퀘스트 (ui/userquest/)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -454,6 +456,7 @@ fun MyPageScreen(
     onOpenPersonalInfo: () -> Unit,
     onOpenPointHistory: () -> Unit,
     onOpenActivityLog: () -> Unit,
+    onOpenUserQuests: () -> Unit = {},
     vm: MyPageViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -484,6 +487,8 @@ fun MyPageScreen(
                 onOpenPointHistory = onOpenPointHistory, // 포인트 줄을 누르면 포인트 내역으로
                 onEditProfile = vm::openProfileSheet, // 프로필 동그라미 → 프로필 꾸미기 바텀시트
             )
+            // 내 같이 퀘스트 줄 (ui/userquest/UserQuestMyPageEntry.kt). 누르면 내가 만들었거나 참여한 같이 퀘스트로
+            UserQuestMyPageEntry(onClick = onOpenUserQuests)
             // 기간 탭: 주간 | 월간 | 연간. 랭킹·포인트 내역 화면과 같은 알약 탭 (ui/theme/PillTabs.kt).
             // strong = false → 글자 길이만큼만 차지하고 고른 칸은 연보라
             PillTabs(
