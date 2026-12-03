@@ -16,6 +16,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -30,6 +31,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +46,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocationOn
@@ -71,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -99,6 +104,7 @@ import com.bbolbbol.app.AppIcon
 import com.bbolbbol.app.BuildConfig
 import com.bbolbbol.app.data.AcceptedQuest
 import com.bbolbbol.app.data.ApiException
+import com.bbolbbol.app.data.Badge
 import com.bbolbbol.app.data.Category
 import com.bbolbbol.app.data.CompletionRequest
 import com.bbolbbol.app.data.CompletionResponse
@@ -107,6 +113,7 @@ import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.QuestStore
+import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.BbolPastels
@@ -156,8 +163,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.coroutines.resume
 
-// 내 위치를 모를 때(위치 권한이 없거나 아직 못 받음) 지도를 처음 열면 보여줄 위치(경복궁)
-internal val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
+// 내 위치를 모를 때(위치 권한이 없거나 아직 못 받음) 지도를 처음 열면 보여줄 위치(경복궁)와 첫 장소 검색 기준.
+// 지도는 어딘가를 띄워야 해서 남겨 둠. 추천은 이 위치를 쓰지 않음 (내 위치나 지금 보고 있는 지도 한가운데 기준)
+private val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
 
 // ponytail: 검색 반경 고정(서버 최대 5000). 지도를 많이 축소해서 쓰게 되면 화면에 보이는 범위로 계산하기
 private const val SEARCH_RADIUS_M = 2000
@@ -183,7 +191,7 @@ data class MapUiState(
     val categories: List<Category> = emptyList(), // 지도 위 카테고리 버튼. 못 받았으면 버튼 없이 전체를 보여줌
     val category: String? = null, // 마커를 보여줄 카테고리 코드. null = 전체
     val showRecommended: Boolean = false, // 추천 장소 목록 시트를 띄움
-    val recommended: List<RecommendedPlace>? = null, // 추천 장소. 불러오는 중이거나 실패했으면 null
+    val recommended: List<RecommendationSection>? = null, // 추천 구역. 불러오는 중이거나 실패했으면 null
     val recommendedError: String? = null,
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움 */
@@ -199,6 +207,7 @@ class MapViewModel : ViewModel() {
     val ui = _ui.asStateFlow()
     private var loadJob: Job? = null
     private var detailJob: Job? = null
+    private var recommendJob: Job? = null
 
     // 다른 탭에 갔다 오면 지도 화면이 새로 만들어지므로, 돌아왔을 때 이어서 보여줄 것을 여기에 남겨 둠
     var lastCamera: CameraPosition? = null // 마지막으로 보던 자리와 확대 정도
@@ -283,12 +292,13 @@ class MapViewModel : ViewModel() {
         }
     }
 
-    /** [오늘의 추천 퀘스트]를 누르면 부름. 시트를 바로 띄우고, (lat, lng)에서 가까운 순으로 추천 장소를 불러옴 */
+    /** [추천 퀘스트]를 누르면 부름. 시트를 바로 띄우고, (lat, lng)에서 가까운 순으로 추천 장소를 불러옴 */
     fun loadRecommended(lat: Double, lng: Double) {
+        recommendJob?.cancel() // 먼저 보낸 요청이 늦게 도착해서 새 결과를 덮어쓰지 않게
         _ui.update { it.copy(showRecommended = true, recommended = null, recommendedError = null) }
-        viewModelScope.launch {
+        recommendJob = viewModelScope.launch {
             apiCall { Network.api.recommendedPlaces(lat, lng) }
-                .onSuccess { data -> _ui.update { it.copy(recommended = data.places) } }
+                .onSuccess { data -> _ui.update { it.copy(recommended = data.sections) } }
                 .onFailure { e -> _ui.update { it.copy(recommendedError = e.message) } }
         }
     }
@@ -611,7 +621,7 @@ fun MapScreen(
             }
         }
 
-        // 아래쪽: [오늘의 추천 퀘스트] · [내 위치] 버튼 줄, 그 아래에 진행 중인 퀘스트 띠.
+        // 아래쪽: [추천 퀘스트] · [내 위치] 버튼 줄, 그 아래에 진행 중인 퀘스트 띠.
         // 아래 여백을 넉넉히 줘서 지도 오른쪽 아래의 카카오 로고를 가리지 않게 함
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp)) {
             Row(
@@ -619,12 +629,13 @@ fun MapScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom,
             ) {
-                // 추천 장소 목록을 엶. 내 위치를 아직 모르면 경복궁에서 가까운 순으로 받음
+                // 추천 장소 목록을 엶. 내 위치를 기준으로 받고, 내 위치를 모르면 지금 보고 있는 지도 한가운데를 기준으로 받음.
+                // 둘 다 모르면(지도가 아직 안 뜸) 누를 수 없음
                 ElevatedButton(
                     onClick = {
-                        val from = myLocation?.toLatLng() ?: JONGNO
-                        vm.loadRecommended(from.latitude, from.longitude)
+                        (myLocation?.toLatLng() ?: map?.cameraPosition?.position)?.let { vm.loadRecommended(it.latitude, it.longitude) }
                     },
+                    enabled = myLocation != null || map != null,
                     colors = ButtonDefaults.elevatedButtonColors(
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -633,7 +644,7 @@ fun MapScreen(
                 ) {
                     Icon(PawIcon, contentDescription = null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("오늘의 추천 퀘스트")
+                    Text("추천 퀘스트")
                 }
                 myLocation?.let { location ->
                     FloatingActionButton(
@@ -716,6 +727,7 @@ fun MapScreen(
  *   blocker  = [도착 완료]를 누를 수 없는 이유(누를 수 있으면 null)
  *   accepted = 수락해서 진행 중인 퀘스트인지
  */
+@OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
 private fun PlaceSheet(
     name: String,
@@ -735,12 +747,21 @@ private fun PlaceSheet(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // 분류 칩. Surface가 글자색을 바탕색에 맞춰 줌 (primaryContainer -> onPrimaryContainer)
-        if (detail != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 추천 근거 배지(예: "20대 남성 인기")도 같은 모양으로 붙임. 많으면 다음 줄로 넘어감
+        if (detail != null) FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
                 Text(detail.categoryName, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
             }
             if (detail.isHot) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = CircleShape) {
-                Text("뽈뽈 추천", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+                Text(HOT_LABEL, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+            }
+            detailBadgeTags(detail).forEach { tag ->
+                Surface(color = tag.kind.color(), shape = CircleShape) {
+                    Text(tag.text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+                }
             }
             if (accepted) Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape) {
                 Text("진행 중", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
@@ -848,48 +869,66 @@ private fun PlaceSheet(
 }
 
 /**
- * [오늘의 추천 퀘스트]를 누르면 뜨는 추천 장소 목록. 지도와 홈 화면(HomeScreen.kt)이 같이 씀.
- * places = 추천 장소 (불러오는 중이거나 실패했으면 null), categoryNames = 카테고리 코드 → 이름.
+ * [추천 퀘스트]를 누르면 뜨는 추천 장소 목록. 지도와 홈 화면(HomeScreen.kt)이 같이 씀.
+ * sections = 추천 구역 (불러오는 중이거나 실패했으면 null). 서버가 준 순서대로 구역 제목 아래에 장소 줄을 보여줌.
+ * 한 장소가 여러 구역에 나오면 구역마다 그대로 보여줌 (서버가 그렇게 설계함). categoryNames = 카테고리 코드 → 이름.
  * 장소를 누르면 onPlaceClick에 그 장소의 id를 넘김
  */
 @Composable
 internal fun RecommendedSheet(
-    places: List<RecommendedPlace>?,
+    sections: List<RecommendationSection>?,
     error: String?,
     categoryNames: Map<String, String>,
     myLocation: Location?,
     acceptedIds: List<Long>,
     onPlaceClick: (placeId: Long) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+    // 구역이 많으면 화면보다 길어져서 스크롤함
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         Text(
-            "오늘의 추천 퀘스트",
+            "추천 퀘스트",
             Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
             style = MaterialTheme.typography.headlineMedium,
         )
         when {
             error != null -> Text(error, Modifier.padding(horizontal = 24.dp), color = MaterialTheme.colorScheme.error)
-            places == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-            places.isEmpty() -> Text("추천할 장소가 아직 없어요.", Modifier.padding(horizontal = 24.dp))
-            else -> places.forEach { place ->
-                QuestRow(
-                    name = place.name,
-                    sub = "", // 설명 대신 꼬리표를 보여줌
-                    category = categoryNames[place.category],
-                    hot = place.isHot,
-                    trailing = when {
-                        place.isCompleted -> "인증 완료"
-                        place.placeId in acceptedIds -> "진행 중"
-                        else -> "${place.expectedPoint}점"
-                    },
-                    // 내 위치를 알 때만 거리를 보여줌
-                    trailingSub = myLocation?.let { distanceText(it.distanceTo(LatLng.from(place.lat, place.lng))) },
-                    onClick = { onPlaceClick(place.placeId) },
+            sections == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            sections.all { it.places.isEmpty() } -> Text("추천할 장소가 아직 없어요.", Modifier.padding(horizontal = 24.dp))
+            else -> sections.filter { it.places.isNotEmpty() }.forEach { section ->
+                // 구역 제목(예: "20대 남성 인기", "카페", "뽈뽈 추천")을 작은 머리글로
+                Text(
+                    section.title,
+                    Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 2.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
+                section.places.forEach { place -> RecommendedRow(place, categoryNames, myLocation, acceptedIds, onPlaceClick) }
             }
         }
     }
 }
+
+/** 추천 목록 시트의 장소 한 줄. 설명 대신 꼬리표(배지 + 카테고리 이름)를 붙임 */
+@Composable
+private fun RecommendedRow(
+    place: RecommendedPlace,
+    categoryNames: Map<String, String>,
+    myLocation: Location?,
+    acceptedIds: List<Long>,
+    onPlaceClick: (placeId: Long) -> Unit,
+) = QuestRow(
+    name = place.name,
+    sub = "", // 설명 대신 꼬리표를 보여줌
+    tags = questTags(place.badges, place.isHot, categoryNames[place.category]),
+    trailing = when {
+        place.isCompleted -> "인증 완료"
+        place.placeId in acceptedIds -> "진행 중"
+        else -> "${place.expectedPoint}점"
+    },
+    // 내 위치를 알 때만 거리를 보여줌
+    trailingSub = myLocation?.let { distanceText(it.distanceTo(LatLng.from(place.lat, place.lng))) },
+    onClick = { onPlaceClick(place.placeId) },
+)
 
 /** 진행 중인 퀘스트 하나의 지금 상태. distance = 내 위치에서의 거리(m, 모르면 null), arrived = 인증 반경 안인지 */
 internal data class QuestProgress(val quest: AcceptedQuest, val distance: Float?, val arrived: Boolean)
@@ -1095,18 +1134,66 @@ internal fun photoButtonText(done: CompletionResponse?, uploading: Boolean): Str
     else -> "사진 올리기"
 }
 
+/** 꼬리표 색 종류. 뽈뽈 추천 = tertiary(노랑), 인기 = secondary, 카테고리 = primary (장소 시트의 분류 칩과 같은 색) */
+internal enum class TagKind { CURATED, POPULAR, CATEGORY }
+
+/** 퀘스트 줄·장소 시트에 붙이는 꼬리표 하나 */
+internal data class RowTag(val text: String, val kind: TagKind)
+
+/** 뽈뽈 추천 꼬리표 글자. 배지를 안 주는 옛 서버 응답(isHot만 있음)일 때 씀 */
+private const val HOT_LABEL = "뽈뽈 추천"
+
+/** 추천 근거 배지를 꼬리표로. 관심 카테고리 배지는 카테고리 이름이라 카테고리 색, 모르는 종류는 인기 색 */
+internal fun badgeTag(badge: Badge): RowTag = RowTag(
+    badge.label,
+    when (badge.type) {
+        "CURATED" -> TagKind.CURATED
+        "INTEREST" -> TagKind.CATEGORY
+        else -> TagKind.POPULAR
+    },
+)
+
+/**
+ * 추천 목록 한 줄의 꼬리표: 배지 전부(서버가 준 순서) 뒤에 카테고리 이름.
+ * 배지 label이 카테고리 이름과 같으면(관심 카테고리 배지) 카테고리 꼬리표는 겹치니 뺌. 카테고리 이름을 모르면(null)도 뺌.
+ * 배지를 안 주는 옛 서버면 전처럼 isHot으로 "뽈뽈 추천"을 맨 앞에 붙임
+ */
+internal fun questTags(badges: List<Badge>, isHot: Boolean, categoryName: String?): List<RowTag> {
+    val tags = badges.map(::badgeTag)
+    val hot = if (isHot && tags.none { it.kind == TagKind.CURATED }) listOf(RowTag(HOT_LABEL, TagKind.CURATED)) else emptyList()
+    val category = categoryName?.takeIf { name -> tags.none { it.text == name } }?.let { RowTag(it, TagKind.CATEGORY) }
+    return hot + tags + listOfNotNull(category)
+}
+
+/**
+ * 장소 시트에 분류 칩 옆에 붙일 배지. 분류 칩(카테고리 이름)과 "뽈뽈 추천" 칩은 이미 있어서 겹치는 배지는 뺌.
+ * 근거가 없으면 빈 목록
+ */
+internal fun detailBadgeTags(detail: PlaceDetail): List<RowTag> = detail.badges
+    .filterNot { it.label == detail.categoryName || (detail.isHot && it.type == "CURATED") }
+    .map(::badgeTag)
+
+/** 꼬리표 색. Surface가 글자색을 바탕색에 맞춰 줌 */
+@Composable
+private fun TagKind.color(): ComposeColor = when (this) {
+    TagKind.CURATED -> MaterialTheme.colorScheme.tertiaryContainer
+    TagKind.POPULAR -> MaterialTheme.colorScheme.secondaryContainer
+    TagKind.CATEGORY -> MaterialTheme.colorScheme.primaryContainer
+}
+
 /**
  * 퀘스트 한 줄: 동그라미 | 이름 + 꼬리표 + 설명 | 오른쪽 값(+ 작은 글자)이나 버튼. 추천 목록과 홈 화면(HomeScreen.kt)이 같이 씀.
- * 꼬리표는 추천 장소에만 붙임: hot = "뽈뽈 추천", category = 카테고리 이름(예: "카페"). 설명(sub)이 비어 있으면 그 줄은 안 그림
+ * 꼬리표(tags)는 추천 장소에만 붙임(예: "20대 남성 인기", "뽈뽈 추천", "카페"). 많으면 다음 줄로 넘어감.
+ * 설명(sub)이 비어 있으면 그 줄은 안 그림
  */
+@OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
 internal fun QuestRow(
     name: String,
     sub: String,
     trailing: String,
     onClick: () -> Unit,
-    category: String? = null,
-    hot: Boolean = false,
+    tags: List<RowTag> = emptyList(),
     trailingSub: String? = null,
     done: Boolean = false, // 오늘 인증한 곳이면 발바닥 대신 체크
     horizontalPadding: Dp = 24.dp,
@@ -1135,10 +1222,13 @@ internal fun QuestRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (hot || category != null) {
-                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (hot) QuestTag("뽈뽈 추천", MaterialTheme.colorScheme.tertiaryContainer)
-                    category?.let { QuestTag(it, MaterialTheme.colorScheme.primaryContainer) }
+            if (tags.isNotEmpty()) {
+                FlowRow(
+                    Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    tags.forEach { QuestTag(it.text, it.kind.color()) }
                 }
             }
             if (sub.isNotEmpty()) Text(
@@ -1228,29 +1318,67 @@ internal fun Context.granted(permission: String) =
 
 private fun Location.toLatLng(): LatLng = LatLng.from(latitude, longitude)
 
+/** 내 위치를 이 시간 안에 못 받으면 "찾지 못했어요"로 봄 */
+private const val LOCATION_TIMEOUT_MS = 10_000L
+
 /**
- * 화면이 보이는 동안 5초마다 받는 내 위치. 정확한 위치 권한이 없으면 null (여기서는 권한을 요청하지 않음).
- * 홈 화면이 진행 중인 퀘스트에 도착했는지 볼 때 씀. 지도 화면은 권한 안내까지 해야 해서 따로 받음 (MapScreen)
+ * 홈 화면이 받는 내 위치와 위치 권한·기기 위치 상태.
+ *   coarse/fine = 대략적인 위치 이상 / 정확한 위치 허용, gpsOn = 기기 위치(GPS)가 켜져 있음
+ *   location = 마지막으로 받은 내 위치. 새 위치를 받기 전에는 기기가 기억하는 마지막 위치(fresh = false). 모르면 null
+ *   timedOut = 권한이 있는데 LOCATION_TIMEOUT_MS 안에 위치를 하나도 못 받음
+ */
+internal data class MyLocationState(
+    val coarse: Boolean = false,
+    val fine: Boolean = false,
+    val gpsOn: Boolean = true,
+    val location: Location? = null,
+    val fresh: Boolean = false,
+    val timedOut: Boolean = false,
+) {
+    /** 진행 중인 퀘스트의 도착 판정에 쓰는 위치. 대략적인 위치나 기기가 기억하던 옛 위치로는 도착을 판정하지 않음 */
+    val precise: Location? get() = location?.takeIf { fine && fresh }
+}
+
+/**
+ * 화면이 보이는 동안 5초마다 받는 내 위치 (여기서는 권한을 요청하지 않음). 대략적인 위치만 허용돼도 받음.
+ * 화면이 다시 보일 때마다(resume)와 retryKey가 바뀔 때 권한·기기 위치를 다시 확인하고 처음부터 다시 받음.
+ * 홈 화면이 내 주변 추천과 진행 중인 퀘스트 도착 판정(precise)에 씀. 지도 화면은 권한 안내까지 해야 해서 따로 받음 (MapScreen)
  */
 @SuppressLint("MissingPermission") // 권한이 있을 때만 요청함
 @Composable
-internal fun rememberFineLocation(): Location? {
+internal fun rememberMyLocation(retryKey: Int = 0): MyLocationState {
     val context = LocalContext.current
-    var location by remember { mutableStateOf<Location?>(null) }
-    LifecycleResumeEffect(Unit) {
+    var state by remember { mutableStateOf(MyLocationState()) }
+    LifecycleResumeEffect(retryKey) {
+        val coarse = context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        state = state.copy(
+            coarse = coarse,
+            fine = context.granted(Manifest.permission.ACCESS_FINE_LOCATION),
+            gpsOn = LocationManagerCompat.isLocationEnabled(context.getSystemService(LocationManager::class.java)),
+            timedOut = false,
+        )
         val client = LocationServices.getFusedLocationProviderClient(context)
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
-                location = result.lastLocation
+                result.lastLocation?.let { state = state.copy(location = it, fresh = true, timedOut = false) }
             }
         }
-        if (context.granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+        val handler = Handler(Looper.getMainLooper())
+        if (coarse) {
+            // 새 위치를 받기 전에 기기가 기억하는 마지막 위치부터 씀 (GPS가 꺼져 있거나 실내여도 추천을 바로 보여주게)
+            client.lastLocation.addOnSuccessListener { last ->
+                if (last != null && state.location == null) state = state.copy(location = last, timedOut = false)
+            }
             val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000).build()
             client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            handler.postDelayed({ if (state.location == null) state = state.copy(timedOut = true) }, LOCATION_TIMEOUT_MS)
         }
-        onPauseOrDispose { client.removeLocationUpdates(callback) }
+        onPauseOrDispose {
+            client.removeLocationUpdates(callback)
+            handler.removeCallbacksAndMessages(null)
+        }
     }
-    return location
+    return state
 }
 
 /** 기기가 기억하고 있는 마지막 위치. 새로 재지 않아서 바로 돌아옴. 없으면 null */

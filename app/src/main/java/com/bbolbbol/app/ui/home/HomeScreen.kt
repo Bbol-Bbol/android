@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.home
 
 import android.app.Application
 import android.content.Context
+import android.location.Location
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,16 +15,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,21 +41,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.QuestStore
+import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.map.ArrivalVibration
 import com.bbolbbol.app.ui.map.ArriveButton
-import com.bbolbbol.app.ui.map.JONGNO
 import com.bbolbbol.app.ui.map.PHOTO_BONUS_POINT
 import com.bbolbbol.app.ui.map.QuestRow
 import com.bbolbbol.app.ui.map.RecommendedSheet
+import com.bbolbbol.app.ui.map.RowTag
+import com.bbolbbol.app.ui.map.badgeTag
 import com.bbolbbol.app.ui.map.questProgresses
 import com.bbolbbol.app.ui.map.questStatus
-import com.bbolbbol.app.ui.map.rememberFineLocation
+import com.bbolbbol.app.ui.map.questTags
+import com.bbolbbol.app.ui.map.rememberMyLocation
 import com.bbolbbol.app.ui.mypage.CARD_H_PADDING
 import com.bbolbbol.app.ui.mypage.CARD_V_PADDING
 import com.bbolbbol.app.ui.mypage.CardHeader
-import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.mypage.MyPageCard
 import com.bbolbbol.app.ui.mypage.StatCell
 import com.bbolbbol.app.ui.mypage.fetchCategoryNames
@@ -57,11 +65,17 @@ import com.bbolbbol.app.ui.mypage.formatPoint
 import com.bbolbbol.app.ui.mypage.formatPointGain
 import com.bbolbbol.app.ui.theme.BbolSky
 import com.bbolbbol.app.ui.theme.Celebration
+import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PawMascot
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -78,8 +92,9 @@ import kotlinx.coroutines.launch
 //   3) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore). 있을 때만 보임.
 //      그 장소에 도착해 있으면 [도착 완료]가 생김 → 지도 탭으로 넘어가 도착 인증까지 함
 //   4) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
-//   5) 오늘의 추천 퀘스트: 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳.
-//      제목 줄을 누르면 지도의 [오늘의 추천 퀘스트]와 같은 추천 목록 시트가 올라옴
+//   5) 추천 퀘스트: 내 위치 기준 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳.
+//      제목 줄을 누르면 지도의 [추천 퀘스트]와 같은 추천 목록 시트가 올라옴.
+//      위치 권한이 없으면 추천 대신 지도 탭에서 위치를 허용하라는 안내를 보여줌
 //   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드와 줄, 추천 목록 시트는 마이페이지·지도 화면의 것을 그대로 씀
 //
 // 업적(Achievement.kt)을 새로 달성했으면 폭죽과 함께 축하 창을 띄움
@@ -91,7 +106,7 @@ private const val TODO_COUNT = 3
 /** 서버의 "오늘"과 인증 시각은 한국 시간 기준 */
 private val KST = ZoneId.of("Asia/Seoul")
 
-data class HomeUiState(
+internal data class HomeUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val nickname: String = "",
@@ -103,41 +118,96 @@ data class HomeUiState(
     val quests: List<HomeQuest> = emptyList(),
     val categoryNames: Map<String, String> = emptyMap(), // 카테고리 코드 → 이름 (GET /place-categories). 추천 장소의 꼬리표에 씀
     val achieved: List<String> = emptyList(), // 새로 달성한 업적 문구. 비어 있지 않으면 축하 창을 띄움
+    val locationKnown: Boolean = false, // 추천받을 내 위치를 앎. 모르면 추천 카드에 안내나 불러오는 중을 보여줌
+    val recommendLoading: Boolean = false, // 홈 카드의 추천을 받는 중
     // 추천 목록 시트 (지도 화면의 MapUiState와 같음)
     val showRecommended: Boolean = false,
-    val recommended: List<RecommendedPlace>? = null, // 불러오는 중이거나 실패했으면 null
+    val recommended: List<RecommendationSection>? = null, // 불러오는 중이거나 실패했으면 null
     val recommendedError: String? = null,
 )
 
 /**
- * 사진 보너스 대기, 오늘의 추천 퀘스트의 한 줄.
+ * 사진 보너스 대기, 추천 퀘스트의 한 줄.
  * deadline = 사진 보너스 마감 시각 (사진 보너스 대기 줄에만 있음).
- * category(카테고리 이름), hot(뽈뽈 추천) = 추천 장소 줄에 붙이는 꼬리표
+ * tags = 추천 장소 줄에 붙이는 꼬리표 (homeTags)
  */
-data class HomeQuest(
+internal data class HomeQuest(
     val placeId: Long,
     val name: String,
     val sub: String,
     val trailing: String,
     val done: Boolean,
     val deadline: LocalDateTime? = null,
-    val category: String? = null,
-    val hot: Boolean = false,
+    val tags: List<RowTag> = emptyList(),
 )
+
+/** 위경도 한 점. 홈이 추천을 받은 기준 위치를 기억할 때 씀 (단위 테스트에서도 쓰려고 android Location 대신) */
+internal data class GeoPoint(val lat: Double, val lng: Double)
+
+/** 홈 추천을 받은 곳에서 이만큼(m) 넘게 떨어진 위치가 오면 추천을 다시 받음 */
+internal const val RECOMMEND_REFRESH_M = 500.0
+
+/** 두 점 사이 거리(m). 하버사인 공식 (지구 반지름 6,371km) */
+internal fun distanceMeters(a: GeoPoint, b: GeoPoint): Double {
+    val dLat = Math.toRadians(b.lat - a.lat)
+    val dLng = Math.toRadians(b.lng - a.lng)
+    val h = sin(dLat / 2).pow(2) + cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sin(dLng / 2).pow(2)
+    return 2 * 6_371_000 * asin(sqrt(h))
+}
+
+/**
+ * 새 위치(now)가 오면 홈 추천을 다시 받아야 하는지. 아직 한 번도 안 받았으면(fetchedAt = null) 받고,
+ * 받은 곳에서 RECOMMEND_REFRESH_M 넘게 떨어졌으면 다시 받음. 5초마다 오는 위치로 매번 부르지 않으려고 거리로만 봄
+ */
+internal fun needsRecommendRefresh(fetchedAt: GeoPoint?, now: GeoPoint): Boolean =
+    fetchedAt == null || distanceMeters(fetchedAt, now) > RECOMMEND_REFRESH_M
+
+/** 홈 추천 카드에 추천 대신 보여줄 것 */
+internal enum class RecommendCard {
+    READY, // 내 위치를 알아서 추천을 보여줌
+    NEED_PERMISSION, // 위치 권한이 없음 → 지도에서 허용하라는 안내
+    GPS_OFF, // 권한은 있는데 기기 위치(GPS)가 꺼져 있음 → 켜라는 안내
+    FINDING, // 내 위치를 찾는 중 → 불러오는 중 표시
+    NOT_FOUND, // 시간 안에 내 위치를 못 받음 → 다시 시도 버튼
+}
+
+/**
+ * 추천 카드 상태. locationKnown = 추천받을 내 위치를 앎 (기기가 기억하는 마지막 위치 포함).
+ * 위치를 알면 권한·GPS와 상관없이 추천을 보여줌. 대략적인 위치(coarse)만 허용돼도 추천은 받음
+ */
+internal fun recommendCard(locationKnown: Boolean, coarse: Boolean, gpsOn: Boolean, timedOut: Boolean): RecommendCard = when {
+    locationKnown -> RecommendCard.READY
+    !coarse -> RecommendCard.NEED_PERMISSION
+    !gpsOn -> RecommendCard.GPS_OFF
+    timedOut -> RecommendCard.NOT_FOUND
+    else -> RecommendCard.FINDING
+}
+
+/** 모든 구역의 장소를 구역 순서대로 펼침. 한 장소가 여러 구역에 나오면 처음 나온 것만 남김 */
+internal fun flattenSections(sections: List<RecommendationSection>): List<RecommendedPlace> =
+    sections.flatMap { it.places }.distinctBy { it.placeId }
+
+/**
+ * 홈 추천 줄의 꼬리표 하나: 그 장소의 첫 배지(가장 앞선 추천 근거). 배지가 없으면 카테고리 이름.
+ * 배지를 안 주는 옛 서버면 전처럼 "뽈뽈 추천" + 카테고리 이름 (questTags). 카테고리 이름을 모르면 카테고리 꼬리표는 뺌
+ */
+internal fun homeTags(place: RecommendedPlace, categoryNames: Map<String, String>): List<RowTag> =
+    place.badges.firstOrNull()?.let { listOf(badgeTag(it)) }
+        ?: questTags(emptyList(), place.isHot, categoryNames[place.category])
 
 /**
  * 추천 장소 중 아직 안 한 곳을 먼저, 그 아래에 오늘 인증한 곳. 진행 중인 곳(acceptedIds)은 위 카드에 따로 보여서 뺌.
- * 추천 장소 줄에는 설명 대신 꼬리표를 붙임. 카테고리 이름을 모르면(categoryNames에 없음) 카테고리 꼬리표는 뺌
+ * 추천 장소는 모든 구역을 펼치고 겹치는 장소를 뺀 뒤 앞에서부터 TODO_COUNT개. 줄에는 설명 대신 꼬리표를 붙임
  */
 internal fun homeQuests(
-    recommended: List<RecommendedPlace>,
+    sections: List<RecommendationSection>,
     done: List<CompletionLogItem>,
     acceptedIds: List<Long> = emptyList(),
     categoryNames: Map<String, String> = emptyMap(),
 ): List<HomeQuest> =
-    recommended.filterNot { it.isCompleted || it.placeId in acceptedIds }.take(TODO_COUNT)
+    flattenSections(sections).filterNot { it.isCompleted || it.placeId in acceptedIds }.take(TODO_COUNT)
         .map {
-            HomeQuest(it.placeId, it.name, sub = "", "${it.expectedPoint}점", done = false, category = categoryNames[it.category], hot = it.isHot)
+            HomeQuest(it.placeId, it.name, sub = "", "${it.expectedPoint}점", done = false, tags = homeTags(it, categoryNames))
         } +
         done.map {
             // completedAt 예: 2026-11-29T20:30:12 → "20:30"
@@ -173,23 +243,70 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val seen = app.getSharedPreferences("achievements", Context.MODE_PRIVATE)
 
     private val _ui = MutableStateFlow(HomeUiState())
-    val ui = _ui.asStateFlow()
+    internal val ui = _ui.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var recommendJob: Job? = null // 홈 카드의 추천
+    private var sheetJob: Job? = null // 추천 목록 시트
+
+    // 홈이 마지막으로 받은 내 위치. 모르면 null (위치 권한이 없거나 아직 못 받음)
+    private var myLocation: GeoPoint? = null
+    // 홈 카드의 추천을 마지막으로 받은 기준 위치. 여기서 멀어지면 다시 받음 (needsRecommendRefresh)
+    private var recommendedAt: GeoPoint? = null
+
+    // 추천 카드를 다시 만들 때 쓰는, 마지막으로 받은 추천 구역과 오늘 인증 기록. 못 받았으면 null
+    private var sections: List<RecommendationSection>? = null
+    private var doneToday: List<CompletionLogItem>? = null
+
+    /** 추천 카드의 줄. 오늘 인증 기록을 아직 못 받았으면 보던 줄을 그대로 둠. 추천을 못 받았으면 인증한 곳만 */
+    private fun questsFor(s: HomeUiState, categoryNames: Map<String, String> = s.categoryNames): List<HomeQuest> {
+        val done = doneToday ?: return s.quests
+        return homeQuests(sections.orEmpty(), done, QuestStore.accepted.value.map { it.placeId }, categoryNames)
+    }
+
+    /**
+     * 홈이 받는 내 위치가 바뀔 때마다 부름 (처음에는 기기가 기억하는 마지막 위치, 그 뒤로는 화면이 보이는 동안 5초마다).
+     * 처음 알게 됐을 때와 추천을 받은 곳에서 RECOMMEND_REFRESH_M 넘게 떨어졌을 때만 추천을 다시 받음.
+     * 그 밖에는 기준 위치만 바꿔 둠 (홈 탭에 다시 들어오면 refresh가 그 위치로 받음)
+     */
+    fun locationUpdated(location: Location) {
+        val now = GeoPoint(location.latitude, location.longitude)
+        myLocation = now
+        if (needsRecommendRefresh(recommendedAt, now)) loadHomeRecommended()
+    }
+
+    /** 홈 카드에 보여줄 추천을 내 위치 기준으로 받음. 내 위치를 모르면 받지 않음 (카드에 안내를 보여줌) */
+    private fun loadHomeRecommended() {
+        val from = myLocation ?: return
+        recommendedAt = from
+        recommendJob?.cancel()
+        _ui.update { it.copy(locationKnown = true, recommendLoading = true) }
+        recommendJob = viewModelScope.launch {
+            val result = apiCall { Network.api.recommendedPlaces(from.lat, from.lng) }
+            result.onSuccess { sections = it.sections }
+            _ui.update { s ->
+                s.copy(
+                    recommendLoading = false,
+                    error = s.error ?: result.exceptionOrNull()?.message,
+                    // 실패하면 전에 받은 추천을 그대로 둠
+                    quests = questsFor(s),
+                )
+            }
+        }
+    }
 
     /** 홈 탭에 들어올 때마다 부름. 서로 상관없는 요청이라 동시에 보냄 (MyPageScreen.kt와 같은 방식) */
     fun refresh() {
         refreshJob?.cancel()
         _ui.update { it.copy(loading = true, error = null) }
+        // 추천은 내 위치를 알 때만 따로 받음. 모르면 위치를 처음 받을 때 받음 (locationUpdated)
+        loadHomeRecommended()
         refreshJob = viewModelScope.launch {
             val today = LocalDate.now(KST).toString()
             val meCall = async { apiCall { Network.api.me() } }
             val pointCall = async { apiCall { Network.api.pointSummary() } }
             val streakCall = async { apiCall { Network.api.streakRanking() } }
             val doneCall = async { apiCall { Network.api.myCompletions(from = today, to = today) } }
-            // ponytail: 홈은 위치 권한을 다루지 않아서 종로 가운데 기준으로 추천받음.
-            // 내 위치 기준이 필요해지면 지도 화면처럼 위치를 받아서 넘기기
-            val recommendedCall = async { apiCall { Network.api.recommendedPlaces(JONGNO.latitude, JONGNO.longitude) } }
             val rankCall = async { apiCall { Network.api.userRanking("WEEK") } } // 화면에는 안 보이고 업적에만 씀
             val categoryCall = async { fetchCategoryNames() } // 실패하면 카테고리 꼬리표만 안 보임
 
@@ -197,7 +314,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val point = pointCall.await()
             val streak = streakCall.await()
             val done = doneCall.await()
-            val recommended = recommendedCall.await()
 
             // 사진 보너스는 첫 방문만 받는데 일지에는 첫 방문인지가 없음. 그래서 마감 전인 인증만 장소 상세를 받아
             // "받은 점수 == 장소 점수(전액)"이면 첫 방문으로 봄 (재방문은 절반만 받음)
@@ -229,10 +345,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             val categoryNames = categoryCall.await().getOrNull()
+            done.onSuccess { doneToday = it.completions }
             _ui.update { s ->
                 s.copy(
                     loading = false,
-                    error = listOf(me, point, streak, done, recommended).firstNotNullOfOrNull { it.exceptionOrNull() }?.message,
+                    // 추천을 받다 실패한 문구(loadHomeRecommended)가 먼저 와 있으면 그대로 둠
+                    error = listOf(me, point, streak, done).firstNotNullOfOrNull { it.exceptionOrNull() }?.message ?: s.error,
                     // 받기에 성공한 값만 바꾸고, 실패한 칸은 전에 보던 값을 그대로 둠
                     nickname = me.getOrNull()?.nickname ?: s.nickname,
                     doneCount = done.getOrNull()?.completions?.size ?: s.doneCount,
@@ -240,14 +358,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     // me가 null이면 지금 이어지는 연속 참여가 없는 것 → 0일
                     streakDays = streak.getOrNull()?.let { it.me?.streakDays ?: 0 } ?: s.streakDays,
                     photoBonus = photoBonus ?: s.photoBonus,
-                    quests = if (recommended.isSuccess && done.isSuccess) {
-                        homeQuests(
-                            recommended.getOrThrow().places,
-                            done.getOrThrow().completions,
-                            QuestStore.accepted.value.map { it.placeId },
-                            categoryNames ?: s.categoryNames,
-                        )
-                    } else s.quests,
+                    quests = questsFor(s, categoryNames ?: s.categoryNames),
                     categoryNames = categoryNames ?: s.categoryNames,
                     achieved = s.achieved + achieved,
                 )
@@ -255,12 +366,17 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 카드의 "오늘의 추천 퀘스트" 줄을 누르면 부름. 지도 화면(MapViewModel.loadRecommended)과 같음 */
-    fun loadRecommended(lat: Double, lng: Double) {
+    /**
+     * 카드의 "추천 퀘스트" 줄을 누르면 부름. 지도 화면(MapViewModel.loadRecommended)과 같고, 기준은 내 위치.
+     * 내 위치를 모르면 아무것도 안 함 (그때는 카드에 [전체 보기]가 없고 안내를 보여줌)
+     */
+    fun loadRecommended() {
+        val from = myLocation ?: return
+        sheetJob?.cancel() // 먼저 보낸 요청이 늦게 도착해서 새 결과를 덮어쓰지 않게
         _ui.update { it.copy(showRecommended = true, recommended = null, recommendedError = null) }
-        viewModelScope.launch {
-            apiCall { Network.api.recommendedPlaces(lat, lng) }
-                .onSuccess { data -> _ui.update { it.copy(recommended = data.places) } }
+        sheetJob = viewModelScope.launch {
+            apiCall { Network.api.recommendedPlaces(from.lat, from.lng) }
+                .onSuccess { data -> _ui.update { it.copy(recommended = data.sections) } }
                 .onFailure { e -> _ui.update { it.copy(recommendedError = e.message) } }
         }
     }
@@ -286,18 +402,18 @@ fun HomeScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val accepted by QuestStore.accepted.collectAsStateWithLifecycle()
-    // 진행 중인 퀘스트에 도착했는지 보려고 내 위치를 받음. 위치 권한은 지도 탭에서만 요청하고, 없으면 거리 없이 보여줌
-    val myLocation = rememberFineLocation()
-    val quests = questProgresses(accepted, myLocation)
+    // 내 주변 추천을 받고, 진행 중인 퀘스트에 도착했는지 보려고 내 위치를 받음. 위치 권한은 지도 탭에서만 요청함.
+    // 추천은 대략적인 위치만 허용돼도 받지만, 도착 판정은 정확한 위치(precise)로만 함. 위치를 모르면 거리 없이 보여줌
+    var locationRetry by remember { mutableIntStateOf(0) } // [다시 시도]를 누르면 올려서 위치를 처음부터 다시 받음
+    val myLocation = rememberMyLocation(locationRetry)
+    val quests = questProgresses(accepted, myLocation.precise)
     ArrivalVibration(quests) // 도착하면 진동
-    // 추천 목록 시트를 엶. 지도의 [오늘의 추천 퀘스트]처럼 내 위치를 아직 모르면 경복궁에서 가까운 순으로 받음
-    val openRecommended = {
-        vm.loadRecommended(myLocation?.latitude ?: JONGNO.latitude, myLocation?.longitude ?: JONGNO.longitude)
-    }
     val scope = rememberCoroutineScope() // 추천 목록 시트에서 장소를 누를 때 씀 (아래)
 
-    // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨)
+    // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨). 추천은 그때 알고 있는 내 위치로 받음
     LaunchedEffect(Unit) { vm.refresh() }
+    // 위치가 올 때마다 알려줌. 추천은 처음 알게 됐을 때와 멀리(500m 넘게) 이동했을 때만 다시 받음 (locationUpdated)
+    LaunchedEffect(myLocation.location) { myLocation.location?.let(vm::locationUpdated) }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -372,15 +488,30 @@ fun HomeScreen(
                 }
             }
 
-            // 5) 오늘의 추천 퀘스트. 제목 줄 어디를 눌러도 추천 목록 시트가 올라옴
+            // 5) 추천 퀘스트. 제목 줄 어디를 눌러도 추천 목록 시트가 올라옴.
+            // 내 위치를 모르면 추천을 받을 기준이 없어서 [전체 보기] 대신 그 이유에 맞는 안내를 보여줌
+            val card = recommendCard(ui.locationKnown, myLocation.coarse, myLocation.gpsOn, myLocation.timedOut)
             MyPageCard {
                 Column(Modifier.padding(bottom = 6.dp)) {
-                    Box(Modifier.clickable(onClick = openRecommended)) {
-                        CardHeader(title = "오늘의 추천 퀘스트", action = "전체 보기", onAction = openRecommended)
+                    if (card == RecommendCard.READY) {
+                        Box(Modifier.clickable(onClick = vm::loadRecommended)) {
+                            CardHeader(title = "추천 퀘스트", action = "전체 보기", onAction = vm::loadRecommended)
+                        }
+                    } else {
+                        CardHeader(title = "추천 퀘스트")
+                    }
+                    when (card) {
+                        RecommendCard.READY -> Unit
+                        // 권한 요청은 지도 탭이 하므로 지도 탭으로 보냄
+                        RecommendCard.NEED_PERMISSION -> LocationGuide("위치를 허용하면 내 주변 추천 퀘스트를 보여줘요", "지도에서 허용", onOpenMap)
+                        // 알림창에서 위치를 켜면 화면이 다시 보이지 않을 수 있어서(resume 안 됨) 다시 확인하는 버튼을 둠
+                        RecommendCard.GPS_OFF -> LocationGuide("휴대폰 위치(GPS)를 켜면 내 주변 추천을 보여줘요", "다시 확인") { locationRetry++ }
+                        RecommendCard.NOT_FOUND -> LocationGuide("내 위치를 찾지 못했어요", "다시 시도") { locationRetry++ }
+                        RecommendCard.FINDING -> FindingLocation()
                     }
                     ui.quests.forEach { HomeQuestRow(it, onPlaceClick) }
-                    // 불러오는 중에는 안내 문구를 숨김 (잠깐 깜빡이지 않게)
-                    if (ui.quests.isEmpty() && !ui.loading && ui.error == null) {
+                    // 불러오는 중이거나 내 위치를 모를 때는 안내 문구를 숨김 (잠깐 깜빡이지 않게)
+                    if (ui.quests.isEmpty() && ui.locationKnown && !ui.loading && !ui.recommendLoading && ui.error == null) {
                         Text(
                             "추천할 장소가 아직 없어요.",
                             Modifier.padding(horizontal = CARD_H_PADDING, vertical = 12.dp),
@@ -396,7 +527,7 @@ fun HomeScreen(
 
     if (ui.showRecommended) {
         ModalBottomSheet(onDismissRequest = vm::closeRecommended) {
-            RecommendedSheet(ui.recommended, ui.recommendedError, ui.categoryNames, myLocation, accepted.map { it.placeId }) { placeId ->
+            RecommendedSheet(ui.recommended, ui.recommendedError, ui.categoryNames, myLocation.location, accepted.map { it.placeId }) { placeId ->
                 scope.launch {
                     vm.closeRecommended()
                     // 시트가 빠진 화면이 한 번 그려진 뒤에 넘어감. 바로 넘어가면 홈이 상태를 더 받지 않아서
@@ -411,14 +542,39 @@ fun HomeScreen(
     if (ui.achieved.isNotEmpty()) Celebration("업적 달성!", ui.achieved, vm::celebrated)
 }
 
+/** 내 위치를 몰라서 추천을 못 보여줄 때 추천 카드에 보여주는 안내 한 줄과 버튼 */
+@Composable
+private fun LocationGuide(message: String, action: String, onAction: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(start = CARD_H_PADDING, end = CARD_H_PADDING - 12.dp, bottom = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(
+        message,
+        Modifier.weight(1f),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    TextButton(onClick = onAction) { Text(action) }
+}
+
+/** 위치 권한이 있고 기기 위치도 켜져 있는데 내 위치를 아직 못 받았을 때 추천 카드에 보여줌 */
+@Composable
+private fun FindingLocation() = Row(
+    Modifier.fillMaxWidth().padding(horizontal = CARD_H_PADDING, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+) {
+    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+    Text("내 위치를 찾고 있어요", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
 @Composable
 private fun HomeQuestRow(quest: HomeQuest, onPlaceClick: (placeId: Long) -> Unit) = QuestRow(
     name = quest.name,
     sub = quest.sub,
     trailing = quest.trailing,
     onClick = { onPlaceClick(quest.placeId) },
-    category = quest.category,
-    hot = quest.hot,
+    tags = quest.tags,
     done = quest.done,
     horizontalPadding = CARD_H_PADDING,
 )
