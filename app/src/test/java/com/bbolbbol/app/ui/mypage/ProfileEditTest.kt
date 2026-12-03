@@ -14,10 +14,11 @@ import com.bbolbbol.app.ui.theme.profileColorOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 마이페이지 "프로필 꾸미기": 색 글자 변환, 실패 문구, 저장 전후 상태 (ProfileEditSheet.kt, Color.kt) */
+/** 마이페이지 "프로필 꾸미기": 색 글자 변환, 실패 문구, 초안(고르는 중)과 [확인] 저장 전후 상태 (ProfileEditSheet.kt, Color.kt) */
 class ProfileEditTest {
 
     // ---------------- 색 글자 ↔ 색 ----------------
@@ -87,51 +88,142 @@ class ProfileEditTest {
         assertEquals("잠시 후 다시 시도해 주세요.", profileErrorMessage(Exception()))
     }
 
-    // ---------------- 저장 전후 상태 ----------------
+    // ---------------- 초안(고르는 중)과 [확인] ----------------
+
+    private val saved = MyPageUiState(profileColor = "#DDF3E2", profileImageUrl = "/files/profiles/old.jpg")
+    private fun photo() = PickedPhoto(byteArrayOf(1, 2, 3), preview = null)
 
     @Test
-    fun colorSaveSuccessKeepsServerValue() {
-        val before = MyPageUiState(profileColor = null)
-        val saving = before.profileSaveStarted().copy(profileColor = "#FFE2CC") // 누르자마자 고른 색을 먼저 보여 줌
+    fun openingSheetStartsDraftFromSavedValues() {
+        val open = saved.copy(profileError = "지난 문구").openProfileDraft()
+        assertEquals(ProfileDraft("#DDF3E2"), open.profileDraft)
+        assertNull(open.profileError)
+        assertFalse(open.canConfirmProfile()) // 아무것도 안 바꿨으면 [확인]을 누를 수 없음
+        // 색을 안 골랐던 사람(null)은 기본색으로 시작하고, 기본색 그대로면 바뀐 것이 아님
+        val fresh = MyPageUiState().openProfileDraft()
+        assertEquals(DEFAULT_PROFILE_COLOR, fresh.profileDraft!!.color)
+        assertNull(fresh.pendingColor())
+    }
+
+    @Test
+    fun pickingColorChangesOnlyDraft() {
+        val picked = saved.openProfileDraft().draftColor("#ffe2cc")
+        assertEquals("#FFE2CC", picked.profileDraft!!.color) // 비교하기 좋게 대문자로
+        assertEquals("#DDF3E2", picked.profileColor) // 저장된 색은 그대로 (마이페이지 동그라미도 그대로)
+        assertEquals("#FFE2CC", picked.pendingColor())
+        assertNull(picked.pendingPhotoChange())
+        assertTrue(picked.canConfirmProfile())
+        // 원래 색으로 다시 고르면 바뀐 것이 없음
+        assertFalse(picked.draftColor("#DDF3E2").canConfirmProfile())
+    }
+
+    @Test
+    fun pickingPhotoStoresItInDraft() {
+        val p = photo()
+        val reading = saved.openProfileDraft().copy(profilePhotoReading = true)
+        assertFalse(reading.draftColor("#FFE2CC").canConfirmProfile()) // 사진을 읽는 중에는 [확인]을 막음
+        val picked = reading.draftPhoto(p)
+        assertFalse(picked.profilePhotoReading)
+        assertEquals("/files/profiles/old.jpg", picked.profileImageUrl) // 아직 안 올림
+        assertSame(p, (picked.pendingPhotoChange() as PhotoChange.Upload).photo)
+        assertTrue(picked.draftHasPhoto())
+        assertTrue(picked.canConfirmProfile())
+    }
+
+    @Test
+    fun removingPhotoMarksSavedPhotoAndDropsNewOne() {
+        // 저장된 사진 지우기 → [확인] 때 DELETE. 미리보기는 색 발바닥
+        val removed = saved.openProfileDraft().draftRemovePhoto()
+        assertEquals("/files/profiles/old.jpg", removed.profileImageUrl) // 아직 안 지움
+        assertNull(removed.draftPhotoUrl())
+        assertFalse(removed.draftHasPhoto()) // [사진 지우기] 버튼이 사라짐
+        assertEquals(PhotoChange.Delete, removed.pendingPhotoChange())
+        assertTrue(removed.canConfirmProfile())
+
+        // 사진이 없던 사람이 새로 고른 사진을 지우면 그냥 버림 → 바뀐 것 없음
+        val noPhoto = MyPageUiState().openProfileDraft().draftPhoto(photo())
+        assertTrue(noPhoto.canConfirmProfile())
+        val dropped = noPhoto.draftRemovePhoto()
+        assertNull(dropped.profileDraft!!.newPhoto)
+        assertFalse(dropped.profileDraft!!.removeSavedPhoto)
+        assertNull(dropped.pendingPhotoChange())
+        assertFalse(dropped.canConfirmProfile())
+
+        // 저장된 사진이 있는데 새 사진을 골랐다가 지우면 새 사진은 버리고 저장된 사진도 지우기로 함 (미리보기 = 색 발바닥)
+        val both = saved.openProfileDraft().draftPhoto(photo()).draftRemovePhoto()
+        assertNull(both.profileDraft!!.newPhoto)
+        assertFalse(both.draftHasPhoto())
+        assertEquals(PhotoChange.Delete, both.pendingPhotoChange())
+
+        // 지우기로 한 뒤 새 사진을 고르면 지우기는 취소되고 새 사진으로 바꿈
+        val replaced = removed.draftPhoto(photo())
+        assertFalse(replaced.profileDraft!!.removeSavedPhoto)
+        assertTrue(replaced.pendingPhotoChange() is PhotoChange.Upload)
+    }
+
+    @Test
+    fun cancelDiscardsDraftButNotWhileSaving() {
+        val edited = saved.openProfileDraft().draftColor("#FFE2CC").draftRemovePhoto()
+        val cancelled = edited.discardProfileDraft()
+        assertNull(cancelled.profileDraft) // 시트가 닫힘
+        assertEquals("#DDF3E2", cancelled.profileColor) // 저장된 값은 그대로
+        assertEquals("/files/profiles/old.jpg", cancelled.profileImageUrl)
+        // 다시 열면 저장된 값부터 다시 시작
+        assertEquals(ProfileDraft("#DDF3E2"), cancelled.openProfileDraft().profileDraft)
+
+        // 저장 중에는 닫지 않고 고르기도 무시함
+        val saving = edited.profileSaveStarted()
+        assertFalse(saving.canConfirmProfile())
+        assertSame(saving, saving.discardProfileDraft())
+        assertSame(saving, saving.draftColor("#E8E3FF"))
+        assertSame(saving, saving.draftRemovePhoto())
+    }
+
+    @Test
+    fun confirmSavesAllAndClosesSheet() {
+        val saving = saved.openProfileDraft().draftPhoto(photo()).draftColor("#FFE2CC").profileSaveStarted()
         assertTrue(saving.profileSaving)
-        val after = saving.colorSaveFinished(previous = null, result = Result.success("#FFE2CC"))
-        assertFalse(after.profileSaving)
-        assertEquals("#FFE2CC", after.profileColor)
-        assertNull(after.profileError)
+        val done = saving.photoSaved("/files/profiles/new.jpg").colorSaved("#FFE2CC").profileSaveDone()
+        assertFalse(done.profileSaving)
+        assertNull(done.profileDraft) // 시트가 닫힘
+        assertEquals("/files/profiles/new.jpg", done.profileImageUrl) // 마이페이지 동그라미에 새 사진
+        assertEquals("#FFE2CC", done.profileColor)
     }
 
     @Test
-    fun colorSaveFailureRevertsToPreviousColor() {
-        val saving = MyPageUiState(profileColor = "#DDF3E2").profileSaveStarted().copy(profileColor = "#FFE2CC")
-        val after = saving.colorSaveFinished(previous = "#DDF3E2", result = Result.failure(ApiException("NETWORK", "인터넷 연결을 확인해 주세요.")))
-        assertFalse(after.profileSaving)
-        assertEquals("#DDF3E2", after.profileColor)
-        assertEquals("인터넷 연결을 확인해 주세요.", after.profileError)
+    fun partialFailureKeepsSavedPartAndRetriesOnlyTheRest() {
+        // 사진은 올라갔고 색 저장이 실패함
+        val failed = saved.openProfileDraft().draftPhoto(photo()).draftColor("#FFE2CC").profileSaveStarted()
+            .photoSaved("/files/profiles/new.jpg")
+            .profileSaveFailed(ApiException("NETWORK", "인터넷 연결을 확인해 주세요."))
+        assertFalse(failed.profileSaving)
+        assertEquals("인터넷 연결을 확인해 주세요.", failed.profileError) // 시트 안에 실패 문구
+        assertEquals("/files/profiles/new.jpg", failed.profileImageUrl) // 성공한 사진은 저장된 값
+        assertEquals("#DDF3E2", failed.profileColor) // 실패한 색은 저장 안 됨
+        // 시트는 열려 있고 초안에는 고른 색이 남아 있어서 [확인]은 색만 다시 저장함
+        assertEquals("#FFE2CC", failed.profileDraft!!.color)
+        assertNull(failed.pendingPhotoChange())
+        assertEquals("#FFE2CC", failed.pendingColor())
+        assertTrue(failed.canConfirmProfile())
     }
 
     @Test
-    fun imageUploadAndDeleteUpdateUrl() {
-        val start = MyPageUiState(profileImageUrl = "/files/profiles/old.jpg", profileError = "전에 난 에러").profileSaveStarted()
-        assertNull(start.profileError) // 저장을 시작하면 지난 문구는 지움
-
-        val uploaded = start.imageSaveFinished(Result.success("/files/profiles/new.jpg"), "프로필 사진을 바꿨어요.")
-        assertEquals("/files/profiles/new.jpg", uploaded.profileImageUrl)
-        assertEquals("프로필 사진을 바꿨어요.", uploaded.profileNotice)
-        assertFalse(uploaded.profileSaving)
-
-        val deleted = uploaded.profileSaveStarted().imageSaveFinished(Result.success(null), "프로필 사진을 지웠어요.")
-        assertNull(deleted.profileImageUrl) // 지우면 색 발바닥으로 돌아감
-        assertEquals("프로필 사진을 지웠어요.", deleted.profileNotice)
+    fun photoFailureKeepsOldPhotoAndShowsMessage() {
+        val failed = saved.openProfileDraft().draftPhoto(photo()).profileSaveStarted()
+            .profileSaveFailed(ApiException("FILE413", "파일 용량은 10MB를 넘을 수 없습니다."))
+        assertEquals("/files/profiles/old.jpg", failed.profileImageUrl)
+        assertEquals("사진 용량이 너무 커요.", failed.profileError)
+        assertTrue(failed.pendingPhotoChange() is PhotoChange.Upload) // 다시 [확인]하면 같은 사진을 다시 올림
+        assertTrue(failed.canConfirmProfile())
+        // 다시 [확인]을 누르면 지난 실패 문구는 지움
+        assertNull(failed.profileSaveStarted().profileError)
     }
 
     @Test
-    fun imageFailureKeepsOldPhoto() {
-        val after = MyPageUiState(profileImageUrl = "/files/profiles/old.jpg").profileSaveStarted()
-            .imageSaveFinished(Result.failure(ApiException("FILE413", "파일 용량은 10MB를 넘을 수 없습니다.")), "프로필 사진을 바꿨어요.")
-        assertEquals("/files/profiles/old.jpg", after.profileImageUrl)
-        assertEquals("사진 용량이 너무 커요.", after.profileError)
-        assertNull(after.profileNotice)
-        assertFalse(after.profileSaving)
+    fun deleteSuccessReturnsToColorPaw() {
+        val done = saved.openProfileDraft().draftRemovePhoto().profileSaveStarted().photoSaved(null).profileSaveDone()
+        assertNull(done.profileImageUrl)
+        assertEquals("#DDF3E2", done.profileColor) // 바탕색은 그대로
     }
 
     // ---------------- GET /users/me 응답 ----------------
