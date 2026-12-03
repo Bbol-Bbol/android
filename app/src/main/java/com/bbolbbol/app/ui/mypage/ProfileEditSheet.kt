@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -73,10 +74,15 @@ import java.io.ByteArrayOutputStream
 //   │ 바탕색                        │
 //   │  ●  ●  ●  ●                  │  ← 고른 색은 보라(primary) 테두리 + 체크
 //   │  ●  ●  ●  ●                  │
-//   │ [앨범에서 사진 고르기] [사진 지우기] │  ← 사진 지우기는 사진이 있을 때만
-//   │ (저장 중 / 실패 / 성공 한 줄)    │
+//   │ [앨범에서 사진 고르기] [사진 지우기] │  ← 사진 지우기는 미리보기에 사진이 있을 때만
+//   │ (저장 중 / 사진 읽는 중 / 실패 한 줄) │
+//   │ [취소]           [확인]        │
 //   └──────────────────────────────┘
-// 고르는 즉시 저장함 (저장 버튼 없음). 실제 저장은 MyPageViewModel(MyPageScreen.kt)이 함.
+// 색이나 사진을 골라도 바로 저장하지 않음: 시트를 열 때 저장된 값으로 "초안"(ProfileDraft)을 만들고,
+// 고르면 초안과 미리보기만 바뀜. [확인]을 누르면 바뀐 것만 사진 → 색 순서로 저장하고 시트를 닫음.
+// [취소]·끌어내림·바깥 누름은 초안을 버림. 저장 중에는 시트를 닫을 수 없음.
+// 중간에 실패하면 시트는 열어 둔 채 실패 문구, 성공한 것은 저장된 값에 들어가고 [확인]은 남은 것만 다시 저장.
+// 실제 저장은 MyPageViewModel(MyPageScreen.kt)의 confirmProfile이 함.
 //
 // 쓰는 API (ApiService.kt):
 //   PATCH  /users/me/profile        {"profileColor":"#DCEAFF"}  바탕색
@@ -106,7 +112,7 @@ private val SWATCH_SIZE = 48.dp
 /** 바텀시트 맨 위 미리보기 동그라미 지름 */
 private val PREVIEW_SIZE = 80.dp
 
-// ---------------- 실패 문구, 상태 바꾸기 (순수 함수라 단위 테스트함: ProfileEditTest) ----------------
+// ---------------- 실패 문구, 고르는 중인 값(초안), 상태 바꾸기 (순수 함수라 단위 테스트함: ProfileEditTest) ----------------
 
 /**
  * 프로필 저장 실패 → 화면 문구. 사진 관련 에러 코드만 우리 말로 바꾸고 나머지는 apiCall 문구 그대로
@@ -123,29 +129,114 @@ internal fun profileErrorMessage(e: Throwable): String = when ((e as? ApiExcepti
     else -> e.message ?: "잠시 후 다시 시도해 주세요."
 }
 
-/** 저장을 시작함: 버튼을 막고 이전 알림·에러를 지움 */
-internal fun MyPageUiState.profileSaveStarted(): MyPageUiState =
-    copy(profileSaving = true, profileError = null, profileNotice = null)
+/**
+ * 앨범에서 새로 고른 사진 (아직 안 올림).
+ *   jpeg   : [확인]을 누르면 올릴 내용 (긴 변 1024px로 줄인 JPEG, toProfileJpeg)
+ *   preview: 미리보기 그림 (jpeg를 읽은 것). 단위 테스트에서는 null
+ * 같은 사진인지는 내용이 아니라 "같은 객체인지"로 봄 (고를 때마다 새로 만듦)
+ */
+class PickedPhoto(val jpeg: ByteArray, val preview: Bitmap?)
 
 /**
- * 바탕색 저장이 끝남. 고른 색은 누르자마자(저장 전에) 먼저 보여 줬으므로
- *   성공: 서버가 저장한 값(대문자)으로 맞춤
- *   실패: 누르기 전 색(previous)으로 되돌리고 실패 문구
+ * 바텀시트에서 고르고 있는 값(초안). 시트를 열 때 지금 저장된 값으로 시작하고, [확인]을 누르기 전에는 서버에 아무것도 보내지 않음.
+ *   color           : 고른 바탕색 ("#DCEAFF" 대문자)
+ *   newPhoto        : 새로 고른 사진. 없으면 null
+ *   removeSavedPhoto: 저장된 사진을 지우기로 함 ([사진 지우기])
+ * 저장된 값은 MyPageUiState.profileColor / profileImageUrl 그대로 → 둘을 비교해서 바뀐 것만 저장함
  */
-internal fun MyPageUiState.colorSaveFinished(previous: String?, result: Result<String>): MyPageUiState = result.fold(
-    onSuccess = { saved -> copy(profileSaving = false, profileColor = saved) },
-    onFailure = { e -> copy(profileSaving = false, profileColor = previous, profileError = profileErrorMessage(e)) },
+data class ProfileDraft(
+    val color: String,
+    val newPhoto: PickedPhoto? = null,
+    val removeSavedPhoto: Boolean = false,
 )
 
+/** [확인]에서 할 사진 저장: 새 사진 올리기(POST) 또는 저장된 사진 지우기(DELETE) */
+internal sealed interface PhotoChange {
+    class Upload(val photo: PickedPhoto) : PhotoChange
+    data object Delete : PhotoChange
+}
+
+/** 시트를 엶: 지금 저장된 값으로 초안을 시작하고 지난번 문구는 지움 */
+internal fun MyPageUiState.openProfileDraft(): MyPageUiState =
+    copy(profileDraft = ProfileDraft(normalizeProfileColor(profileColor)), profileError = null, profilePhotoReading = false)
+
+/** [취소], 끌어내림, 바깥 누름: 초안을 버리고 닫음 (저장된 값은 그대로). 저장 중에는 닫지 않음 */
+internal fun MyPageUiState.discardProfileDraft(): MyPageUiState =
+    if (profileSaving) this else copy(profileDraft = null, profileError = null, profilePhotoReading = false)
+
+/** 색 동그라미를 누름: 초안의 색만 바꿈 (저장 안 함). 저장 중이면 무시 */
+internal fun MyPageUiState.draftColor(code: String): MyPageUiState {
+    val d = profileDraft ?: return this
+    if (profileSaving) return this
+    return copy(profileDraft = d.copy(color = normalizeProfileColor(code)), profileError = null)
+}
+
+/** 앨범에서 고른 사진을 다 읽음: 초안에 넣음 (올리지 않음). 새 사진이 저장된 사진을 바꾸므로 "지우기"는 취소 */
+internal fun MyPageUiState.draftPhoto(photo: PickedPhoto): MyPageUiState {
+    val d = profileDraft ?: return this
+    return copy(profileDraft = d.copy(newPhoto = photo, removeSavedPhoto = false), profilePhotoReading = false, profileError = null)
+}
+
 /**
- * 사진 올리기·지우기가 끝남.
- *   성공: 새 사진 주소(지우기면 null)로 바꾸고 짧은 안내(successNotice)
- *   실패: 사진은 그대로 두고 실패 문구
+ * [사진 지우기]: 미리보기를 색 발바닥으로 돌림 (지우지 않음).
+ * 새로 고른 사진은 그냥 버리고, 저장된 사진이 있으면 [확인] 때 지우도록 표시함
  */
-internal fun MyPageUiState.imageSaveFinished(result: Result<String?>, successNotice: String): MyPageUiState = result.fold(
-    onSuccess = { url -> copy(profileSaving = false, profileImageUrl = url, profileNotice = successNotice) },
-    onFailure = { e -> copy(profileSaving = false, profileError = profileErrorMessage(e)) },
-)
+internal fun MyPageUiState.draftRemovePhoto(): MyPageUiState {
+    val d = profileDraft ?: return this
+    if (profileSaving) return this
+    return copy(profileDraft = d.copy(newPhoto = null, removeSavedPhoto = profileImageUrl != null), profileError = null)
+}
+
+/** 초안 기준으로 보이는 저장된 사진 주소. 지우기로 했으면 null */
+internal fun MyPageUiState.draftPhotoUrl(): String? {
+    val d = profileDraft ?: return profileImageUrl
+    return if (d.removeSavedPhoto) null else profileImageUrl
+}
+
+/** 초안에 사진이 있는지 (새로 고른 사진 또는 지우지 않은 저장된 사진) → [사진 지우기]를 보여줌 */
+internal fun MyPageUiState.draftHasPhoto(): Boolean = profileDraft?.newPhoto != null || draftPhotoUrl() != null
+
+/** [확인]에서 할 사진 저장. 없으면 null */
+internal fun MyPageUiState.pendingPhotoChange(): PhotoChange? {
+    val d = profileDraft ?: return null
+    return when {
+        d.newPhoto != null -> PhotoChange.Upload(d.newPhoto)
+        d.removeSavedPhoto && profileImageUrl != null -> PhotoChange.Delete
+        else -> null
+    }
+}
+
+/** [확인]에서 저장할 색. 저장된 색과 같으면 null (안 골랐던 사람의 null과 기본색 "#DCEAFF"는 같은 색으로 봄) */
+internal fun MyPageUiState.pendingColor(): String? {
+    val d = profileDraft ?: return null
+    return if (d.color != normalizeProfileColor(profileColor)) d.color else null
+}
+
+/** [확인]을 누를 수 있는지: 저장된 값과 다른 것이 있고, 저장 중이나 사진 읽는 중이 아님 */
+internal fun MyPageUiState.canConfirmProfile(): Boolean =
+    !profileSaving && !profilePhotoReading && (pendingPhotoChange() != null || pendingColor() != null)
+
+/** [확인]을 누름: 버튼을 막고 지난 문구를 지움 */
+internal fun MyPageUiState.profileSaveStarted(): MyPageUiState = copy(profileSaving = true, profileError = null)
+
+/** 사진 저장 성공: 저장된 사진을 새 주소(지웠으면 null)로 바꾸고, 초안의 사진 변경은 끝난 것으로 지움 */
+internal fun MyPageUiState.photoSaved(url: String?): MyPageUiState =
+    copy(profileImageUrl = url, profileDraft = profileDraft?.copy(newPhoto = null, removeSavedPhoto = false))
+
+/** 색 저장 성공: 저장된 색을 서버 값(대문자)으로 바꾸고 초안도 같게 맞춤 */
+internal fun MyPageUiState.colorSaved(saved: String): MyPageUiState =
+    copy(profileColor = saved, profileDraft = profileDraft?.copy(color = normalizeProfileColor(saved)))
+
+/**
+ * 저장 중 한 단계가 실패함: 시트는 열어 두고 실패 문구.
+ * 앞 단계에서 성공한 것은 이미 저장된 값에 들어가 있어서, 다시 [확인]을 누르면 남은 것만 저장함
+ */
+internal fun MyPageUiState.profileSaveFailed(e: Throwable): MyPageUiState =
+    copy(profileSaving = false, profileError = profileErrorMessage(e))
+
+/** 모두 저장함: 시트를 닫음 (마이페이지 동그라미에 저장된 값이 보임) */
+internal fun MyPageUiState.profileSaveDone(): MyPageUiState =
+    copy(profileSaving = false, profileDraft = null, profileError = null)
 
 // ---------------- 아바타 ----------------
 
@@ -171,12 +262,33 @@ internal fun ProfileAvatar(colorCode: String?, imageUrl: String?, size: Dp, modi
     if (loaded == null) {
         PawAvatar(color, size, modifier)
     } else {
-        Image(
-            bitmap = loaded.asImageBitmap(),
-            contentDescription = "프로필 사진",
-            contentScale = ContentScale.Crop, // 가운데를 기준으로 동그라미를 꽉 채움
-            modifier = modifier.size(size).clip(CircleShape).background(color, CircleShape),
-        )
+        CirclePhoto(loaded, color, size, modifier)
+    }
+}
+
+/** 그림을 동그랗게 잘라 그림. 서버에서 받은 사진(ProfileAvatar)과 아직 안 올린 미리보기(DraftProfileAvatar)가 같이 씀 */
+@Composable
+private fun CirclePhoto(bitmap: Bitmap, color: Color, size: Dp, modifier: Modifier = Modifier) {
+    Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = "프로필 사진",
+        contentScale = ContentScale.Crop, // 가운데를 기준으로 동그라미를 꽉 채움
+        modifier = modifier.size(size).clip(CircleShape).background(color, CircleShape),
+    )
+}
+
+/**
+ * 바텀시트 미리보기 동그라미: 초안(ui.profileDraft) 그대로 그림.
+ * 새로 고른 사진이 있으면 그 사진(휴대폰에서 읽은 그림), 아니면 초안의 색 + 지우지 않은 저장된 사진
+ */
+@Composable
+private fun DraftProfileAvatar(ui: MyPageUiState, size: Dp, modifier: Modifier = Modifier) {
+    val d = ui.profileDraft
+    val preview = d?.newPhoto?.preview
+    if (preview != null) {
+        CirclePhoto(preview, profileColorOf(d.color), size, modifier)
+    } else {
+        ProfileAvatar(d?.color ?: ui.profileColor, ui.draftPhotoUrl(), size, modifier)
     }
 }
 
@@ -234,20 +346,26 @@ internal fun EditableProfileAvatar(colorCode: String?, imageUrl: String?, size: 
 /**
  * "프로필 꾸미기" 바텀시트 안쪽. 바텀시트 자체(ModalBottomSheet)는 MyPageScreen.kt에서 띄움.
  * 안쪽 여백은 하루 바텀시트(MyPageDayActivitySheet.kt)와 같게 좌우 24dp, 아래 16dp.
- *   onPickColor : 색 동그라미를 누름 ("#DCEAFF" 같은 글자)
- *   onPickPhoto : [앨범에서 사진 고르기] → 사진 선택기
- *   onDeletePhoto: [사진 지우기]
- * 저장 중(ui.profileSaving)에는 모든 버튼을 막음
+ * 색·사진을 골라도 미리보기(초안)만 바뀌고, [확인]을 눌러야 저장함:
+ *   onPickColor  : 색 동그라미를 누름 ("#DCEAFF" 같은 글자) → 초안의 색
+ *   onPickPhoto  : [앨범에서 사진 고르기] → 사진 선택기 → 초안의 사진
+ *   onRemovePhoto: [사진 지우기] → 초안에서 사진을 뺌
+ *   onCancel     : [취소] → 초안을 버리고 닫음
+ *   onConfirm    : [확인] → 바뀐 것만 저장 (저장된 값과 다를 때만 누를 수 있음)
+ * 저장 중(ui.profileSaving)에는 모든 버튼을 막고, 사진을 읽는 중(ui.profilePhotoReading)에는 고르기·확인을 막음
  */
 @Composable
 internal fun ProfileEditSheet(
     ui: MyPageUiState,
     onPickColor: (String) -> Unit,
     onPickPhoto: () -> Unit,
-    onDeletePhoto: () -> Unit,
+    onRemovePhoto: () -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
 ) {
-    val enabled = !ui.profileSaving
-    val selected = normalizeProfileColor(ui.profileColor)
+    val draft = ui.profileDraft ?: return
+    val enabled = !ui.profileSaving && !ui.profilePhotoReading
+    val hasPhoto = ui.draftHasPhoto()
     Column(
         Modifier
             .fillMaxWidth()
@@ -258,12 +376,12 @@ internal fun ProfileEditSheet(
         Text("프로필 꾸미기", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
         Spacer(Modifier.height(16.dp))
 
-        // 미리보기: 고른 색·사진이 바로 여기 보임 (뒤의 마이페이지 동그라미는 시트 그림자에 가려 흐림)
-        ProfileAvatar(ui.profileColor, ui.profileImageUrl, PREVIEW_SIZE, Modifier.align(Alignment.CenterHorizontally))
+        // 미리보기: 고른 색·사진이 여기 먼저 보임. [확인]을 누르기 전에는 마이페이지 동그라미는 그대로
+        DraftProfileAvatar(ui, PREVIEW_SIZE, Modifier.align(Alignment.CenterHorizontally))
         Spacer(Modifier.height(20.dp))
 
         Text("바탕색", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-        if (ui.profileImageUrl != null) {
+        if (hasPhoto) {
             // 사진이 있으면 바탕색이 사진에 가려서 안 보임 → 헷갈리지 않게 알려줌
             Text(
                 "사진을 지우면 바탕색이 보여요.",
@@ -281,7 +399,7 @@ internal fun ProfileEditSheet(
                     ColorSwatch(
                         code = code,
                         name = PROFILE_COLOR_NAMES[row * 4 + i],
-                        selected = code == selected,
+                        selected = code == draft.color,
                         enabled = enabled,
                         onClick = { onPickColor(code) },
                     )
@@ -290,36 +408,50 @@ internal fun ProfileEditSheet(
         }
         Spacer(Modifier.height(20.dp))
 
-        // 사진 버튼 줄: [앨범에서 사진 고르기] [사진 지우기(사진이 있을 때만)]
+        // 사진 버튼 줄: [앨범에서 사진 고르기] [사진 지우기(초안에 사진이 있을 때만)]
+        // 맨 아래 [확인](진한 보라)과 헷갈리지 않게 사진 고르기는 연보라(FilledTonalButton)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            FilledTonalButton(
                 onClick = onPickPhoto,
                 enabled = enabled,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f),
             ) { Text("앨범에서 사진 고르기", maxLines = 1) }
-            if (ui.profileImageUrl != null) {
+            if (hasPhoto) {
                 OutlinedButton(
-                    onClick = onDeletePhoto,
+                    onClick = onRemovePhoto,
                     enabled = enabled,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) { Text("사진 지우기", maxLines = 1) }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
-        // 상태 한 줄: 저장 중 / 실패 / 성공. 높이를 고정해서 글자가 생기고 사라져도 시트 높이가 흔들리지 않음
+        // 상태 한 줄: 저장 중 / 사진 읽는 중 / 실패. 높이를 고정해서 글자가 생기고 사라져도 시트 높이가 흔들리지 않음
         Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.CenterStart) {
             when {
-                ui.profileSaving -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("저장하고 있어요…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                ui.profileSaving -> ProgressLine("저장하고 있어요…")
+                ui.profilePhotoReading -> ProgressLine("사진을 불러오고 있어요…")
                 ui.profileError != null -> Text(ui.profileError, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                ui.profileNotice != null -> Text(ui.profileNotice, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             }
         }
+        Spacer(Modifier.height(8.dp))
+
+        // [취소] [확인]: 확인은 저장된 값과 다른 것이 있을 때만 누를 수 있음
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCancel, enabled = !ui.profileSaving, modifier = Modifier.weight(1f)) { Text("취소") }
+            Button(onClick = onConfirm, enabled = ui.canConfirmProfile(), modifier = Modifier.weight(1f)) { Text("확인") }
+        }
+    }
+}
+
+/** 작은 돌아가는 동그라미 + 안내 글자 한 줄 */
+@Composable
+private fun ProgressLine(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -24,10 +24,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +44,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import android.content.ContentResolver
 import android.net.Uri
+import android.graphics.BitmapFactory
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.ProfileColorRequest
@@ -49,14 +52,12 @@ import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
-import com.bbolbbol.app.ui.theme.normalizeProfileColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -90,7 +91,7 @@ import java.time.YearMonth
 //   GET /users/me/completions?from=2026-11-05&to=2026-11-05  도장을 누른 그날의 방문 기록 → 바텀시트 (사진, 장소, 시간)
 //
 // 프로필 동그라미: 사진이 있으면 사진, 없으면 고른 바탕색 동그라미 안의 발바닥(PawAvatar, 발바닥 모양은 그대로).
-// 누르면 "프로필 꾸미기" 바텀시트(바탕색 8개, 앨범에서 사진 고르기, 사진 지우기). 고르는 즉시 저장
+// 누르면 "프로필 꾸미기" 바텀시트(바탕색 8개, 앨범에서 사진 고르기, 사진 지우기). 고르면 미리보기만 바뀌고 [확인]을 눌러야 저장
 //   PATCH /users/me/profile, POST·DELETE /users/me/profile-image (자세한 것은 ProfileEditSheet.kt)
 //
 // 파일 나눔 (화면 하나 = UiState + ViewModel + Screen 은 이 파일에 그대로, 그림 부품만 따로):
@@ -103,8 +104,6 @@ import java.time.YearMonth
 /** 바텀시트에서 하루 방문 기록을 한 번에 받는 개수 (api-docs: size 최대 50). 하루에 50곳 넘게 다니는 일은 없다고 봄 */
 private const val DAY_ACTIVITY_SIZE = 50
 
-/** 프로필 꾸미기 바텀시트의 성공 안내("프로필 사진을 바꿨어요.")를 보여 주는 시간 */
-private const val PROFILE_NOTICE_MILLIS = 3_000L
 
 /**
  * 통계 기간. 서버에는 이름(WEEK, MONTH, YEAR)을 그대로 보냄.
@@ -171,10 +170,11 @@ data class MyPageUiState(
     val profileImageUrl: String? = null, // 프로필 사진 주소 "/files/profiles/..". null이면 사진 없음 → 색 발바닥
 
     // 1-1) 프로필 꾸미기 바텀시트 (ProfileEditSheet.kt)
-    val profileSheetOpen: Boolean = false,
-    val profileSaving: Boolean = false, // 색·사진 저장 중. 이때는 시트의 버튼을 모두 막음
-    val profileError: String? = null, // 저장 실패 문구 (시트 안에 빨간 글자)
-    val profileNotice: String? = null, // 저장 성공 안내 (시트 안에 보라 글자, 잠깐 보였다 사라짐)
+    // 고르고 있는 값(초안). null이면 시트가 닫힌 상태. [확인]을 누르기 전에는 위의 저장된 값(profileColor, profileImageUrl)은 그대로
+    val profileDraft: ProfileDraft? = null,
+    val profilePhotoReading: Boolean = false, // 고른 사진을 줄여 읽는 중. 이때는 고르기·확인을 막음
+    val profileSaving: Boolean = false, // [확인]으로 저장 중. 이때는 시트의 버튼을 모두 막고 시트를 닫을 수 없음
+    val profileError: String? = null, // 실패 문구 (시트 안에 빨간 글자)
 
     // 1) 프로필의 닉네임 아래 포인트 줄 (GET /users/me/points). 아직 못 받았으면 null이고 화면에는 "-"
     val totalPoint: Long? = null,
@@ -258,75 +258,101 @@ class MyPageViewModel : ViewModel() {
 
     // ---------------- 1-1) 프로필 꾸미기 바텀시트 ----------------
 
-    /** 프로필 동그라미를 누름 → 바텀시트를 엶. 지난번 문구는 지움 */
-    fun openProfileSheet() = _ui.update { it.copy(profileSheetOpen = true, profileError = null, profileNotice = null) }
-
-    /** 바텀시트 닫기 (끌어내리거나 바깥을 누름). 저장 중이었으면 저장은 끝까지 하고 결과는 동그라미에 반영됨 */
-    fun closeProfileSheet() = _ui.update { it.copy(profileSheetOpen = false, profileError = null, profileNotice = null) }
-
     /**
-     * 바탕색을 고름 → 바로 저장 (PATCH /users/me/profile).
-     * 고른 색을 먼저 보여 주고(기다리지 않게), 실패하면 원래 색으로 되돌림 (colorSaveFinished, ProfileEditSheet.kt).
-     * 저장 중이거나 이미 고른 색을 또 누르면 아무것도 안 함
+     * 시트를 연 횟수. 사진을 읽는 동안 시트를 닫거나 다시 열었으면, 늦게 다 읽은 사진을 새 초안에 넣지 않으려고 비교함
      */
-    fun changeProfileColor(code: String) {
-        val s = _ui.value
-        if (s.profileSaving || normalizeProfileColor(s.profileColor) == code) return
-        val previous = s.profileColor
-        profileEdits++
-        _ui.update { it.profileSaveStarted().copy(profileColor = code) }
-        viewModelScope.launch {
-            val result = apiCall { Network.api.changeProfileColor(ProfileColorRequest(code)) }.map { it.profileColor }
-            _ui.update { it.colorSaveFinished(previous, result) }
-        }
+    private var draftSession = 0
+
+    /** 프로필 동그라미를 누름 → 지금 저장된 값으로 초안을 만들고 바텀시트를 엶 */
+    fun openProfileSheet() {
+        draftSession++
+        _ui.update { it.openProfileDraft() }
     }
 
+    /** [취소], 끌어내림, 바깥 누름 → 초안을 버리고 닫음. 저장 중에는 닫지 않음 (discardProfileDraft) */
+    fun closeProfileSheet() {
+        if (_ui.value.profileSaving) return
+        draftSession++
+        _ui.update { it.discardProfileDraft() }
+    }
+
+    /** 색 동그라미를 누름 → 초안의 색만 바꿈 (저장은 [확인]에서) */
+    fun pickProfileColor(code: String) = _ui.update { it.draftColor(code) }
+
+    /** [사진 지우기] → 초안에서 사진을 뺌 (지우기는 [확인]에서) */
+    fun removeProfilePhoto() = _ui.update { it.draftRemovePhoto() }
+
     /**
-     * 사진 선택기에서 고른 사진을 줄여 JPEG로 올림 (POST /users/me/profile-image, 파트 이름 photo).
-     * 이미 사진이 있으면 서버가 바꿔 주고 새 주소를 줌 → 그 주소로 동그라미를 다시 그림.
-     * 지도 화면 인증 사진 올리기(MapScreen.kt의 uploadPhoto)와 같은 방식
+     * 사진 선택기에서 고른 사진을 바로 줄여 JPEG로 만들어 초안에 넣음 (올리기는 [확인]에서).
+     * 미리 읽어 두는 이유: 미리보기에 바로 보여 주고, 읽을 수 없는 파일이면 고르자마자 알려 주려고
      */
-    fun uploadProfileImage(resolver: ContentResolver, uri: Uri) {
-        if (_ui.value.profileSaving) {
-            // 다른 저장이 끝나기 전에 사진을 고름 (드묾). 말없이 버리지 않고 알려줌
+    fun pickProfilePhoto(resolver: ContentResolver, uri: Uri) {
+        val s = _ui.value
+        if (s.profileDraft == null) return // 시트가 닫힌 뒤에 결과가 옴
+        if (s.profileSaving) {
+            // 저장이 끝나기 전에 사진을 고름 (드묾). 말없이 버리지 않고 알려줌
             _ui.update { it.copy(profileError = "저장하고 있어요. 잠시 뒤 다시 골라 주세요.") }
             return
         }
-        profileEdits++
+        val session = draftSession
+        _ui.update { it.copy(profilePhotoReading = true, profileError = null) }
+        viewModelScope.launch {
+            val picked = runCatching {
+                withContext(Dispatchers.IO) {
+                    val jpeg = resolver.toProfileJpeg(uri)
+                    // 미리보기 그림. 방금 만든 JPEG를 다시 읽는 것이라 실패하면 읽을 수 없는 사진으로 봄
+                    val preview = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: error("미리보기를 못 만듦")
+                    PickedPhoto(jpeg, preview)
+                }
+            }
+            if (session != draftSession) return@launch // 그 사이 시트를 닫았거나 새로 엶
+            _ui.update { st ->
+                picked.fold(
+                    onSuccess = { st.draftPhoto(it) },
+                    onFailure = { st.copy(profilePhotoReading = false, profileError = PROFILE_PHOTO_READ_FAIL) },
+                )
+            }
+        }
+    }
+
+    /**
+     * [확인] → 초안에서 바뀐 것만 저장하고, 다 되면 시트를 닫음.
+     *   ① 사진: 새로 골랐으면 POST /users/me/profile-image(파트 이름 photo), 지우기로 했으면 DELETE
+     *   ② 색: 바뀌었으면 PATCH /users/me/profile
+     * 한 단계가 실패하면 거기서 멈추고 시트를 열어 둔 채 실패 문구. 앞에서 성공한 것은 저장된 값에 들어가 있어서
+     * (예: 사진은 바뀌고 색은 실패) 다시 [확인]을 누르면 남은 것(색)만 저장함
+     */
+    fun confirmProfile() {
+        if (!_ui.value.canConfirmProfile()) return
+        profileEdits++ // 저장을 시작함 → 이 전에 보낸 refresh()의 늦은 응답이 고른 값을 덮지 않게
         _ui.update { it.profileSaveStarted() }
         viewModelScope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { resolver.toProfileJpeg(uri) } }.fold(
-                onSuccess = { jpeg ->
+            // ① 사진
+            val photoResult: Result<Unit> = when (val change = _ui.value.pendingPhotoChange()) {
+                is PhotoChange.Upload -> {
+                    val jpeg = change.photo.jpeg
                     val part = MultipartBody.Part.createFormData("photo", "profile.jpg", jpeg.toRequestBody("image/jpeg".toMediaType()))
-                    apiCall { Network.api.uploadProfileImage(part) }.map { it.profileImageUrl }
-                },
-                onFailure = { Result.failure(Exception(PROFILE_PHOTO_READ_FAIL)) }, // 고른 파일을 그림으로 읽지 못함
-            )
-            _ui.update { it.imageSaveFinished(result, "프로필 사진을 바꿨어요.") }
-            if (result.isSuccess) clearProfileNoticeLater()
-        }
-    }
-
-    /** 사진 지우기 (DELETE /users/me/profile-image) → 바탕색 발바닥으로 돌아감. 바탕색은 그대로 */
-    fun deleteProfileImage() {
-        if (_ui.value.profileSaving) return
-        profileEdits++
-        _ui.update { it.profileSaveStarted() }
-        viewModelScope.launch {
-            val result = apiCall { Network.api.deleteProfileImage() }.map { null }
-            _ui.update { it.imageSaveFinished(result, "프로필 사진을 지웠어요.") }
-            if (result.isSuccess) clearProfileNoticeLater()
-        }
-    }
-
-    /** 성공 안내를 지우는 예약. 새 안내가 뜨면 이전 예약은 취소하고 다시 셈 (SettingScreen.kt의 showNoticeForAWhile과 같은 방식) */
-    private var profileNoticeJob: Job? = null
-
-    private fun clearProfileNoticeLater() {
-        profileNoticeJob?.cancel()
-        profileNoticeJob = viewModelScope.launch {
-            delay(PROFILE_NOTICE_MILLIS)
-            _ui.update { it.copy(profileNotice = null) }
+                    apiCall { Network.api.uploadProfileImage(part) }.map { r -> _ui.update { it.photoSaved(r.profileImageUrl) } }
+                }
+                PhotoChange.Delete -> apiCall { Network.api.deleteProfileImage() }.map { _ui.update { it.photoSaved(null) } }
+                null -> Result.success(Unit)
+            }
+            photoResult.exceptionOrNull()?.let { e ->
+                _ui.update { it.profileSaveFailed(e) }
+                return@launch
+            }
+            // ② 색
+            val color = _ui.value.pendingColor()
+            if (color != null) {
+                val colorResult = apiCall { Network.api.changeProfileColor(ProfileColorRequest(color)) }
+                colorResult.exceptionOrNull()?.let { e ->
+                    _ui.update { it.profileSaveFailed(e) }
+                    return@launch
+                }
+                colorResult.getOrNull()?.let { r -> _ui.update { it.colorSaved(r.profileColor) } }
+            }
+            draftSession++
+            _ui.update { it.profileSaveDone() }
         }
     }
 
@@ -439,7 +465,7 @@ fun MyPageScreen(
     // 고르지 않고 돌아오면 uri가 null이라 아무것도 안 함
     val context = LocalContext.current
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) vm.uploadProfileImage(context.contentResolver, uri)
+        if (uri != null) vm.pickProfilePhoto(context.contentResolver, uri)
     }
 
     // Box로 겹쳐 그림: 아래층 = 카드들(스크롤), 위층 = 에러 알림(화면 위쪽 가운데에 떠 있음).
@@ -515,14 +541,24 @@ fun MyPageScreen(
         }
     }
 
-    // 프로필 동그라미를 누르면 "프로필 꾸미기" 바텀시트 (하루 바텀시트와 같은 ModalBottomSheet 기본 모양)
-    if (ui.profileSheetOpen) {
-        ModalBottomSheet(onDismissRequest = vm::closeProfileSheet) {
+    // 프로필 동그라미를 누르면 "프로필 꾸미기" 바텀시트 (하루 바텀시트와 같은 ModalBottomSheet 기본 모양).
+    // 초안(profileDraft)이 있는 동안만 뜸. 시트 상태는 열 때마다 새로 만듦(이 if 안에서 remember)
+    if (ui.profileDraft != null) {
+        // 저장 중에는 끌어내리기·바깥 누름·뒤로 가기로 닫히지 않게 함. 람다는 처음 한 번만 기억되므로 최신 값을 State로 읽음
+        val saving by rememberUpdatedState(ui.profileSaving)
+        val profileSheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true, // 반만 열린 상태 없이 [확인]까지 한 번에 보이게
+            confirmValueChange = { it != SheetValue.Hidden || !saving },
+        )
+        ModalBottomSheet(onDismissRequest = vm::closeProfileSheet, sheetState = profileSheetState) {
             ProfileEditSheet(
                 ui,
-                onPickColor = vm::changeProfileColor,
+                onPickColor = vm::pickProfileColor,
                 onPickPhoto = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                onDeletePhoto = vm::deleteProfileImage,
+                onRemovePhoto = vm::removeProfilePhoto,
+                // [취소]: 내려가는 애니메이션이 끝난 뒤 초안을 버림 (하루 바텀시트의 "전체 보기"와 같은 방식)
+                onCancel = { scope.launch { profileSheetState.hide() }.invokeOnCompletion { vm.closeProfileSheet() } },
+                onConfirm = vm::confirmProfile,
             )
         }
     }
