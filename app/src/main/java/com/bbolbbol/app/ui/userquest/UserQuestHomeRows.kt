@@ -1,7 +1,7 @@
 package com.bbolbbol.app.ui.userquest
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -187,11 +187,12 @@ internal fun ProgressQuestRow(
     horizontalPadding: Dp,
     done: Boolean = false,
     action: (@Composable () -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null, // 꾹 누름 (개인 퀘스트: 포기 확인 창, ui/guide/QuestGiveUp.kt)
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = horizontalPadding, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

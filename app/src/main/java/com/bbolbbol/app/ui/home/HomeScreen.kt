@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.R
+import com.bbolbbol.app.data.AcceptedQuest
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.QuestStore
@@ -64,6 +67,8 @@ import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.UserQuestSummary
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.draw.QuestDrawSheet
+import com.bbolbbol.app.ui.guide.GiveUpDialog
+import com.bbolbbol.app.ui.guide.SwipeToGiveUp
 import com.bbolbbol.app.ui.map.ArrivalVibration
 import com.bbolbbol.app.ui.map.ArriveButton
 import com.bbolbbol.app.ui.map.PHOTO_BONUS_POINT
@@ -467,6 +472,7 @@ fun HomeScreen(
     val today = LocalDate.now(KST)
     val inProgress = remember(quests, ui.userQuests, today) { homeProgressRows(quests, ui.userQuests, today) }
     var showInProgress by rememberSaveable { mutableStateOf(false) } // 진행 중인 퀘스트 [전체 보기] 시트 (추천 시트와 따로)
+    var giveUp by remember { mutableStateOf<AcceptedQuest?>(null) } // 밀거나 꾹 눌러서 포기 확인 창을 띄운 퀘스트 (ui/guide/QuestGiveUp.kt)
     val openUserQuest = resumedOnly(onOpenUserQuest) // 연타해도 파티 퀘스트 상세가 두 겹 쌓이지 않게
 
     // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨). 추천은 그때 알고 있는 내 위치로 받음
@@ -565,7 +571,17 @@ fun HomeScreen(
                             CardHeader(title = progressCardTitle(inProgress.size))
                         }
                         inProgress.take(HOME_PROGRESS_LIMIT).forEach { row ->
-                            InProgressRow(row, today, CARD_H_PADDING, onPlaceGuide, onPlaceComplete, openUserQuest)
+                            InProgressRow(
+                                row,
+                                today,
+                                CARD_H_PADDING,
+                                onPlaceGuide,
+                                onPlaceComplete,
+                                openUserQuest,
+                                rowColor = MaterialTheme.colorScheme.surfaceContainerLowest, // MyPageCard 바탕
+                                asking = giveUp?.placeId,
+                                onGiveUp = { giveUp = it },
+                            )
                         }
                     }
                 }
@@ -649,6 +665,9 @@ fun HomeScreen(
                         onPlaceGuide = { placeId -> closeThen { onPlaceGuide(placeId) } },
                         onPlaceComplete = { placeId -> closeThen { onPlaceComplete(placeId) } },
                         onOpenUserQuest = { id -> closeThen { openUserQuest(id) } },
+                        rowColor = BottomSheetDefaults.ContainerColor,
+                        asking = giveUp?.placeId,
+                        onGiveUp = { giveUp = it }, // 시트는 그대로 두고 그 위에 확인 창
                     )
                 }
             }
@@ -682,6 +701,18 @@ fun HomeScreen(
         }
     }
 
+    // 진행 중인 퀘스트 포기 확인 창. 포기하면 진행 중에서 빠짐 (지도 상세 시트의 [퀘스트 포기]와 같음)
+    giveUp?.let { quest ->
+        GiveUpDialog(
+            name = quest.name,
+            onConfirm = {
+                QuestStore.remove(quest.placeId)
+                giveUp = null
+            },
+            onDismiss = { giveUp = null },
+        )
+    }
+
     if (ui.achieved.isNotEmpty()) Celebration("업적 달성!", ui.achieved, vm::celebrated)
 }
 
@@ -699,7 +730,9 @@ private fun OneLineText(text: String) {
 
 /**
  * 진행 중인 퀘스트 한 줄. 두 종류가 섞여 보여서 모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인", 파티 퀘스트는 "파티" (UserQuestHomeRows.kt).
- * 혼자 퀘스트 줄을 누르면 길잡이(onPlaceGuide), 파티 퀘스트 줄을 누르면 그 파티 상세(onOpenUserQuest)
+ * 혼자 퀘스트 줄을 누르면 길잡이(onPlaceGuide), 파티 퀘스트 줄을 누르면 그 파티 상세(onOpenUserQuest).
+ * 혼자 퀘스트 줄은 왼쪽으로 밀거나 꾹 누르면 포기 확인 창(onGiveUp). rowColor = 줄 바탕색(밀 때 뒤의 빨간 바탕을 가림),
+ * asking = 지금 확인 창을 띄운 퀘스트의 장소 id (그 줄은 창이 닫힐 때까지 밀린 채로 둠)
  */
 @Composable
 private fun InProgressRow(
@@ -709,19 +742,25 @@ private fun InProgressRow(
     onPlaceGuide: (placeId: Long) -> Unit,
     onPlaceComplete: (placeId: Long) -> Unit,
     onOpenUserQuest: (id: Long) -> Unit,
+    rowColor: Color,
+    asking: Long?,
+    onGiveUp: (AcceptedQuest) -> Unit,
 ) = when (row) {
     is HomeProgressRow.Solo -> {
         val progress = row.progress
         val quest = progress.quest
-        ProgressQuestRow(
-            kind = ProgressKind.PERSONAL,
-            name = quest.name,
-            sub = questStatus(progress), // "여기서 350m", "도착했어요!"
-            trailing = "${quest.expectedPoint}점",
-            onClick = { onPlaceGuide(quest.placeId) },
-            horizontalPadding = horizontalPadding,
-            action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
-        )
+        SwipeToGiveUp(rowColor, asking = asking == quest.placeId, onSwiped = { onGiveUp(quest) }) {
+            ProgressQuestRow(
+                kind = ProgressKind.PERSONAL,
+                name = quest.name,
+                sub = questStatus(progress), // "여기서 350m", "도착했어요!"
+                trailing = "${quest.expectedPoint}점",
+                onClick = { onPlaceGuide(quest.placeId) },
+                horizontalPadding = horizontalPadding,
+                action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
+                onLongClick = { onGiveUp(quest) },
+            )
+        }
     }
     is HomeProgressRow.Together ->
         UserQuestProgressRow(row.quest, today, onClick = { onOpenUserQuest(row.quest.userQuestId) }, horizontalPadding = horizontalPadding)

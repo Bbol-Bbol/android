@@ -27,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -118,6 +119,7 @@ import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.guide.GiveUpDialog
 import com.bbolbbol.app.ui.guide.GuideCamera
 import com.bbolbbol.app.ui.guide.GuideCameraEffect
 import com.bbolbbol.app.ui.guide.GuideLayout
@@ -497,6 +499,7 @@ fun MapScreen(
     ArrivalVibration(quests)
     // 길잡이 중인 퀘스트 (ui/guide/). 그 장소가 진행 중에서 빠지면(포기, 도착 인증 성공, 다른 기기에서 완료) 길잡이도 닫음
     val guide = quests.firstOrNull { it.quest.placeId == ui.guiding }
+    var giveUp by remember { mutableStateOf<AcceptedQuest?>(null) } // 꾹 눌러서 포기 확인 창을 띄운 퀘스트 (ui/guide/QuestGiveUp.kt)
     val guideLayout = remember { GuideLayout() } // 길잡이 지도를 맞출 때 쓰는 화면 크기
     LaunchedEffect(ui.guiding, accepted) {
         if (shouldCloseGuide(ui.guiding, accepted.map { it.placeId })) vm.closeGuide()
@@ -760,6 +763,7 @@ fun MapScreen(
                     onDetail = { vm.openPlace(guide.quest.placeId, moveCamera = false) },
                     onComplete = { vm.openPlace(guide.quest.placeId, moveCamera = false) { locationClient.freshLocation() } },
                     onClose = vm::closeGuide,
+                    onGiveUp = { giveUp = guide.quest },
                 )
             } else if (quests.isNotEmpty() && ui.selected == null) {
                 QuestPager(
@@ -767,9 +771,22 @@ fun MapScreen(
                     canComplete = fine, // 도착 인증에는 정확한 위치가 필요함
                     onOpen = vm::openGuide, // 띠를 누르면 길잡이. 장소 정보는 길잡이의 [자세히 보기]로 봄
                     onComplete = { placeId -> vm.openPlace(placeId) { locationClient.freshLocation() } },
+                    onGiveUp = { giveUp = it },
                 )
             }
         }
+    }
+
+    // 진행 중 띠·길잡이 카드를 꾹 눌러 띄운 포기 확인 창. 포기하면 진행 중에서 빠지고, 길잡이 중이었으면 길잡이도 닫힘
+    giveUp?.let { quest ->
+        GiveUpDialog(
+            name = quest.name,
+            onConfirm = {
+                QuestStore.remove(quest.placeId)
+                giveUp = null
+            },
+            onDismiss = { giveUp = null },
+        )
     }
 
     ui.selected?.let { place ->
@@ -1112,6 +1129,7 @@ internal fun questPagerSub(progress: QuestProgress, page: Int, count: Int): Stri
  *   canComplete = 정확한 위치 권한이 있는지. 없으면 [도착 완료]를 안 보여줌 (띠를 눌러 길잡이 카드에서 이유를 봄)
  *   onOpen      = 띠를 누름 → 그 퀘스트의 길잡이 카드를 엶 (ui/guide/)
  *   onComplete  = [도착 완료]를 누름 → 그 장소를 열면서 도착 인증까지 함
+ *   onGiveUp    = 띠를 꾹 누름 → 포기 확인 창 (ui/guide/QuestGiveUp.kt). 옆으로 밀기는 다음 띠로 넘기는 데 써서 포기는 꾹 누르기만
  */
 @Composable
 private fun QuestPager(
@@ -1119,6 +1137,7 @@ private fun QuestPager(
     canComplete: Boolean,
     onOpen: (placeId: Long) -> Unit,
     onComplete: (placeId: Long) -> Unit,
+    onGiveUp: (AcceptedQuest) -> Unit,
 ) {
     val pager = rememberPagerState { quests.size }
     // 도착한 곳이 생기면 그 띠로 넘겨 줌
@@ -1135,14 +1154,16 @@ private fun QuestPager(
         val progress = quests.getOrNull(page) ?: return@HorizontalPager // 넘기는 도중에 퀘스트가 줄어든 순간
         val arrived = progress.arrived
         Surface(
-            onClick = { onOpen(progress.quest.placeId) },
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
             color = if (arrived) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
             shadowElevation = 4.dp,
         ) {
             Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                // 누르기와 꾹 누르기를 Surface 안쪽에 둬서 눌림 효과가 둥근 모서리 밖으로 나가지 않게
+                Modifier
+                    .combinedClickable(onClick = { onOpen(progress.quest.placeId) }, onLongClick = { onGiveUp(progress.quest) })
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
