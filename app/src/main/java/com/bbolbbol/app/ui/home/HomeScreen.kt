@@ -643,6 +643,10 @@ fun HomeScreen(
         }
     }
 
+    // 시트에서 마지막 줄까지 포기하면 빈 시트가 남지 않게 닫음
+    val noneInProgress = inProgress.isEmpty()
+    LaunchedEffect(noneInProgress) { if (noneInProgress) showInProgress = false }
+
     if (showInProgress) {
         // 시트를 닫고 한 번 그려진 뒤에 넘어감 (추천 목록 시트와 같은 이유)
         val closeThen = { go: () -> Unit ->
