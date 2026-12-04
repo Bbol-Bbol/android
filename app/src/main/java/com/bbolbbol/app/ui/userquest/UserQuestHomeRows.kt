@@ -60,11 +60,18 @@ internal const val HOME_PROGRESS_LIMIT = 3
 
 /** 홈 진행 중인 퀘스트 카드의 한 줄: 혼자 퀘스트이거나 같이 퀘스트 */
 internal sealed interface HomeProgressRow {
+    /** 목록에서 줄을 구별하는 값 (Compose key). 한 줄이 빠져도 다른 줄의 상태가 섞이지 않게 */
+    val rowKey: String
+
     /** 혼자 퀘스트 (지도에서 수락한 곳). 누르면 지도에서 그 장소, 도착해 있으면 [도착 완료] */
-    data class Solo(val progress: QuestProgress) : HomeProgressRow
+    data class Solo(val progress: QuestProgress) : HomeProgressRow {
+        override val rowKey get() = "solo-${progress.quest.placeId}"
+    }
 
     /** 내 같이 퀘스트. 누르면 같이 퀘스트 상세 */
-    data class Together(val quest: UserQuestSummary) : HomeProgressRow
+    data class Together(val quest: UserQuestSummary) : HomeProgressRow {
+        override val rowKey get() = "party-${quest.userQuestId}"
+    }
 }
 
 /** 카드 제목: "진행 중인 퀘스트 4" (혼자 + 같이 모두 센 수) */

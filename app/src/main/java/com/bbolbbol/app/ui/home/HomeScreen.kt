@@ -38,6 +38,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -571,17 +572,19 @@ fun HomeScreen(
                             CardHeader(title = progressCardTitle(inProgress.size))
                         }
                         inProgress.take(HOME_PROGRESS_LIMIT).forEach { row ->
-                            InProgressRow(
-                                row,
-                                today,
-                                CARD_H_PADDING,
-                                onPlaceGuide,
-                                onPlaceComplete,
-                                openUserQuest,
-                                rowColor = MaterialTheme.colorScheme.surfaceContainerLowest, // MyPageCard 바탕
-                                asking = giveUp?.placeId,
-                                onGiveUp = { giveUp = it },
-                            )
+                            key(row.rowKey) { // 한 줄이 빠지면 다음 줄이 그 줄의 밀린 상태를 물려받지 않게
+                                InProgressRow(
+                                    row,
+                                    today,
+                                    CARD_H_PADDING,
+                                    onPlaceGuide,
+                                    onPlaceComplete,
+                                    openUserQuest,
+                                    rowColor = MaterialTheme.colorScheme.surfaceContainerLowest, // MyPageCard 바탕
+                                    asking = giveUp?.placeId,
+                                    onGiveUp = { giveUp = it },
+                                )
+                            }
                         }
                     }
                 }
@@ -658,17 +661,19 @@ fun HomeScreen(
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 inProgress.forEach { row ->
-                    InProgressRow(
-                        row,
-                        today,
-                        horizontalPadding = 24.dp,
-                        onPlaceGuide = { placeId -> closeThen { onPlaceGuide(placeId) } },
-                        onPlaceComplete = { placeId -> closeThen { onPlaceComplete(placeId) } },
-                        onOpenUserQuest = { id -> closeThen { openUserQuest(id) } },
-                        rowColor = BottomSheetDefaults.ContainerColor,
-                        asking = giveUp?.placeId,
-                        onGiveUp = { giveUp = it }, // 시트는 그대로 두고 그 위에 확인 창
-                    )
+                    key(row.rowKey) {
+                        InProgressRow(
+                            row,
+                            today,
+                            horizontalPadding = 24.dp,
+                            onPlaceGuide = { placeId -> closeThen { onPlaceGuide(placeId) } },
+                            onPlaceComplete = { placeId -> closeThen { onPlaceComplete(placeId) } },
+                            onOpenUserQuest = { id -> closeThen { openUserQuest(id) } },
+                            rowColor = BottomSheetDefaults.ContainerColor,
+                            asking = giveUp?.placeId,
+                            onGiveUp = { giveUp = it }, // 시트는 그대로 두고 그 위에 확인 창
+                        )
+                    }
                 }
             }
         }
