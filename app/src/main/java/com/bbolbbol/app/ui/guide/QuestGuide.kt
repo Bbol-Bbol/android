@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
 import com.bbolbbol.app.data.AcceptedQuest
+import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.distanceMeters
 import com.kakao.vectormap.KakaoMap
@@ -43,7 +44,21 @@ internal fun resolvePlaceOpen(how: PlaceOpen, placeId: Long, acceptedIds: Collec
 /** 길잡이를 닫아야 하는지: 길잡이 장소(guiding)가 진행 중인 퀘스트에서 빠졌을 때. 길잡이가 없으면(null) false */
 internal fun shouldCloseGuide(guiding: Long?, acceptedIds: Collection<Long>): Boolean = guiding != null && guiding !in acceptedIds
 
-/** 길잡이 중(guiding = 장소 id)이면 그 장소만 남김. 지도에 그 퀘스트의 핀만 그릴 때 씀. 길잡이가 없으면(null) 그대로 */
+/**
+ * 장소 상세를 열 때 길잡이를 남길지: 길잡이 장소 자신을 열 때([자세히 보기], [도착 완료], 그 핀)만 남기고,
+ * 다른 장소(홈 추천, 랭킹, 파티의 [지도에서 보기], 지도의 추천 목록)를 열면 닫음(null).
+ * 남겨 두면 그 장소 핀이 길잡이 핀 거르기에 가려 안 보이고, 상세를 닫을 때 수락하지 않은 곳에서 길잡이가 다시 뜸
+ */
+internal fun guideAfterOpening(guiding: Long?, placeId: Long): Long? = guiding?.takeIf { it == placeId }
+
+/**
+ * 지도에 그릴 장소에 지금 상세를 연 장소(selected)를 더함. 검색 결과에 아직 없거나(먼 곳, 불러오는 중) 카테고리로 걸러져도 그 핀은 보이게.
+ * 이미 있으면 그대로
+ */
+internal fun withSelected(places: List<Place>, selected: Place?): List<Place> =
+    if (selected == null || places.any { it.placeId == selected.placeId }) places else places + selected
+
+/** guiding(장소 id)이 있으면 그 장소만 남김. 지도에 길잡이 퀘스트나 목록에서 연 장소의 핀만 그릴 때 씀. null이면 그대로 */
 internal fun <T> onlyGuided(items: List<T>, guiding: Long?, placeId: (T) -> Long): List<T> =
     if (guiding == null) items else items.filter { placeId(it) == guiding }
 

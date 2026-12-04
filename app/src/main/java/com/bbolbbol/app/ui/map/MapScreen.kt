@@ -125,10 +125,12 @@ import com.bbolbbol.app.ui.guide.GuideCameraEffect
 import com.bbolbbol.app.ui.guide.GuideLayout
 import com.bbolbbol.app.ui.guide.PlaceOpen
 import com.bbolbbol.app.ui.guide.QuestGuideCard
+import com.bbolbbol.app.ui.guide.guideAfterOpening
 import com.bbolbbol.app.ui.guide.guideCameraAfterFit
 import com.bbolbbol.app.ui.guide.onlyGuided
 import com.bbolbbol.app.ui.guide.resolvePlaceOpen
 import com.bbolbbol.app.ui.guide.shouldCloseGuide
+import com.bbolbbol.app.ui.guide.withSelected
 import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.distanceMeters
 import com.bbolbbol.app.ui.theme.BbolPastels
@@ -220,13 +222,20 @@ data class MapUiState(
     // 길잡이 카드를 보여주는 장소(진행 중인 퀘스트)의 id. null이면 길잡이 없이 진행 중 띠를 보여줌 (ui/guide/)
     val guiding: Long? = null,
     val guideCamera: GuideCamera = GuideCamera.DONE, // 길잡이를 연 뒤 지도를 맞췄는지
+    // 목록(홈·지도의 추천, 랭킹, 파티의 [지도에서 보기], 진행 중 [도착 완료])에서 연 장소의 id. 상세 시트가 떠 있는 동안 지도에 이 핀만 그림.
+    // 시트를 닫거나 지도에서 다른 핀을 누르면 비움(withoutSheet)
+    val focus: Long? = null,
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
         checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
-        photoFor = null, uploadingPhoto = false, photo = null, photoError = null,
+        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, focus = null,
     )
+
+    /** 장소 상세를 열 때: 길잡이 장소가 아닌 다른 장소를 열면 길잡이를 닫음 (guideAfterOpening) */
+    fun closingGuideUnless(placeId: Long) =
+        if (guideAfterOpening(guiding, placeId) == guiding) this else copy(guiding = null, guideCamera = GuideCamera.DONE)
 }
 
 class MapViewModel : ViewModel() {
@@ -277,7 +286,7 @@ class MapViewModel : ViewModel() {
     /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
     fun selectPlace(place: Place) {
         detailJob?.cancel() // 먼저 누른 장소의 응답이 늦게 도착해서 지금 장소를 덮어쓰지 않게
-        _ui.update { it.withoutSheet().copy(selected = place) }
+        _ui.update { it.withoutSheet().closingGuideUnless(place.placeId).copy(selected = place) }
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(place.placeId) }
                 .onSuccess { data ->
@@ -310,7 +319,8 @@ class MapViewModel : ViewModel() {
      */
     fun openPlace(placeId: Long, moveCamera: Boolean = true, checkInWith: (suspend () -> Location?)? = null) {
         detailJob?.cancel()
-        _ui.update { it.withoutSheet() }
+        // 지도를 그 장소로 옮기며 여는 것(목록에서 고름)이면 그 핀만 보이게. 길잡이 카드에서 연 것은 길잡이 핀 거르기를 그대로 씀
+        _ui.update { it.withoutSheet().closingGuideUnless(placeId).copy(focus = if (moveCamera) placeId else null) }
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(placeId) }
                 .onSuccess { detail ->
@@ -570,9 +580,13 @@ fun MapScreen(
 
     // 지도가 준비됐을 때, 그리고 장소 목록·고른 카테고리·진행 중인 퀘스트·길잡이가 바뀔 때마다 마커를 다시 그림.
     // 길잡이 중에는 그 퀘스트의 핀만 그림 (다른 핀에 묻혀 어디인지 찾기 어렵지 않게. 길잡이를 닫으면 다시 다 보임)
-    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding) {
-        val shown = onlyGuided(ui.places.filter { ui.category == null || it.category == ui.category }, ui.guiding) { it.placeId }
-        map?.let { showMarkers(it, shown, onlyGuided(accepted, ui.guiding) { it.placeId }, density) }
+    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding, ui.focus, ui.selected) {
+        // 상세를 연 장소의 핀은 검색 결과에 없거나 카테고리로 걸러져도 그림 (파티의 [지도에서 보기]처럼 먼 곳을 바로 열었을 때)
+        val filtered = ui.places.filter { ui.category == null || it.category == ui.category }
+        // 길잡이 중이면 그 퀘스트 핀만, 목록에서 장소를 열었으면 그 장소 핀만
+        val only = ui.guiding ?: ui.focus
+        val shown = onlyGuided(withSelected(filtered, ui.selected), only) { it.placeId }
+        map?.let { showMarkers(it, shown, onlyGuided(accepted, only) { it.placeId }, density) }
     }
     // 내 위치가 바뀔 때마다 파란 점을 옮김
     LaunchedEffect(map, myLocation) {
