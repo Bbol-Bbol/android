@@ -42,7 +42,10 @@ data class TokenResponse(val accessToken: String, val refreshToken: String)
 @Serializable
 data class PlaceListResponse(val places: List<Place>)
 
-/** 주변 장소 하나(지도 마커). 서버는 필드를 더 주지만 지금 쓰는 것만 적음. 필요하면 스웨거 보고 추가 */
+/**
+ * 주변 장소 하나(지도 마커, 퀘스트 뽑기 후보). 서버는 필드를 더 주지만 지금 쓰는 것만 적음. 필요하면 스웨거 보고 추가.
+ * category 뒤의 필드는 퀘스트 뽑기(ui/draw/)가 씀. 지도처럼 위치 인자로 만드는 곳이 그대로 돌게 기본값을 두고 맨 뒤에 둠
+ */
 @Serializable
 data class Place(
     val placeId: Long,
@@ -52,6 +55,10 @@ data class Place(
     val isHot: Boolean, // 뽈뽈 추천 장소
     val isCompleted: Boolean, // 오늘 이미 인증함
     val category: String = "", // 카테고리 코드(GET place-categories의 code). 지도의 카테고리 버튼과 마커 색에 씀
+    val distance: Long? = null, // 요청한 위치(lat, lng)에서의 거리(m). 앱이 직접 만든 Place는 null
+    val radius: Int = 0, // 인증 반경(m). 뽑기 결과를 수락할 때 진행 중인 퀘스트에 저장함
+    val expectedPoint: Int = 0, // 지금 인증하면 받을 점수 (재방문이면 절반)
+    val visitedBefore: Boolean = false, // 내가 한 번이라도 인증한 적이 있는지. 뽑기에서 안 가 본 곳을 더 자주 뽑을 때 씀
 )
 
 /**
@@ -89,6 +96,10 @@ data class RecommendedPlace(
     val isHot: Boolean, // 뽈뽈 추천 장소. 목록에 "뽈뽈 추천" 꼬리표를 붙임
     val category: String = "", // 카테고리 코드. 목록에 카테고리 이름 꼬리표를 붙임
     val badges: List<Badge> = emptyList(), // 이 장소가 해당하는 추천 근거 전부. 옛 서버는 안 줘서 빈 목록
+    // 아래는 퀘스트 뽑기(ui/draw/)가 씀. 기존 호출이 그대로 돌게 기본값을 두고 맨 뒤에 둠
+    val distance: Long? = null, // 요청한 위치(lat, lng)에서의 거리(m). 2km 안에서 못 채운 구역은 3km 안의 장소도 옴
+    val radius: Int = 0, // 인증 반경(m)
+    val visitedBefore: Boolean = false, // 내가 한 번이라도 인증한 적이 있는지
 )
 
 /** 장소 상세(마커를 눌렀을 때 뜨는 바텀시트). 서버는 필드를 더 주지만 지금 쓰는 것만 적음 */
@@ -389,17 +400,30 @@ interface ApiService {
     @POST("auth/logout")
     suspend fun logout()
 
-    /** (lat, lng)에서 radius(m, 최대 5000) 안의 장소. 가까운 순 */
+    /**
+     * (lat, lng)에서 radius(m, 최대 5000) 안의 장소. 가까운 순.
+     * size: 받을 장소 수(1~200). null이면 서버 기본 100곳 (지도는 안 보냄)
+     * category: 카테고리 코드(쉼표로 여러 개). null이면 전체 (주소에서 빠짐)
+     */
     @GET("places")
     suspend fun places(
         @Query("lat") lat: Double,
         @Query("lng") lng: Double,
         @Query("radius") radius: Int,
+        @Query("size") size: Int? = null,
+        @Query("category") category: String? = null,
     ): ApiResponse<PlaceListResponse>
 
-    /** 뽈뽈 추천 장소 5곳. 오늘 인증 안 한 곳 → 아직 안 가본 곳 → (lat, lng)에서 가까운 순 */
+    /**
+     * 추천 장소를 구역별로. 구역 안은 오늘 인증 안 한 곳 → 아직 안 가본 곳 → (lat, lng)에서 가까운 순.
+     * size: 구역마다 받을 장소 수(1~10). null이면 서버 기본 3곳 (홈·지도의 추천 목록은 안 보냄)
+     */
     @GET("places/recommendations")
-    suspend fun recommendedPlaces(@Query("lat") lat: Double, @Query("lng") lng: Double): ApiResponse<RecommendedPlaceListResponse>
+    suspend fun recommendedPlaces(
+        @Query("lat") lat: Double,
+        @Query("lng") lng: Double,
+        @Query("size") size: Int? = null,
+    ): ApiResponse<RecommendedPlaceListResponse>
 
     /** 없는 장소면 PLACE404 */
     @GET("places/{placeId}")
