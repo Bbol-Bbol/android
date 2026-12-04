@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.location.LocationCompat
@@ -690,6 +691,16 @@ private fun DetailBody(
             }
 
             ActionButton(actions.cancel, "참여 취소", "취소하는 중...", ui.busy == DetailAction.CANCEL, ui.busy != null, primary = false, onClick = onCancel)
+            // 모집이 끝나 취소 버튼이 숨겨졌으면 왜 없는지 알려 줌
+            cancelClosedNotice(d, today)?.let {
+                Text(
+                    it,
+                    Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionButton(actions.edit, "수정", "수정", false, ui.busy != null, Modifier.weight(1f), primary = false, onClick = onEdit)
                 ActionButton(actions.delete, "삭제", "삭제하는 중...", ui.busy == DetailAction.DELETE, ui.busy != null, Modifier.weight(1f), primary = false, onClick = onDelete)

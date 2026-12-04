@@ -241,6 +241,28 @@ class UserQuestLogicTest {
     }
 
     @Test
+    fun whenRecruitingClosedTheMemberIsToldWhyCancelIsGone() {
+        // 오늘 수행, 모집 마감: 취소 버튼 대신 안내
+        assertEquals(CANCEL_CLOSED_MESSAGE, cancelClosedNotice(questDetail(), today))
+        assertEquals(
+            CANCEL_CLOSED_MESSAGE,
+            cancelClosedNotice(questDetail(status = UserQuestStatus.CLOSED, questDate = "2026-12-05", recruiting = false), today),
+        )
+        assertEquals(CANCEL_CLOSED_MESSAGE, cancelClosedNotice(questDetail(status = UserQuestStatus.SUCCEEDED), today))
+        // 모집 중이면 취소 버튼이 있으니 안내 없음
+        assertNull(cancelClosedNotice(recruitingDetail(), today))
+        assertNull(cancelClosedNotice(questDetail(recruitUntil = "2026-12-02", recruiting = true), today))
+        // 만든 사람, 인증한 사람, 참여하지 않은 사람, 끝난 퀘스트는 안내 없음
+        assertNull(cancelClosedNotice(questDetail(isCreator = true), today))
+        assertNull(cancelClosedNotice(questDetail(verified = true), today))
+        assertNull(cancelClosedNotice(questDetail(isMember = false), today))
+        assertNull(cancelClosedNotice(questDetail(status = UserQuestStatus.SUCCEEDED), today.plusDays(1)))
+        for (status in listOf(UserQuestStatus.ENDED, UserQuestStatus.CANCELLED)) {
+            assertNull(status, cancelClosedNotice(questDetail(status = status), today.plusDays(1)))
+        }
+    }
+
+    @Test
     fun afterVerifyingTheMemberCanNeitherVerifyAgainNorCancel() {
         val a = actionsFor(questDetail(verified = true, recruitUntil = "2026-12-02", recruiting = true), today)
         assertFalse(a.verify.visible)
