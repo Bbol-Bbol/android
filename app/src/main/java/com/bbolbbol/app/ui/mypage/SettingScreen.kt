@@ -59,7 +59,7 @@ import kotlinx.serialization.json.jsonPrimitive
 //      - nickname은 안 보냄 (카카오 가입자의 첫 온보딩에서만 쓰는 값. 닉네임은 1번으로 바꿈)
 //      - 성별·나이대·관심 카테고리(1개 이상)는 온보딩처럼 반드시 골라야 함 (OnboardingScreen.kt의 canSubmit과 같은 조건)
 //        UNDISCLOSED(선택 안 함)는 보내지 않고 칩에도 없음
-//      - 한 화면에 다 보이게 프로필 카드들은 다른 카드보다 조금 작게 그림 (아래 "작은 카드" 상수들)
+//      - 한 화면에 다 보이게 프로필 카드들은 다른 카드보다 조금 작게 그림 (MyPageCommon.kt의 "작은 카드" 상수들)
 //   3. 로그아웃     POST   /auth/logout       → 저장된 토큰 삭제 → 시작 화면
 //   4. 탈퇴        DELETE /users/me          (확인 다이얼로그) → 저장된 토큰 삭제 → 시작 화면
 //

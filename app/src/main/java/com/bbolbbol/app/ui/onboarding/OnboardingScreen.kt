@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 //             GET /place-categories  2단계에 보여줄 관심 카테고리 목록
 //   1단계 (PROFILE)   닉네임(카카오 첫 가입만) · 성별 · 연령대  →  [다음]  (성별·연령대 둘 다 골라야 켜짐)
 //   2단계 (INTERESTS) 관심 카테고리 2열 타일 (최대 3개)       →  [시작하기] (1개 이상 골라야 켜짐)
-//                     [시작하기] = PATCH /users/me/onboarding 한 번 → 지도
+//                     [시작하기] = PATCH /users/me/onboarding 한 번 → 홈
 //                     (1단계에서 [다음]을 눌러도 서버에는 아무것도 보내지 않음. 마지막에 한꺼번에 보냄)
 //   2단계에서 뒤로 가기(시스템 뒤로 또는 [이전])  → 1단계로 돌아감. 고른 값은 그대로 남아 있음
 //   [다른 계정으로 로그인] POST /auth/logout → 저장된 토큰 삭제 → AppNavHost가 시작 화면으로 보냄
@@ -325,7 +325,7 @@ class OnboardingViewModel : ViewModel() {
 /**
  * 온보딩 화면. 1단계(성별·연령대)와 2단계(관심 카테고리)를 ui.step에 따라 바꿔 보여줌.
  * @param suggestedNickname 카카오 로그인 응답의 추천 닉네임. 있으면 닉네임 칸에 미리 채움 (없으면 null)
- * @param onDone 온보딩 저장 성공 시 호출 → 지도로
+ * @param onDone 온보딩 저장 성공 시 호출 → 홈으로
  */
 @Composable
 fun OnboardingScreen(
@@ -604,7 +604,7 @@ private fun CategoryTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // 지도 핀 가운데와 같은 발바닥 (theme/Paw.kt의 PawIcon). 정사각형 타일에 맞게 크게
+            // 지도 핀 가운데와 같은 발바닥 (theme/Paw.kt의 PawIcon). 타일 높이의 45% 크기로
             Icon(
                 PawIcon,
                 contentDescription = null,

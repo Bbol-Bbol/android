@@ -74,7 +74,7 @@ class StartViewModel : ViewModel() {
      * 카카오 로그인 전체 흐름.
      * 1) 카카오 SDK로 카카오 access token 받기 (KakaoLogin)
      * 2) 서버 POST /auth/kakao 로 보내서 우리 서버 토큰 받기 (처음이면 서버가 자동 가입시킴)
-     * 3) TokenStore에 저장하고 isNewUser를 화면에 넘김 (true면 온보딩, false면 지도)
+     * 3) TokenStore에 저장하고 isNewUser를 화면에 넘김 (true면 온보딩, false면 홈)
      *    suggestedNickname(카카오 닉네임을 다듬은 추천값, 없으면 null)도 같이 넘겨서 온보딩 닉네임 칸에 미리 채움
      */
     fun kakaoLogin(context: Context, onSuccess: (isNewUser: Boolean, suggestedNickname: String?) -> Unit) {

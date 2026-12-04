@@ -67,7 +67,7 @@ import okhttp3.Request
 //   화면 전체 = 큰 흰 카드 하나 (포인트 내역 PointHistoryScreen.kt와 같은 모양). 그 안을 날짜 제목으로 나눔
 //     ┌──────────────────────────────────┐
 //     │ 오늘 ...........................  │ ← 날짜 제목(포인트 내역과 같은 dayLabel) + 그날 받은 합계
-//     │ [발바닥] 광장시장                    │ ← 한 줄 = MyPageDaySheet.kt의 DayActivityRow (하루 바텀시트와 같음)
+//     │ [발바닥] 광장시장                    │ ← 한 줄 = MyPageDayActivitySheet.kt의 DayActivityRow (하루 바텀시트와 같음)
 //     │        14:20 · 시장 · 재방문 (+350점)│ (사진이 있는 기록은 발바닥 칸에 사진. 누르면 크게 보기)
 //     │ 어제 ...........................  │
 //     │ [사진]   서울숲               +15   │
@@ -290,7 +290,7 @@ fun ActivityLogScreen(onBack: () -> Unit, vm: ActivityLogViewModel = viewModel()
 
 /**
  * 큰 카드 안의 목록: 날짜 제목 줄 + 그날 기록 줄들, 맨 끝에 다음 페이지 받기.
- * 날짜는 ActivityLogUiState.dayGroups. 기록 한 줄은 MyPageDaySheet.kt의 DayActivityRow (하루 바텀시트와 같은 모양).
+ * 날짜는 ActivityLogUiState.dayGroups. 기록 한 줄은 MyPageDayActivitySheet.kt의 DayActivityRow (하루 바텀시트와 같은 모양).
  * 포인트 내역처럼 날짜 제목과 기록을 LazyColumn 항목으로 하나씩 따로 그림
  * → 하루 기록이 많아도 화면에 보이는 줄만 그려서 스크롤이 가벼움
  */
@@ -301,7 +301,7 @@ private fun LazyListScope.completionLogItems(ui: ActivityLogUiState, vm: Activit
         item(key = "d${day.date}") { ActivityDayHeader(day, isFirst = index == 0) }
         // 그날의 기록들. key = 도착 인증 ID
         items(day.items, key = { "c${it.completionId}" }) { c ->
-            // 한 줄 모양은 MyPageDaySheet.kt의 DayActivityRow (하루 바텀시트와 같은 모양, 포인트 내역과는 다름)
+            // 한 줄 모양은 MyPageDayActivitySheet.kt의 DayActivityRow (하루 바텀시트와 같은 모양, 포인트 내역과는 다름)
             // 사진을 누르면 ViewModel에 알려서 사진 크게 보기 창을 띄움
             DayActivityRow(
                 c,
@@ -357,7 +357,7 @@ private fun ActivityDayHeader(day: ActivityDay, isFirst: Boolean) {
 // 사진 보기 (이 파일에서만 씀)
 // =====================================================================================
 
-// 목록 썸네일 크기(64dp)와 줄여 읽는 크기(384px)는 MyPageDaySheet.kt의 DAY_PHOTO_SIZE / DAY_PHOTO_DECODE_PX
+// 목록 썸네일 크기(64dp)와 줄여 읽는 크기(384px)는 MyPageDayActivitySheet.kt의 DAY_PHOTO_SIZE / DAY_PHOTO_DECODE_PX
 
 /** 크게 보기용으로 줄여서 읽을 크기(px). 원본(최대 10MB)을 그대로 읽으면 메모리가 모자랄 수 있어서 이 정도로 줄임 */
 private const val FULL_DECODE_PX = 2048
@@ -410,7 +410,7 @@ private sealed interface PhotoState {
  * 주소(url)로 사진을 받아서 그림. 받는 중이면 동그라미, 실패하면 "사진을 못 불러왔어요".
  * 같은 사진은 PhotoLoader가 메모리에 보관해서 스크롤로 다시 보여도 새로 받지 않음.
  * maxSide: 사진의 긴 변을 이 px 정도까지 줄여서 읽음 (썸네일은 작게, 크게 보기는 크게)
- * internal: 하루 바텀시트·활동 일지 한 줄(MyPageDaySheet.kt의 DayActivityRow)이 같은 썸네일을 써서 private 대신 internal
+ * internal: 하루 바텀시트·활동 일지 한 줄(MyPageDayActivitySheet.kt의 DayActivityRow)이 같은 썸네일을 써서 private 대신 internal
  */
 @Composable
 internal fun RemotePhoto(
