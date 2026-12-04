@@ -15,7 +15,7 @@ data class AcceptedQuest(
     val lng: Double,
     val radius: Int, // 인증 반경(m). 이 안에 들어오면 "도착"
     val expectedPoint: Int, // 수락할 때 본 예상 점수
-    val category: String = "", // 카테고리 코드. 지도 마커 색에 씀
+    val category: String = "", // 카테고리 코드. 지도 마커 색과, 홈·지도의 진행 중인 퀘스트 장소 아이콘(PlaceIcon) 색에 씀
 )
 
 /**

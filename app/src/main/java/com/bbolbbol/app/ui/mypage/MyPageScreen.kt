@@ -1,5 +1,8 @@
 package com.bbolbbol.app.ui.mypage
 
+import android.content.ContentResolver
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,22 +32,18 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import android.content.ContentResolver
-import android.net.Uri
-import android.graphics.BitmapFactory
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.ProfileColorRequest
@@ -52,9 +51,9 @@ import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
+import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -680,25 +679,5 @@ private fun PointLine(totalPoint: Long?, onClick: () -> Unit) {
         )
         Spacer(Modifier.width(2.dp)) // 글자와 화살표 사이 간격
         Chevron(tint = MaterialTheme.colorScheme.onSurfaceVariant) // 흐린 ">" (카드 제목 줄의 화살표와 같은 색)
-    }
-}
-
-/** 숫자 칸 하나: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬. 홈 화면(HomeScreen.kt)에서 씀 */
-@Composable
-internal fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        OneLineText(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OneLineText(
-            value,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }

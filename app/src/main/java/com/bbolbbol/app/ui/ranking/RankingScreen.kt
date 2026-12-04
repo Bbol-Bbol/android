@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -396,16 +397,17 @@ private fun RankRow(
 ) {
     Row(
         Modifier
-            .fillMaxWidth()
+            .padding(horizontal = 6.dp) // 흰 카드 안쪽으로 6dp 들여서 보라색 둥근 모서리가 보이게
+            .clip(MaterialTheme.shapes.medium) // 누를 때 물결도 이 모양 안에서만
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .background(if (highlight) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp), // 6 + 10 = 16dp라 글자 위치는 지금과 같음
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             "$rank",
-            Modifier.width(32.dp),
+            Modifier.width(28.dp), // 순위 칸. 세 자리(100위)까지 들어가는 폭
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

@@ -36,7 +36,7 @@ import com.bbolbbol.app.data.UserQuestSummary
 import com.bbolbbol.app.data.userQuestCall
 import com.bbolbbol.app.ui.map.QuestProgress
 import com.bbolbbol.app.ui.theme.BbolPastels
-import com.bbolbbol.app.ui.theme.PawAvatar
+import com.bbolbbol.app.ui.theme.PlaceIcon
 import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -185,6 +185,7 @@ internal fun ProgressQuestRow(
     trailing: String,
     onClick: () -> Unit,
     horizontalPadding: Dp,
+    category: String = "", // 장소 카테고리 코드. 왼쪽 아이콘(PlaceIcon) 색. 모르면 기본색
     done: Boolean = false,
     action: (@Composable () -> Unit)? = null,
 ) {
@@ -201,7 +202,7 @@ internal fun ProgressQuestRow(
                 Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
         } else {
-            PawAvatar(MaterialTheme.colorScheme.tertiaryContainer, 40.dp)
+            PlaceIcon(category, 48.dp)
         }
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

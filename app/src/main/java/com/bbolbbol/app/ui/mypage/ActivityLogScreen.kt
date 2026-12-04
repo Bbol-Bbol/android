@@ -45,7 +45,7 @@ import com.bbolbbol.app.data.Category
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.apiCall
-import com.bbolbbol.app.ui.map.CategoryChips
+import com.bbolbbol.app.ui.theme.CategoryChips
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,7 +79,7 @@ import okhttp3.Request
 //   photoUrl (위 응답 안의 필드) 사진 주소. API 호출이 아니라 주소로 이미지를 바로 받음 (아래 PhotoLoader)
 //   GET /place-categories       카테고리 코드 → 이름 (한 줄 둘째 줄의 "카페" 글자, 위쪽 카테고리 버튼 줄)
 //
-// 카테고리 버튼 줄 (MapScreen.kt의 CategoryChips를 가져다 씀. 지도와 같은 모양, 여기선 그림자 없음):
+// 카테고리 버튼 줄 (PillChip.kt의 CategoryChips를 가져다 씀. 지도와 같은 모양):
 //   버튼을 고르면 GET /users/me/completions?category=코드 로 처음부터 다시 받음. [전체]면 category 없이
 //
 // 재방문 표시:
@@ -88,7 +88,7 @@ import okhttp3.Request
 //   (ActivityLogUiState.revisitIds)
 //
 // 사진 보기:
-//   한 줄 왼쪽 48dp 칸의 사진(사진 있는 기록만) → 누르면 전체 화면으로 크게 보기, X나 뒤로가기로 닫기
+//   한 줄 왼쪽 64dp 칸의 사진(사진 있는 기록만) → 누르면 전체 화면으로 크게 보기, X나 뒤로가기로 닫기
 //   이미지 라이브러리(Coil 등)를 build.gradle에 추가하지 않고, 이미 있는 OkHttp + BitmapFactory로 직접 받아서 그림
 // =====================================================================================
 
@@ -111,7 +111,7 @@ data class ActivityLogUiState(
     /** 카테고리 코드를 화면용 이름으로. 이름 목록을 아직 못 받았으면 코드 그대로 */
     fun categoryName(code: String) = categoryNames[code] ?: code
 
-    /** 카테고리 버튼 줄(MapScreen.kt의 CategoryChips)에 넘길 목록. categoryNames가 LinkedHashMap이라 서버 순서 그대로 */
+    /** 카테고리 버튼 줄(PillChip.kt의 CategoryChips)에 넘길 목록. categoryNames가 LinkedHashMap이라 서버 순서 그대로 */
     val categoryList: List<Category>
         get() = categoryNames.map { (code, name) -> Category(code, name) }
 

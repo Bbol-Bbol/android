@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.dp
 // 뽈뽈의 상징인 발바닥을 여러 화면에서 같이 쓰려고 한곳에 모음.
 //   PawPath   : 발바닥 모양 경로. PawIcon과 지도 핀(MapScreen)이 같이 씀
 //   PawIcon   : 아이콘 (Icon(PawIcon, ...))
+//   PlaceIcon : 카테고리 색 둥근 네모 안의 발바닥. 장소 아이콘 (홈·지도 퀘스트 줄, 포인트 내역, 하루 시트·활동 일지)
 //   PawAvatar : 파스텔 동그라미 안의 발바닥. 프로필 사진 자리 (마이페이지, 랭킹, 지도)
 //   PawMascot : 큰 흰 발바닥 마스코트 (시작 화면)
 // 같은 패키지(ui.theme)라서 이 파일로 옮겨도 다른 화면의 import는 바꿀 필요 없음
@@ -54,6 +56,29 @@ val PawIcon: ImageVector = ImageVector.Builder("Paw", 24.dp, 24.dp, 24f, 24f)
 fun PawAvatar(color: Color, size: Dp, modifier: Modifier = Modifier) {
     Box(modifier.size(size).background(color, CircleShape), contentAlignment = Alignment.Center) {
         Icon(PawIcon, contentDescription = null, Modifier.size(size * 0.55f), tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/**
+ * 장소 아이콘. 카테고리 색을 연하게(18%) 깐 둥근 네모 + 같은 색 발바닥.
+ * 장소가 나오는 곳은 모두 이걸 써서 같은 모양으로 보임 (사람 프로필은 동그라미 PawAvatar)
+ *   쓰는 곳: 홈·지도 퀘스트 줄(MapHomeCommon.kt의 QuestRow, 48dp), 포인트 내역(48dp),
+ *           하루 시트·활동 일지에서 사진이 없을 때(MyPageDayActivitySheet.kt, 64dp)
+ * category: 카테고리 코드 (Color.kt의 categoryColor로 색을 정함. 모르는 코드면 기본 보라)
+ * size: 네모 한 변. 발바닥은 그 50% 크기
+ * 모양: 카드와 같은 MaterialTheme.shapes.medium (Shape.kt, 20dp)
+ */
+@Composable
+fun PlaceIcon(category: String, size: Dp, modifier: Modifier = Modifier) {
+    val color = categoryColor(category)
+    Box(
+        modifier
+            .size(size)
+            .clip(MaterialTheme.shapes.medium)
+            .background(color.copy(alpha = 0.18f)), // 카테고리 색을 연하게 깔기
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(PawIcon, contentDescription = null, Modifier.size(size * 0.5f), tint = color)
     }
 }
 

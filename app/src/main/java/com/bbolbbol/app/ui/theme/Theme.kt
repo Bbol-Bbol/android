@@ -11,7 +11,7 @@ import androidx.compose.runtime.Composable
  *   Type.kt     : 글꼴 (BbolTypography)
  *   Shape.kt    : 모서리 둥글기 (BbolShapes)
  *   Theme.kt    : 위 셋을 MaterialTheme에 묶는 BbolTheme (이 파일)
- *   Paw.kt      : 발바닥 그림 (PawIcon, PawAvatar, PawMascot)
+ *   Paw.kt      : 발바닥 그림 (PawIcon, PawAvatar, PawMascot, PlaceIcon)
  *   PillTabs.kt : 알약 모양 탭
  *   PillTextField.kt : 알약 모양 입력칸
  *   PillChip.kt : 알약 모양 칩 (PillChip, 카테고리 버튼 줄 CategoryChips)

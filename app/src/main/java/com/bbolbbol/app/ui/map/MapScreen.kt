@@ -24,10 +24,8 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,8 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color as ComposeColor
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -120,11 +117,13 @@ import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.distanceMeters
 import com.bbolbbol.app.ui.theme.BbolPastels
+import com.bbolbbol.app.ui.theme.CategoryChips
 import com.bbolbbol.app.ui.theme.Celebration
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
+import com.bbolbbol.app.ui.theme.PlaceIcon
 import com.bbolbbol.app.ui.theme.categoryColor
 import com.bbolbbol.app.ui.userquest.UserQuestPlaceButton
 import com.google.android.gms.location.CurrentLocationRequest
@@ -166,6 +165,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.coroutines.resume
+import androidx.compose.ui.graphics.Color as ComposeColor
 
 // 내 위치를 모를 때(위치 권한이 없거나 아직 못 받음) 지도를 처음 열면 보여줄 위치(경복궁)와 첫 장소 검색 기준.
 // 지도는 어딘가를 띄워야 해서 남겨 둠. 추천은 이 위치를 쓰지 않음 (내 위치나 지금 보고 있는 지도 한가운데 기준)
@@ -973,6 +973,7 @@ private fun RecommendedRow(
     // 내 위치를 알 때만 거리를 보여줌
     trailingSub = myLocation?.let { distanceText(it.distanceTo(LatLng.from(place.lat, place.lng))) },
     onClick = { onPlaceClick(place.placeId) },
+    category = place.category, // 왼쪽 아이콘 색
 )
 
 /** 진행 중인 퀘스트 하나의 지금 상태. distance = 내 위치에서의 거리(m, 모르면 null), arrived = 인증 반경 안인지 */
@@ -1107,57 +1108,6 @@ internal fun ArriveButton(onClick: () -> Unit, onPrimary: Boolean = false) {
 }
 
 /**
- * 지도 위 카테고리 버튼 줄: [전체] [유적지] [카페] ... 옆으로 밀어서 봄.
- * 버튼의 색 점은 그 카테고리의 마커 색. selected = 고른 카테고리 코드(null = 전체)
- * 지도 화면 것인데, 활동 일지(ActivityLogScreen.kt)가 가져다 씀 → private 대신 internal.
- * 쓰는 곳:
- *  - MapScreen        : 지도 위에 떠 있는 버튼 (elevated = true, 그림자 있음)
- *  - ActivityLogScreen: 활동 일지 목록 위 (elevated = false, 그림자 없음)
- * 활동 일지에서 칩을 빼게 되면 internal → private로 돌리고, elevated / contentPadding 옵션도 지워도 됨
- * (지도는 두 옵션 모두 기본값을 씀)
- */
-@Composable
-internal fun CategoryChips(
-    categories: List<Category>,
-    selected: String?,
-    onSelect: (code: String?) -> Unit,
-    modifier: Modifier = Modifier,
-    elevated: Boolean = true,
-    contentPadding: Dp = 0.dp,
-) {
-    Row(
-        modifier
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = contentPadding),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        val all = listOf<Pair<String?, String>>(null to "전체") + categories.map { it.code to it.name }
-        all.forEach { (code, name) ->
-            val on = code == selected
-            val color = code?.let(::categoryColor) ?: MaterialTheme.colorScheme.primary
-            Surface(
-                selected = on,
-                onClick = { onSelect(code) },
-                shape = CircleShape,
-                // 고른 버튼은 그 카테고리 색을 옅게 칠하고 테두리를 두름
-                color = if (on) color.copy(alpha = 0.22f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
-                border = if (on) BorderStroke(1.5.dp, color) else null,
-                shadowElevation = if (elevated) 2.dp else 0.dp, // 그림자는 elevated일 때만
-            ) {
-                Row(
-                    Modifier.height(36.dp).padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(Modifier.size(10.dp).background(color, CircleShape))
-                    Text(name, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
-    }
-}
-
-/**
  * 퀘스트 줄의 작은 꼬리표. 장소 시트의 분류 칩과 같은 색이고, Surface가 글자색을 바탕색에 맞춰 줌.
  * 이 파일의 Color는 마커를 그리는 android.graphics.Color라서 Compose 색은 전체 이름으로 적음
  */
@@ -1226,6 +1176,8 @@ private fun TagKind.color(): ComposeColor = when (this) {
     TagKind.CATEGORY -> MaterialTheme.colorScheme.primaryContainer
 }
 
+/** 퀘스트 줄 왼쪽 장소 아이콘 크기. 포인트 내역 아이콘(VISIT_ICON_BOX)과 같은 48dp */
+internal val PLACE_ICON_SIZE = 48.dp
 /**
  * 퀘스트 한 줄: 동그라미 | 이름 + 꼬리표 + 설명 | 오른쪽 값(+ 작은 글자)이나 버튼. 추천 목록과 홈 화면(HomeScreen.kt)이 같이 씀.
  * 꼬리표(tags)는 추천 장소에만 붙임(예: "20대 남성 인기", "뽈뽈 추천", "카페"). 많으면 다음 줄로 넘어감.
@@ -1242,6 +1194,7 @@ internal fun QuestRow(
     trailingSub: String? = null,
     done: Boolean = false, // 오늘 인증한 곳이면 발바닥 대신 체크
     horizontalPadding: Dp = 24.dp,
+    category: String = "", // 장소 카테고리 코드. 왼쪽 아이콘(PlaceIcon) 색을 정함
     action: (@Composable () -> Unit)? = null, // 있으면 오른쪽 값 대신 이것을 그림 (홈의 [도착 완료])
 ) {
     Row(
@@ -1253,11 +1206,16 @@ internal fun QuestRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (done) {
-            Box(Modifier.size(40.dp).background(BbolPastels[3], CircleShape), contentAlignment = Alignment.Center) {
+            // 인증한 곳: 장소 아이콘(PlaceIcon)과 같은 48dp 둥근 네모 안에 체크
+            Box(
+                Modifier.size(PLACE_ICON_SIZE).clip(MaterialTheme.shapes.medium).background(BbolPastels[3]),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
         } else {
-            PawAvatar(MaterialTheme.colorScheme.tertiaryContainer, 40.dp)
+            // 카테고리 색 둥근 네모 + 발바닥 (theme/Paw.kt). 포인트 내역·활동 일지와 같은 모양
+            PlaceIcon(category, PLACE_ICON_SIZE)
         }
         Column(Modifier.weight(1f)) {
             Text(

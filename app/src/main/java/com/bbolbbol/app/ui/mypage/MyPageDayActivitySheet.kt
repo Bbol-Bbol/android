@@ -3,7 +3,6 @@ package com.bbolbbol.app.ui.mypage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,8 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.bbolbbol.app.data.CompletionLogItem
-import com.bbolbbol.app.ui.theme.PawIcon
-import com.bbolbbol.app.ui.theme.categoryColor
+import com.bbolbbol.app.ui.theme.PlaceIcon
 import java.time.LocalDate
 
 // =====================================================================================
@@ -150,7 +147,7 @@ internal fun DayActivityRow(
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val photoModifier = Modifier
             .size(DAY_PHOTO_SIZE)
-            .clip(MaterialTheme.shapes.small)
+            .clip(MaterialTheme.shapes.medium) // 장소 아이콘(PlaceIcon)과 같은 모서리 (20dp)
         val url = c.photoUrl
         if (url != null) {
             RemotePhoto(
@@ -163,18 +160,8 @@ internal fun DayActivityRow(
                     .background(MaterialTheme.colorScheme.surfaceVariant), // 받는 중/실패일 때 보이는 칸
             )
         } else {
-            val color = categoryColor(c.category)
-            Box(
-                photoModifier.background(color.copy(alpha = 0.18f)), // 포인트 내역과 같은 연한 정도
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    PawIcon,
-                    contentDescription = null,
-                    tint = color,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+            // 사진이 없으면 장소 아이콘 (theme/Paw.kt의 PlaceIcon). 홈·지도 퀘스트 줄, 포인트 내역과 같은 모양
+            PlaceIcon(c.category, DAY_PHOTO_SIZE)
         }
         Spacer(Modifier.width(14.dp))
 
