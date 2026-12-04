@@ -84,7 +84,7 @@ internal fun CategoryCard(ui: MyPageUiState) {
                 // 제목 줄(CardHeader)이 없는 카드라서 MyPageCommon.kt 규칙대로 위아래 CARD_V_PADDING(16dp)
                 .padding(horizontal = CARD_H_PADDING, vertical = CARD_V_PADDING),
         ) {
-            OneLineText(categoryTitle(ui.period, ui.anchor), style = MaterialTheme.typography.titleMedium)
+            OneLineText(categoryTitle(ui.period, ui.anchor), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
             Spacer(Modifier.height(16.dp))
             when {
                 total > 0 -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -175,7 +175,7 @@ private fun LegendEntry(color: Color, name: String, percent: String, modifier: M
         OneLineText(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         OneLineText(
             percent,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.End,
         )
     }

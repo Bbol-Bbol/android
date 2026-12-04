@@ -3,7 +3,6 @@ package com.bbolbbol.app.ui.mypage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,8 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.bbolbbol.app.data.CompletionLogItem
-import com.bbolbbol.app.ui.theme.PawIcon
-import com.bbolbbol.app.ui.theme.categoryColor
+import com.bbolbbol.app.ui.theme.PlaceIcon
 import java.time.LocalDate
 
 // =====================================================================================
@@ -50,10 +47,10 @@ import java.time.LocalDate
 
 // ---------------- 3-1) 하루 바텀시트 ----------------
 
-/** 바텀시트 한 줄의 사진(또는 발바닥 아이콘) 칸 크기. 활동 일지 썸네일(64dp)과 같음 */
+/** 바텀시트 한 줄의 사진(또는 발바닥 아이콘) 칸 크기. 활동 일지도 이 값을 같이 씀 */
 private val DAY_PHOTO_SIZE = 64.dp
 
-/** 사진을 줄여 읽는 긴 변 px. 활동 일지 썸네일(THUMBNAIL_DECODE_PX)과 같은 값 → 같은 사진이면 캐시를 같이 씀 */
+/** 사진을 줄여 읽는 긴 변 px. 활동 일지도 이 값을 같이 씀 */
 private const val DAY_PHOTO_DECODE_PX = 384
 
 /** 기록이 많을 때 바텀시트가 화면을 다 덮지 않게 목록 최대 높이 (넘치면 안에서 스크롤) */
@@ -87,7 +84,7 @@ internal fun DayActivitySheet(day: LocalDate, ui: MyPageUiState, onSeeAll: () ->
                         append("을 다녀왔어요!")
                     }
                 },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
                 modifier = Modifier.weight(1f),
             )
             // 작은 글자 링크 (큰 버튼 없음). 카드 제목 줄(CardHeader)의 "전체 보기 >"와 같은 모양·누르는 영역
@@ -150,7 +147,7 @@ internal fun DayActivityRow(
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val photoModifier = Modifier
             .size(DAY_PHOTO_SIZE)
-            .clip(MaterialTheme.shapes.small)
+            .clip(MaterialTheme.shapes.medium) // 장소 아이콘(PlaceIcon)과 같은 모서리 (20dp)
         val url = c.photoUrl
         if (url != null) {
             RemotePhoto(
@@ -163,18 +160,8 @@ internal fun DayActivityRow(
                     .background(MaterialTheme.colorScheme.surfaceVariant), // 받는 중/실패일 때 보이는 칸
             )
         } else {
-            val color = categoryColor(c.category)
-            Box(
-                photoModifier.background(color.copy(alpha = 0.18f)), // 포인트 내역과 같은 연한 정도
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    PawIcon,
-                    contentDescription = null,
-                    tint = color,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+            // 사진이 없으면 장소 아이콘 (theme/Paw.kt의 PlaceIcon). 홈·지도 퀘스트 줄, 포인트 내역과 같은 모양
+            PlaceIcon(c.category, DAY_PHOTO_SIZE)
         }
         Spacer(Modifier.width(14.dp))
 
@@ -182,7 +169,7 @@ internal fun DayActivityRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OneLineText(
                 c.placeName,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OneLineText(

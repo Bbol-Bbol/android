@@ -36,7 +36,7 @@ import com.bbolbbol.app.data.UserQuestSummary
 import com.bbolbbol.app.data.userQuestCall
 import com.bbolbbol.app.ui.map.QuestProgress
 import com.bbolbbol.app.ui.theme.BbolPastels
-import com.bbolbbol.app.ui.theme.PawAvatar
+import com.bbolbbol.app.ui.theme.PlaceIcon
 import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -192,6 +192,7 @@ internal fun ProgressQuestRow(
     trailing: String,
     onClick: () -> Unit,
     horizontalPadding: Dp,
+    category: String = "", // 장소 카테고리 코드. 왼쪽 아이콘(PlaceIcon) 색. 모르면 기본색
     done: Boolean = false,
     action: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null, // 꾹 누름 (개인 퀘스트: 포기 확인 창, ui/guide/QuestGiveUp.kt)
@@ -209,10 +210,10 @@ internal fun ProgressQuestRow(
                 Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
         } else {
-            PawAvatar(MaterialTheme.colorScheme.tertiaryContainer, 40.dp)
+            PlaceIcon(category, 48.dp)
         }
         Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ProgressKindTag(kind, Modifier.padding(top = 4.dp))
             if (sub.isNotEmpty()) Text(
                 // QuestRow와 같이: 붙어 있는 글자 사이에 줄바꿈 금지 문자(U+2060)를 넣어 띄어쓰기에서만 줄이 바뀌게 함

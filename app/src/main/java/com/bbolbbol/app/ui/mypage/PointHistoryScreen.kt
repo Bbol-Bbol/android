@@ -1,6 +1,5 @@
 package com.bbolbbol.app.ui.mypage
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,8 +42,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PointHistoryItem
 import com.bbolbbol.app.data.PointSummary
 import com.bbolbbol.app.data.apiCall
-import com.bbolbbol.app.ui.theme.PawIcon
-import com.bbolbbol.app.ui.theme.categoryColor
+import com.bbolbbol.app.ui.theme.PlaceIcon
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -318,7 +316,7 @@ fun PointHistoryScreen(onBack: () -> Unit, vm: PointHistoryViewModel = viewModel
 
 /**
  *   누적 포인트                 ← 작고 흐리게
- *   1,300 점                    ← 숫자는 아주 크게(굵게), "점"은 작게. 바닥선(baseline)을 맞춤
+ *   1,300 점                    ← 숫자는 아주 크게, "점"은 작게. 바닥선(baseline)을 맞춤
  *   오늘 +350점 · 인증 6회       ← 보라색(primary)
  */
 @Composable
@@ -335,7 +333,7 @@ private fun SummarySection(ui: PointHistoryUiState) {
             Text(
                 summary?.let { "%,d".format(it.totalPoint) } ?: "-", // 1300 → "1,300" (단위 "점"은 작게 옆에 따로)
                 style = MaterialTheme.typography.displaySmall, // 36sp. 화면에서 가장 큰 글자
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier.alignByBaseline(), // 옆의 작은 "점"과 글자 바닥선을 맞춤
             )
             if (summary != null) {
@@ -406,7 +404,7 @@ private fun FilterMenu(selected: PointFilter, onSelect: (PointFilter) -> Unit) {
                             Text(
                                 filter.label,
                                 // 지금 고른 항목은 굵게 + 보라색
-                                fontWeight = if (filter == selected) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (filter == selected) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (filter == selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
                         },
@@ -457,35 +455,30 @@ private val VISIT_ICON_BOX = 48.dp
  *   [아이콘]  광장시장                     +350
  *            14:20 · 사진 보너스 포함
  *
- * - 아이콘: 카테고리 색(ui/theme/Color.kt의 categoryColor, 지도 마커와 같은 색)을 연하게 깐 둥근 네모 + 같은 색 발바닥.
- *   발바닥은 ui/theme/Paw.kt의 PawIcon (지도 화면 버튼과 같은 그림). 카테고리는 색으로 구분함
+ * - 아이콘: ui/theme/Paw.kt의 PlaceIcon. 카테고리 색(Color.kt의 categoryColor, 지도 마커와 같은 색)을
+ *   연하게 깐 둥근 네모 + 같은 색 발바닥. 홈·지도 퀘스트 줄, 활동 일지와 같은 모양. 카테고리는 색으로 구분함
  * - 아래 줄: 방문 시각 + 사진 보너스가 들어 있으면 "사진 보너스 포함"
  *   (사진 보너스만 받아 온 줄 = 필터가 "사진 보너스"일 때는 "사진 보너스")
  * - 점수: 이 방문으로 받은 합계, 굵은 보라색. 단위 "점"은 빼고 숫자만
  */
 @Composable
 private fun VisitRow(visit: PointVisit) {
-    val color = categoryColor(visit.category)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(VISIT_ICON_BOX)
-                .clip(MaterialTheme.shapes.medium)
-                .background(color.copy(alpha = 0.18f)), // 카테고리 색을 연하게 깔기
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(PawIcon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) // 뽈뽈 발바닥 (Paw.kt)
-        }
+        // 카테고리 색 둥근 네모 + 발바닥 (theme/Paw.kt의 PlaceIcon). 홈·지도 퀘스트 줄, 활동 일지와 같은 모양
+        PlaceIcon(visit.category, VISIT_ICON_BOX)
         Spacer(Modifier.width(14.dp))
 
         // 장소 이름 + 시각 줄. weight(1f)라 이름이 길면 ...으로 줄고 오른쪽 점수는 항상 보임
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            OneLineText(visit.placeName, style = MaterialTheme.typography.titleLarge)
+            OneLineText(
+                visit.placeName,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
             OneLineText(
                 visitDetail(visit),
                 style = MaterialTheme.typography.bodySmall,
@@ -496,13 +489,13 @@ private fun VisitRow(visit: PointVisit) {
         Text(
             "+%,d".format(visit.point), // "+350"
             style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary,
         )
     }
 }
 
-/** 방문 줄의 아래 글자: "14:20", "14:20 · 사진 보너스 포함", "14:20 · 사진 보너스", "14:20 · 재방문" */
+/** 방문 줄의 아래 글자: "14:20", "14:20 · 사진 보너스 포함", "14:20 · 사진 보너스", "14:20 · 재방문", "14:20 · 파티 퀘스트 성공" */
 private fun visitDetail(visit: PointVisit): String {
     val time = visit.visitedAt.substringAfter('T', "").take(5) // "2026-12-01T14:20:00" → "14:20"
     val extra = when {

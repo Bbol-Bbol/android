@@ -51,9 +51,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -85,7 +88,6 @@ import com.bbolbbol.app.ui.mypage.CARD_H_PADDING
 import com.bbolbbol.app.ui.mypage.CARD_V_PADDING
 import com.bbolbbol.app.ui.mypage.CardHeader
 import com.bbolbbol.app.ui.mypage.MyPageCard
-import com.bbolbbol.app.ui.mypage.StatCell
 import com.bbolbbol.app.ui.mypage.fetchCategoryNames
 import com.bbolbbol.app.ui.mypage.formatPoint
 import com.bbolbbol.app.ui.mypage.formatPointGain
@@ -176,6 +178,7 @@ internal data class HomeUiState(
  * 사진 보너스 대기, 추천 퀘스트의 한 줄.
  * deadline = 사진 보너스 마감 시각 (사진 보너스 대기 줄에만 있음).
  * tags = 추천 장소 줄에 붙이는 꼬리표 (homeTags)
+ * category 장소 카테고리 코드. 줄 왼쪽 아이콘 색(PlaceIcon)
  */
 internal data class HomeQuest(
     val placeId: Long,
@@ -185,6 +188,7 @@ internal data class HomeQuest(
     val done: Boolean,
     val deadline: LocalDateTime? = null,
     val tags: List<RowTag> = emptyList(),
+    val category: String = "", //장소 카테고리 코드. 줄 왼쪽 아이콘 색(PlaceIcon)
 )
 
 /** 위경도 한 점. 홈이 추천을 받은 기준 위치를 기억할 때 씀 (단위 테스트에서도 쓰려고 android Location 대신) */
@@ -253,12 +257,12 @@ internal fun homeQuests(
 ): List<HomeQuest> =
     flattenSections(sections).filterNot { it.isCompleted || it.placeId in acceptedIds }.take(TODO_COUNT)
         .map {
-            HomeQuest(it.placeId, it.name, sub = "", "${it.expectedPoint}점", done = false, tags = homeTags(it, categoryNames))
+            HomeQuest(it.placeId, it.name, sub = "", "${it.expectedPoint}점", done = false, tags = homeTags(it, categoryNames), category = it.category)
         } +
         done.map {
             // completedAt 예: 2026-11-29T20:30:12 → "20:30"
             val time = it.completedAt.substringAfter('T').take(5)
-            HomeQuest(it.placeId, it.placeName, "인증 완료 · $time", formatPointGain(it.earnedPoint), done = true)
+            HomeQuest(it.placeId, it.placeName, "인증 완료 · $time", formatPointGain(it.earnedPoint), done = true, category = it.category)
         }
 
 /** 사진 보너스 마감 시각(인증 + 1시간). 사진을 이미 올렸거나 마감이 지났으면 null */
@@ -374,7 +378,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         val reward = apiCall { Network.api.place(c.placeId) }.getOrNull()?.rewardPoint
                         if (c.earnedPoint != reward) return@async null
                         // sub(남은 시간)는 화면이 1초마다 채움 (photoBonusRows)
-                        HomeQuest(c.placeId, c.placeName, sub = "", "+${PHOTO_BONUS_POINT}점", done = false, deadline = deadline)
+                        HomeQuest(c.placeId, c.placeName, sub = "", "+${PHOTO_BONUS_POINT}점", done = false, deadline = deadline, category = c.category)
                     }
                 }
             }?.awaitAll()?.filterNotNull()
@@ -766,6 +770,7 @@ private fun InProgressRow(
                 trailing = "${quest.expectedPoint}점",
                 onClick = { onPlaceGuide(quest.placeId) },
                 horizontalPadding = horizontalPadding,
+                category = quest.category, // 왼쪽 아이콘 색 (PlaceIcon)
                 action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
                 onLongClick = { onGiveUp(quest) },
             )
@@ -810,4 +815,43 @@ private fun HomeQuestRow(quest: HomeQuest, onPlaceClick: (placeId: Long) -> Unit
     tags = quest.tags,
     done = quest.done,
     horizontalPadding = CARD_H_PADDING,
+    category = quest.category, // 왼쪽 아이콘 색
 )
+
+/** 한 줄에 안 들어가면 글자를 줄여서 한 줄로. 홈 맨 위 버튼과 오늘 카드 숫자 칸(StatCell)이 씀 */
+@Composable
+private fun OneLineText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current, // 버튼 안이면 labelLarge
+    color: Color = LocalContentColor.current,
+    textAlign: TextAlign? = null,
+) {
+    BasicText(
+        text,
+        modifier,
+        style = style.copy(color = color, textAlign = textAlign ?: style.textAlign),
+        maxLines = 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
+}
+
+/** 숫자 칸 하나: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬. */
+@Composable
+private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        OneLineText(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OneLineText(
+            value,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
