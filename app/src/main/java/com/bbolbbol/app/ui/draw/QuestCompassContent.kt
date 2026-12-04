@@ -81,7 +81,8 @@ internal fun QuestCompassContent(
         when {
             arrived -> Text("도착했어요!", style = MaterialTheme.typography.titleLarge)
             meters != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                arrow?.let { degrees -> CompassArrow(degrees.toFloat()) }
+                // 센서가 있고 내 위치를 알면 동그라미 자리를 늘 둠. 방향을 잡는 동안에는 화살표만 숨겨서 글자가 옆으로 튀지 않게
+                if (compass?.hasSensor == true && here != null) CompassArrow(arrow?.toFloat())
                 Column(Modifier.weight(1f)) {
                     Text(
                         "여기서 ${distanceText(meters.toFloat())} · 걸어서 약 ${walkMinutes(meters)}분",
