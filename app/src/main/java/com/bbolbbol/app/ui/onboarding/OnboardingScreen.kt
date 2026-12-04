@@ -509,7 +509,7 @@ private fun ProfileStep(ui: OnboardingUiState, vm: OnboardingViewModel) {
  *   └──────────────┘ └──────────────┘   가로는 두 타일이 줄을 반씩 나눔
  * - 서버(GET /place-categories)가 주는 카테고리를 두 개씩 묶어 한 줄에 놓음. 8개면 4줄
  * - 가로: 두 타일이 줄 너비를 반씩 나눔(weight). 세로: 맨 위 TILE_HEIGHT로 고정
- * - 아이콘·여백은 TILE_HEIGHT에 비례해서 따라감 (글씨는 labelSmall 고정)
+ * - 아이콘·여백은 TILE_HEIGHT에 비례해서 따라감 (글씨는 labelLarge 고정)
  * - 아이콘은 지도 핀 가운데에 그려지는 것과 같은 발바닥(theme/Paw.kt의 PawIcon)
  * - 바깥 Column이 이미 스크롤되므로 LazyVerticalGrid 대신 chunked(2) + Row로 그림
  *   (스크롤되는 Column 안에 Lazy 목록을 넣으면 높이를 못 정해서 오류가 남)
@@ -611,10 +611,10 @@ private fun CategoryTile(
                 modifier = Modifier.size(iconSize),
                 tint = iconTint
             )
-            // 이름은 아이콘 아래에 작은 글씨로
+            // 이름은 아이콘 아래에 글씨로
             Text(
                 category.name,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis, // 이름이 길어도 한 줄로, 넘치면 … 처리
@@ -638,7 +638,7 @@ private fun CategoryTile(
 private fun SectionTitle(title: String, hint: String? = null) {
     Text(
         text = if (hint != null) "$title  ·  $hint" else title,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleMedium, // 섹션 제목 16sp로 통일 (설정의 카드 제목과 같은 크기)
         modifier = Modifier.padding(top = 8.dp),
     )
 }

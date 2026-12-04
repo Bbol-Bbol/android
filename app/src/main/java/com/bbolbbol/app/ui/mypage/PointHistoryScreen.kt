@@ -316,7 +316,7 @@ fun PointHistoryScreen(onBack: () -> Unit, vm: PointHistoryViewModel = viewModel
 
 /**
  *   누적 포인트                 ← 작고 흐리게
- *   1,300 점                    ← 숫자는 아주 크게(굵게), "점"은 작게. 바닥선(baseline)을 맞춤
+ *   1,300 점                    ← 숫자는 아주 크게, "점"은 작게. 바닥선(baseline)을 맞춤
  *   오늘 +350점 · 인증 6회       ← 보라색(primary)
  */
 @Composable
@@ -333,7 +333,7 @@ private fun SummarySection(ui: PointHistoryUiState) {
             Text(
                 summary?.let { "%,d".format(it.totalPoint) } ?: "-", // 1300 → "1,300" (단위 "점"은 작게 옆에 따로)
                 style = MaterialTheme.typography.displaySmall, // 36sp. 화면에서 가장 큰 글자
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier.alignByBaseline(), // 옆의 작은 "점"과 글자 바닥선을 맞춤
             )
             if (summary != null) {
@@ -404,7 +404,7 @@ private fun FilterMenu(selected: PointFilter, onSelect: (PointFilter) -> Unit) {
                             Text(
                                 filter.label,
                                 // 지금 고른 항목은 굵게 + 보라색
-                                fontWeight = if (filter == selected) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (filter == selected) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (filter == selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
                         },
@@ -475,7 +475,10 @@ private fun VisitRow(visit: PointVisit) {
 
         // 장소 이름 + 시각 줄. weight(1f)라 이름이 길면 ...으로 줄고 오른쪽 점수는 항상 보임
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            OneLineText(visit.placeName, style = MaterialTheme.typography.titleLarge)
+            OneLineText(
+                visit.placeName,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
             OneLineText(
                 visitDetail(visit),
                 style = MaterialTheme.typography.bodySmall,
@@ -486,7 +489,7 @@ private fun VisitRow(visit: PointVisit) {
         Text(
             "+%,d".format(visit.point), // "+350"
             style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary,
         )
     }

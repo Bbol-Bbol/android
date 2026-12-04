@@ -417,7 +417,7 @@ private fun RankRow(
             Text(
                 if (highlight) "$title (나)" else title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -563,7 +563,7 @@ private fun ProfileEditSection(ui: SettingUiState, vm: SettingViewModel) {
 private fun NicknameDialog(ui: SettingUiState, vm: SettingViewModel) {
     AlertDialog(
         onDismissRequest = vm::closeNicknameDialog,
-        title = { Text("닉네임 변경") },
+        title = { Text("닉네임 변경", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillTextField(
@@ -598,7 +598,7 @@ private fun NicknameDialog(ui: SettingUiState, vm: SettingViewModel) {
 private fun WithdrawDialog(ui: SettingUiState, vm: SettingViewModel) {
     AlertDialog(
         onDismissRequest = { if (!ui.withdrawing) vm.closeWithdrawDialog() }, // 탈퇴 요청 중에는 바깥을 눌러도 안 닫힘
-        title = { Text("정말 탈퇴할까요?") },
+        title = { Text("정말 탈퇴할까요?", style = MaterialTheme.typography.titleLarge) }, // 팝업 제목 22sp로 통일
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // api-docs "회원 탈퇴": 이메일·닉네임·비밀번호·연령대·성별·관심 카테고리는 바로 지우고, 모든 기기에서 로그아웃.

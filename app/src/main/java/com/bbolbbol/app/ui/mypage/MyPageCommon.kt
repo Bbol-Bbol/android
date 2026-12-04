@@ -369,7 +369,7 @@ internal fun ErrorLine(message: String) {
     Text(
         message,
         color = MaterialTheme.colorScheme.error,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyLarge, // 빈 화면·에러 문구 16sp로 통일
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -401,7 +401,7 @@ internal fun CenteredError(message: String, modifier: Modifier = Modifier) {
     Text(
         message,
         color = MaterialTheme.colorScheme.error,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyLarge, // 빈 화면·에러 문구 16sp로 통일
         textAlign = TextAlign.Center,
         modifier = modifier,
     )
@@ -449,7 +449,7 @@ internal val Paged<*>.isEmptyLoaded: Boolean
 internal fun EmptyText(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyLarge, // 빈 화면·에러 문구 16sp로 통일
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         modifier = modifier,

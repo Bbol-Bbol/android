@@ -594,9 +594,9 @@ private fun ProfileHeader(
     onOpenPointHistory: () -> Unit, // 닉네임 아래 포인트 줄을 누르면 부름 → 포인트 내역
     onEditProfile: () -> Unit, // 프로필 동그라미를 누르면 부름 → 프로필 꾸미기 바텀시트
 ) {
-    // 닉네임 글자: titleLarge(22sp)보다 조금 크게 headlineMedium(28sp).
+    // 닉네임 글자: titleLarge(22sp)보다 조금 크게 headlineSmall(24sp), SemiBold.
     // centeredText(MyPageCommon.kt): 글자 위아래 여백을 잘라서 글자 모양이 톱니바퀴의 가운데 선에 오게 함
-    val nicknameStyle = centeredText(MaterialTheme.typography.headlineMedium)
+    val nicknameStyle = centeredText(style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold))
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -674,7 +674,7 @@ private fun PointLine(totalPoint: Long?, onClick: () -> Unit) {
     ) {
         OneLineText(
             totalPoint?.let { formatPoint(it) } ?: "-", // 1300 → "1,300점" (MyPageCommon.kt)
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), // SemiBold. 보라색으로 강조
             color = MaterialTheme.colorScheme.primary, // 앱 대표색으로 눈에 띄게
         )
         Spacer(Modifier.width(2.dp)) // 글자와 화살표 사이 간격

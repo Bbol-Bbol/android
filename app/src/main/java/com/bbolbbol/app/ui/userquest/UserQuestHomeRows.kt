@@ -205,7 +205,7 @@ internal fun ProgressQuestRow(
             PlaceIcon(category, 48.dp)
         }
         Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ProgressKindTag(kind, Modifier.padding(top = 4.dp))
             if (sub.isNotEmpty()) Text(
                 // QuestRow와 같이: 붙어 있는 글자 사이에 줄바꿈 금지 문자(U+2060)를 넣어 띄어쓰기에서만 줄이 바뀌게 함

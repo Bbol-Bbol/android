@@ -45,6 +45,7 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
+import com.bbolbbol.app.ui.theme.Jua
 import com.bbolbbol.app.ui.theme.PawMascot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -157,11 +158,16 @@ fun StartScreen(
             Text(
                 "뽈뽈",
                 style = MaterialTheme.typography.displayLarge,
+                fontFamily = Jua, // 로고와 소개 문구만 Jua (앱 나머지는 Pretendard, Type.kt)
                 fontSize = 80.sp,
                 lineHeight = 88.sp,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Text("매일 가던 길이 퀘스트가 돼요", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(
+                "매일 가던 길이 퀘스트가 돼요",
+                style = MaterialTheme.typography.headlineSmall,
+                fontFamily = Jua, // 로고와 같은 Jua (Type.kt)
+            )
             Spacer(Modifier.weight(1f))
 
             // 마스코트가 아래 카드 위에 살짝 올라서 있게 겹침
@@ -197,7 +203,7 @@ fun StartScreen(
                         Text("이미 계정이 있으신가요? 로그인하기",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold)
+                            fontWeight = FontWeight.Medium)
                     }
                 }
             }

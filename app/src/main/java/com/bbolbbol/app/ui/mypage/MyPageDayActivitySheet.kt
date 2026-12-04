@@ -84,7 +84,7 @@ internal fun DayActivitySheet(day: LocalDate, ui: MyPageUiState, onSeeAll: () ->
                         append("을 다녀왔어요!")
                     }
                 },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
                 modifier = Modifier.weight(1f),
             )
             // 작은 글자 링크 (큰 버튼 없음). 카드 제목 줄(CardHeader)의 "전체 보기 >"와 같은 모양·누르는 영역
@@ -169,7 +169,7 @@ internal fun DayActivityRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OneLineText(
                 c.placeName,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OneLineText(
