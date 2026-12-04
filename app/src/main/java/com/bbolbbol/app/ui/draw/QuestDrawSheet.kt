@@ -79,7 +79,7 @@ import kotlinx.coroutines.launch
 //   1) 고르기: [추천 퀘스트] 칩 + 카테고리 칩(뽑을 수 있는 곳 수, 0곳은 흐림) → [뽑기] 또는 휴대폰 흔들기
 //   2) 연출: 후보 이름이 슬롯처럼 돌다가 느려지며 멈춤 + 짧은 진동.
 //      [뽑기]로 시작하면 [멈춤]을 누르거나 3초 뒤, 흔들어서 시작하면 2초 뒤 저절로 멈춤. 후보가 1곳이면 바로 결과
-//   3) 결과: [퀘스트 수락](기기에 저장 → 지도에서 그 장소를 "진행 중"으로 엶), [자세히 보기], [다시 뽑기], [다른 카테고리].
+//   3) 결과: [퀘스트 수락](기기에 저장 → 지도에서 그 장소의 길잡이 카드를 엶), [자세히 보기](지도에서 상세 시트), [다시 뽑기], [다른 카테고리].
 //      그 장소 쪽을 가리키는 나침반 화살표와 거리 (QuestCompass.kt)
 // 뽑는 규칙(후보, 무게, 셔플 백, 흔들기 판정)은 QuestDraw.kt. 시트를 닫으면 뽑은 기록을 비움
 // =====================================================================================
@@ -248,7 +248,8 @@ class QuestDrawViewModel : ViewModel() {
  *   categoryNames  : 홈이 받아 둔 카테고리 이름. 비어 있으면 시트가 받음
  *   onAllowOnMap   : [지도에서 허용] → 시트를 닫고 지도 탭 (위치 권한은 지도 탭이 요청함)
  *   onRetryLocation: [다시 확인]·[다시 시도] → 위치를 처음부터 다시 받음
- *   onOpenPlace    : [퀘스트 수락](기기에 저장한 뒤)·[자세히 보기] → 시트를 닫고 지도에서 그 장소를 엶
+ *   onAcceptPlace  : [퀘스트 수락](기기에 저장한 뒤) → 시트를 닫고 지도에서 그 장소의 길잡이 카드를 엶 (ui/guide/)
+ *   onOpenPlace    : [자세히 보기] → 시트를 닫고 지도에서 그 장소의 상세 시트를 엶 (수락하지 않음)
  */
 @Composable
 internal fun QuestDrawSheet(
@@ -257,6 +258,7 @@ internal fun QuestDrawSheet(
     categoryNames: Map<String, String>,
     onAllowOnMap: () -> Unit,
     onRetryLocation: () -> Unit,
+    onAcceptPlace: (placeId: Long) -> Unit,
     onOpenPlace: (placeId: Long) -> Unit,
     vm: QuestDrawViewModel = viewModel(),
 ) {
@@ -341,11 +343,11 @@ internal fun QuestDrawSheet(
                     here = location,
                     canShake = canShake,
                     onAccept = {
-                        // 지도 상세의 [퀘스트 수락]과 같이 기기에 저장함. 지도에서 그 장소가 "진행 중"으로 열림
+                        // 지도 상세의 [퀘스트 수락]과 같이 기기에 저장함. 지도에서 그 장소의 길잡이 카드가 열림
                         QuestStore.accept(
                             AcceptedQuest(result.placeId, result.name, result.lat, result.lng, result.radius, result.expectedPoint, result.category),
                         )
-                        onOpenPlace(result.placeId)
+                        onAcceptPlace(result.placeId)
                     },
                     onDetail = { onOpenPlace(result.placeId) },
                     onAgain = { vm.start(SpinStart.BUTTON) },

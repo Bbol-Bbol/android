@@ -122,6 +122,7 @@ import kotlinx.coroutines.launch
 //   2) 오늘: 완료한 곳 / 받은 점수 / 연속 참여
 //   3) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
 //   4) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore)과 내 파티 퀘스트(ui/userquest/). 있을 때만 보임.
+//      혼자 퀘스트 줄을 누르면 지도 탭에서 그 장소 쪽을 가리키는 길잡이 카드가 열림 (ui/guide/).
 //      그 장소에 도착해 있으면 [도착 완료]가 생김 → 지도 탭으로 넘어가 도착 인증까지 함.
 //      모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인"(회색), 파티 퀘스트는 "파티"(보라). 파티 줄을 누르면 그 상세.
 //      최대 3줄, 더 있으면 [전체 보기] 시트 (UserQuestHomeRows.kt)
@@ -129,7 +130,7 @@ import kotlinx.coroutines.launch
 //   6) 추천 퀘스트: 내 위치 기준 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳. 앞의 2줄만 보임.
 //      제목 줄을 누르면 지도의 [추천 퀘스트]와 같은 추천 목록 시트가 올라옴.
 //      위치 권한이 없으면 추천 대신 지도 탭에서 위치를 허용하라는 안내를 보여줌
-//   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드와 줄, 추천 목록 시트는 마이페이지·지도 화면의 것을 그대로 씀
+//   추천·사진 보너스 줄을 누르면 지도에서 그 장소의 상세 시트가 열림. 카드와 줄, 추천 목록 시트는 마이페이지·지도 화면의 것을 그대로 씀
 //
 // 업적(Achievement.kt)을 새로 달성했으면 폭죽과 함께 축하 창을 띄움
 // =====================================================================================
@@ -435,7 +436,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
 /**
  *   onOpenMap      : [지도에서 퀘스트 찾기] → 지도 탭
- *   onPlaceClick   : 퀘스트 한 줄, 퀘스트 뽑기 결과의 [퀘스트 수락]·[자세히 보기] → 지도 탭에서 그 장소를 엶
+ *   onPlaceClick   : 추천·사진 보너스 줄, 추천 목록 시트의 줄, 퀘스트 뽑기 결과의 [자세히 보기] → 지도 탭에서 그 장소의 상세 시트를 엶
+ *   onPlaceGuide   : 진행 중인 퀘스트의 혼자 퀘스트 줄(카드와 [전체 보기] 시트), 퀘스트 뽑기 결과의 [퀘스트 수락]
+ *                    → 지도 탭에서 그 장소의 길잡이 카드를 엶
  *   onPlaceComplete: 진행 중인 퀘스트의 [도착 완료] → 지도 탭에서 그 장소를 열면서 도착 인증까지 함
  *   onOpenUserQuests: 파티 퀘스트 카드의 제목 줄·버튼 → 파티 퀘스트 목록 (ui/userquest/)
  *   onOpenUserQuest : 진행 중인 퀘스트의 파티 줄, 파티 퀘스트 카드의 파티 줄 → 그 파티 퀘스트 상세
@@ -445,6 +448,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 fun HomeScreen(
     onOpenMap: () -> Unit,
     onPlaceClick: (placeId: Long) -> Unit,
+    onPlaceGuide: (placeId: Long) -> Unit,
     onPlaceComplete: (placeId: Long) -> Unit,
     onOpenUserQuests: () -> Unit = {},
     onOpenUserQuest: (id: Long) -> Unit = {},
@@ -547,7 +551,7 @@ fun HomeScreen(
                 }
             }
 
-            // 4) 진행 중인 퀘스트. 혼자 퀘스트는 누르면 지도에서 그 장소가 열리고, 도착해 있으면 [도착 완료]가 생김.
+            // 4) 진행 중인 퀘스트. 혼자 퀘스트는 누르면 지도에서 그 장소의 길잡이 카드가 열리고, 도착해 있으면 [도착 완료]가 생김.
             // 파티 퀘스트는 누르면 그 상세. 앞의 3줄만 보이고 더 있으면 [전체 보기]로 시트에서 전부 보임
             if (inProgress.isNotEmpty()) {
                 MyPageCard {
@@ -561,7 +565,7 @@ fun HomeScreen(
                             CardHeader(title = progressCardTitle(inProgress.size))
                         }
                         inProgress.take(HOME_PROGRESS_LIMIT).forEach { row ->
-                            InProgressRow(row, today, CARD_H_PADDING, onPlaceClick, onPlaceComplete, openUserQuest)
+                            InProgressRow(row, today, CARD_H_PADDING, onPlaceGuide, onPlaceComplete, openUserQuest)
                         }
                     }
                 }
@@ -642,7 +646,7 @@ fun HomeScreen(
                         row,
                         today,
                         horizontalPadding = 24.dp,
-                        onPlaceClick = { placeId -> closeThen { onPlaceClick(placeId) } },
+                        onPlaceGuide = { placeId -> closeThen { onPlaceGuide(placeId) } },
                         onPlaceComplete = { placeId -> closeThen { onPlaceComplete(placeId) } },
                         onOpenUserQuest = { id -> closeThen { openUserQuest(id) } },
                     )
@@ -672,7 +676,8 @@ fun HomeScreen(
                 categoryNames = ui.categoryNames,
                 onAllowOnMap = { closeDrawThen(onOpenMap) }, // 위치 권한은 지도 탭이 요청함
                 onRetryLocation = { locationRetry++ },
-                onOpenPlace = { placeId -> closeDrawThen { onPlaceClick(placeId) } }, // 지도 탭에서 그 장소를 엶
+                onAcceptPlace = { placeId -> closeDrawThen { onPlaceGuide(placeId) } }, // 지도 탭에서 그 장소의 길잡이 카드를 엶
+                onOpenPlace = { placeId -> closeDrawThen { onPlaceClick(placeId) } }, // 지도 탭에서 그 장소의 상세 시트를 엶
             )
         }
     }
@@ -692,13 +697,16 @@ private fun OneLineText(text: String) {
     )
 }
 
-/** 진행 중인 퀘스트 한 줄. 두 종류가 섞여 보여서 모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인", 파티 퀘스트는 "파티" (UserQuestHomeRows.kt) */
+/**
+ * 진행 중인 퀘스트 한 줄. 두 종류가 섞여 보여서 모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인", 파티 퀘스트는 "파티" (UserQuestHomeRows.kt).
+ * 혼자 퀘스트 줄을 누르면 길잡이(onPlaceGuide), 파티 퀘스트 줄을 누르면 그 파티 상세(onOpenUserQuest)
+ */
 @Composable
 private fun InProgressRow(
     row: HomeProgressRow,
     today: LocalDate,
     horizontalPadding: Dp,
-    onPlaceClick: (placeId: Long) -> Unit,
+    onPlaceGuide: (placeId: Long) -> Unit,
     onPlaceComplete: (placeId: Long) -> Unit,
     onOpenUserQuest: (id: Long) -> Unit,
 ) = when (row) {
@@ -710,7 +718,7 @@ private fun InProgressRow(
             name = quest.name,
             sub = questStatus(progress), // "여기서 350m", "도착했어요!"
             trailing = "${quest.expectedPoint}점",
-            onClick = { onPlaceClick(quest.placeId) },
+            onClick = { onPlaceGuide(quest.placeId) },
             horizontalPadding = horizontalPadding,
             action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
         )
