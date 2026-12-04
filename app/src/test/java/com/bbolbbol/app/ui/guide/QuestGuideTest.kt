@@ -1,5 +1,6 @@
 package com.bbolbbol.app.ui.guide
 
+import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.ui.home.GeoPoint
 import kotlin.math.cos
 import org.junit.Assert.assertEquals
@@ -162,5 +163,24 @@ class QuestGuideTest {
         assertEquals(ids, onlyGuided(ids, null) { it })
         assertEquals(listOf(2L), onlyGuided(ids, 2L) { it })
         assertEquals(emptyList<Long>(), onlyGuided(ids, 9L) { it })
+    }
+
+
+    // 다른 장소를 열면 길잡이를 닫고, 길잡이 장소 자신을 열 때만 남김
+    @Test
+    fun openingAnotherPlaceClosesTheGuide() {
+        assertEquals(5L, guideAfterOpening(5L, 5L))
+        assertNull(guideAfterOpening(5L, 9L))
+        assertNull(guideAfterOpening(null, 9L))
+    }
+
+    // 상세를 연 장소는 검색 결과에 없어도 핀을 그림. 이미 있으면 겹쳐 넣지 않음
+    @Test
+    fun selectedPlaceIsAlwaysDrawn() {
+        fun place(id: Long) = Place(id, "곳$id", 37.57, 126.97, isHot = false, isCompleted = false)
+        val places = listOf(place(1), place(2))
+        assertEquals(places, withSelected(places, null))
+        assertEquals(places, withSelected(places, place(2)))
+        assertEquals(listOf(1L, 2L, 9L), withSelected(places, place(9)).map { it.placeId })
     }
 }
