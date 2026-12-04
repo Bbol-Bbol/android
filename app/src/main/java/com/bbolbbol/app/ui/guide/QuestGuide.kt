@@ -9,6 +9,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
 import com.bbolbbol.app.data.AcceptedQuest
 import com.bbolbbol.app.ui.home.GeoPoint
+import com.bbolbbol.app.ui.home.distanceMeters
 import com.kakao.vectormap.KakaoMap
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.camera.CameraUpdateFactory
@@ -74,6 +75,13 @@ private const val GUIDE_MARGIN_SIDE_DP = 48
 
 /** 가려지는 부분이 아무리 커도, 두 점을 둘 자리가 가로·세로 모두 화면의 이만큼은 남게 여백을 줄임 */
 private const val GUIDE_MIN_SAFE_RATIO = 0.25
+
+/** 내 위치가 장소에서 이보다(m) 멀면 지도에 같이 넣지 않고 장소로만 옮김 (해외·에뮬레이터 기본 위치 등. 네모가 위경도 범위를 넘지 않게) */
+internal const val GUIDE_MAX_FIT_METERS = 50_000.0
+
+/** 지도에 장소와 같이 넣을 내 위치. 모르거나 너무 멀면(GUIDE_MAX_FIT_METERS 초과) null */
+internal fun guideFitPoint(here: GeoPoint?, target: GeoPoint): GeoPoint? =
+    here?.takeIf { distanceMeters(it, target) <= GUIDE_MAX_FIT_METERS }
 
 /** 위도 1도의 길이(m). 경도 1도는 여기에 cos(위도)를 곱함 */
 private const val METERS_PER_LAT_DEGREE = 111_320.0
@@ -144,21 +152,25 @@ internal class GuideLayout {
 
 /**
  * 길잡이 지도를 맞춤: 내 위치(here)와 장소(target)가 위쪽 줄과 아래쪽 길잡이 카드 사이에 들어오게 함.
- * 내 위치를 모르면(null) 장소만 그 자리에 오게 함. 돌려주는 값 = 맞춘 뒤의 화면 한가운데 (그 주변 장소를 다시 불러오라고)
+ * 내 위치를 모르거나 너무 멀면(guideFitPoint) 장소만 그 자리에 오게 함.
+ * 돌려주는 값 = 맞춘 뒤의 화면 한가운데(그 주변 장소를 다시 불러오라고)와, 더 맞출 일이 없는지
+ * (내 위치까지 넣어 맞췄거나, 내 위치가 너무 멀어 일부러 뺐으면 true. 내 위치를 모르거나 화면 크기를 몰라 장소로만 옮겼으면 false)
  */
-internal fun fitGuideCamera(map: KakaoMap, target: GeoPoint, here: GeoPoint?, layout: GuideLayout, density: Float): GeoPoint {
+internal fun fitGuideCamera(map: KakaoMap, target: GeoPoint, here: GeoPoint?, layout: GuideLayout, density: Float): Pair<GeoPoint, Boolean> {
+    val settled = here != null
+    val near = guideFitPoint(here, target)
     val insets = ScreenInsets(
         left = (GUIDE_MARGIN_SIDE_DP * density).toInt(),
         top = layout.top + (GUIDE_MARGIN_TOP_DP * density).toInt(),
         right = (GUIDE_MARGIN_SIDE_DP * density).toInt(),
         bottom = layout.bottom + (GUIDE_MARGIN_BOTTOM_DP * density).toInt(),
     )
-    val minMetersPerPx = (if (here != null) GUIDE_MIN_METERS_PER_DP else GUIDE_PLACE_ONLY_METERS_PER_DP) / density
-    val box = guideCameraBox(here ?: target, target, layout.width, layout.height, insets, minMetersPerPx)
+    val minMetersPerPx = (if (near != null) GUIDE_MIN_METERS_PER_DP else GUIDE_PLACE_ONLY_METERS_PER_DP) / density
+    val box = guideCameraBox(near ?: target, target, layout.width, layout.height, insets, minMetersPerPx)
     if (box == null) {
         // 화면 크기를 아직 모름 → 장소를 화면 한가운데로만 옮김
         map.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(target.lat, target.lng)))
-        return target
+        return target to false
     }
     // 네모는 북쪽이 위인 화면 기준으로 구했으므로, 지도를 돌리거나 기울여 놨으면 먼저 바로 세움
     map.moveCamera(CameraUpdateFactory.rotateTo(0.0))
@@ -168,7 +180,7 @@ internal fun fitGuideCamera(map: KakaoMap, target: GeoPoint, here: GeoPoint?, la
     map.moveCamera(
         CameraUpdateFactory.fitMapPoints(arrayOf(LatLng.from(box.south, box.west), LatLng.from(box.north, box.east)), 0),
     )
-    return box.center
+    return box.center to settled
 }
 
 /**
@@ -176,7 +188,7 @@ internal fun fitGuideCamera(map: KakaoMap, target: GeoPoint, here: GeoPoint?, la
  *   - 길잡이를 열면(state = PENDING) 한 번 맞춤. 내 위치를 모르면 장소로만 옮기고, 위치를 처음 알게 될 때 한 번 더 맞춤
  *   - 상세 시트가 떠 있는 동안(sheetOpen)에는 길잡이 카드가 숨어서 높이를 모르므로 시트를 닫을 때까지 미룸
  *   guide    = 길잡이 중인 퀘스트 (없으면 null)
- *   onFitted = 맞춘 뒤 부름. center = 맞춘 뒤의 화면 한가운데, withLocation = 내 위치까지 넣어서 맞췄는지
+ *   onFitted = 맞춘 뒤 부름. center = 맞춘 뒤의 화면 한가운데, withLocation = 더 맞출 일이 없는지 (fitGuideCamera)
  */
 @Composable
 internal fun GuideCameraEffect(
@@ -196,13 +208,13 @@ internal fun GuideCameraEffect(
         if (!shouldFitGuide(state, locationKnown = here != null)) return@LaunchedEffect
         withFrameNanos { } // 길잡이 카드가 자리를 잡은 뒤에 높이를 읽음
         val location = currentHere
-        val center = fitGuideCamera(
+        val (center, settled) = fitGuideCamera(
             map,
             target = GeoPoint(guide.lat, guide.lng),
             here = location?.let { GeoPoint(it.latitude, it.longitude) },
             layout = layout,
             density = density,
         )
-        currentOnFitted(center, location != null)
+        currentOnFitted(center, settled)
     }
 }

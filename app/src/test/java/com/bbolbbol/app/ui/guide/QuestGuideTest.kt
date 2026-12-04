@@ -134,4 +134,24 @@ class QuestGuideTest {
         assertNull(guideCameraBox(cityHall, palace, 0, 0, insets, minMetersPerPx = 0.1))
         assertNull(guideCameraBox(cityHall, palace, width, 0, insets, minMetersPerPx = 0.1))
     }
+
+    // 내 위치가 너무 멀면(해외·에뮬레이터 기본 위치) 지도에 같이 넣지 않고 장소로만 맞춤
+    @Test
+    fun farLocationIsLeftOut() {
+        assertEquals(cityHall, guideFitPoint(cityHall, palace))
+        assertNull(guideFitPoint(null, palace))
+        assertNull(guideFitPoint(GeoPoint(37.77, -122.42), palace)) // 샌프란시스코
+        assertNull(guideFitPoint(GeoPoint(35.18, 129.08), palace)) // 부산 (약 320km)
+    }
+
+    // 서쪽 경도(음수)에서도 네모가 두 점을 감싸고 위경도 범위 안에 있음
+    @Test
+    fun boxWorksOnWesternLongitudes() {
+        val a = GeoPoint(40.70, -74.01)
+        val b = GeoPoint(40.72, -73.99)
+        val box = guideCameraBox(a, b, width, height, insets, minMetersPerPx = 0.1)!!
+        assertTrue(box.west < -74.01 && box.east > -73.99)
+        assertTrue(box.south < 40.70 && box.north > 40.72)
+        assertTrue(box.west >= -180 && box.east <= 180 && box.south >= -90 && box.north <= 90)
+    }
 }
