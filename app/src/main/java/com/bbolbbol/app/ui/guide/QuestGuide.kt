@@ -43,6 +43,10 @@ internal fun resolvePlaceOpen(how: PlaceOpen, placeId: Long, acceptedIds: Collec
 /** 길잡이를 닫아야 하는지: 길잡이 장소(guiding)가 진행 중인 퀘스트에서 빠졌을 때. 길잡이가 없으면(null) false */
 internal fun shouldCloseGuide(guiding: Long?, acceptedIds: Collection<Long>): Boolean = guiding != null && guiding !in acceptedIds
 
+/** 길잡이 중(guiding = 장소 id)이면 그 장소만 남김. 지도에 그 퀘스트의 핀만 그릴 때 씀. 길잡이가 없으면(null) 그대로 */
+internal fun <T> onlyGuided(items: List<T>, guiding: Long?, placeId: (T) -> Long): List<T> =
+    if (guiding == null) items else items.filter { placeId(it) == guiding }
+
 /** 길잡이를 연 뒤 지도를 맞췄는지 (MapUiState.guideCamera) */
 enum class GuideCamera {
     PENDING, // 길잡이를 방금 열어서 아직 안 맞춤

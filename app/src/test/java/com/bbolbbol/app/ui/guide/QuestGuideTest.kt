@@ -154,4 +154,13 @@ class QuestGuideTest {
         assertTrue(box.south < 40.70 && box.north > 40.72)
         assertTrue(box.west >= -180 && box.east <= 180 && box.south >= -90 && box.north <= 90)
     }
+
+    // 길잡이 중에는 그 장소의 핀만 그림. 길잡이가 없으면 그대로
+    @Test
+    fun onlyGuidedPlaceIsDrawn() {
+        val ids = listOf(1L, 2L, 3L)
+        assertEquals(ids, onlyGuided(ids, null) { it })
+        assertEquals(listOf(2L), onlyGuided(ids, 2L) { it })
+        assertEquals(emptyList<Long>(), onlyGuided(ids, 9L) { it })
+    }
 }

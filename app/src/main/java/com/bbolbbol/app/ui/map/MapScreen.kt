@@ -124,6 +124,7 @@ import com.bbolbbol.app.ui.guide.GuideLayout
 import com.bbolbbol.app.ui.guide.PlaceOpen
 import com.bbolbbol.app.ui.guide.QuestGuideCard
 import com.bbolbbol.app.ui.guide.guideCameraAfterFit
+import com.bbolbbol.app.ui.guide.onlyGuided
 import com.bbolbbol.app.ui.guide.resolvePlaceOpen
 import com.bbolbbol.app.ui.guide.shouldCloseGuide
 import com.bbolbbol.app.ui.home.GeoPoint
@@ -564,10 +565,11 @@ fun MapScreen(
         onPauseOrDispose { client.removeLocationUpdates(callback) }
     }
 
-    // 지도가 준비됐을 때, 그리고 장소 목록·고른 카테고리·진행 중인 퀘스트가 바뀔 때마다 마커를 다시 그림
-    LaunchedEffect(map, ui.places, ui.category, accepted) {
-        val shown = ui.places.filter { ui.category == null || it.category == ui.category }
-        map?.let { showMarkers(it, shown, accepted, density) }
+    // 지도가 준비됐을 때, 그리고 장소 목록·고른 카테고리·진행 중인 퀘스트·길잡이가 바뀔 때마다 마커를 다시 그림.
+    // 길잡이 중에는 그 퀘스트의 핀만 그림 (다른 핀에 묻혀 어디인지 찾기 어렵지 않게. 길잡이를 닫으면 다시 다 보임)
+    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding) {
+        val shown = onlyGuided(ui.places.filter { ui.category == null || it.category == ui.category }, ui.guiding) { it.placeId }
+        map?.let { showMarkers(it, shown, onlyGuided(accepted, ui.guiding) { it.placeId }, density) }
     }
     // 내 위치가 바뀔 때마다 파란 점을 옮김
     LaunchedEffect(map, myLocation) {
