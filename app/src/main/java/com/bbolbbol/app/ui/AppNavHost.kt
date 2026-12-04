@@ -29,6 +29,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.bbolbbol.app.data.TokenStore
+import com.bbolbbol.app.ui.guide.PlaceOpen
 import com.bbolbbol.app.ui.home.HomeScreen
 import com.bbolbbol.app.ui.login.StartScreen
 import com.bbolbbol.app.ui.login.LoginScreen
@@ -116,13 +117,14 @@ fun AppNavHost() {
         }
     }
 
-    // 홈·랭킹에서 고른 장소. 지도 탭이 받아서 그 장소를 열고 나면 null로 되돌림
+    // 홈·랭킹·파티 상세에서 고른 장소. 지도 탭이 받아서 그 장소를 열고 나면 null로 되돌림
     var placeToOpen by remember { mutableStateOf<Long?>(null) }
-    // 홈의 [도착 완료]를 눌러 넘어가는 것이면 true. 지도 탭이 장소를 열면서 도착 인증까지 함
-    var completeOnOpen by remember { mutableStateOf(false) }
-    fun openOnMap(placeId: Long, complete: Boolean = false) {
+    // 지도 탭이 그 장소를 여는 방식: 상세 시트(DETAIL), 길잡이 카드(GUIDE, 진행 중인 퀘스트),
+    // 상세 시트를 열면서 도착 인증까지(COMPLETE, 홈의 [도착 완료])
+    var placeOpenHow by remember { mutableStateOf(PlaceOpen.DETAIL) }
+    fun openOnMap(placeId: Long, how: PlaceOpen = PlaceOpen.DETAIL) {
         placeToOpen = placeId
-        completeOnOpen = complete
+        placeOpenHow = how
         openTab(Route.Map)
     }
 
@@ -183,7 +185,8 @@ fun AppNavHost() {
                 HomeScreen(
                     onOpenMap = { openTab(Route.Map) },
                     onPlaceClick = { placeId -> openOnMap(placeId) },
-                    onPlaceComplete = { placeId -> openOnMap(placeId, complete = true) },
+                    onPlaceGuide = { placeId -> openOnMap(placeId, PlaceOpen.GUIDE) },
+                    onPlaceComplete = { placeId -> openOnMap(placeId, PlaceOpen.COMPLETE) },
                     onOpenUserQuests = { nav.navigate(UserQuestListRoute) },
                     onOpenUserQuest = { nav.navigate(UserQuestDetailRoute(it)) },
                 )
@@ -191,7 +194,7 @@ fun AppNavHost() {
             composable<Route.Map> {
                 MapScreen(
                     placeToOpen = placeToOpen,
-                    completeOnOpen = completeOnOpen,
+                    openHow = placeOpenHow,
                     onPlaceOpened = { placeToOpen = null },
                     onCreateUserQuest = { placeId -> nav.navigate(UserQuestFormRoute(placeId = placeId)) },
                 )
