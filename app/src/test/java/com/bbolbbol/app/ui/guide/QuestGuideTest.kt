@@ -165,6 +165,16 @@ class QuestGuideTest {
         assertEquals(emptyList<Long>(), onlyGuided(ids, 9L) { it })
     }
 
+    // 홈 줄 밀어서 포기: 줄 폭의 40% 넘게 끌어야 확인 창. 살짝 밀거나 오른쪽으로 민 것, 폭을 모를 때는 안 뜸
+    @Test
+    fun swipedToGiveUp_needsFortyPercentOfRowWidth() {
+        assertFalse(swipedToGiveUp(-100f, 1000))
+        assertFalse(swipedToGiveUp(-399f, 1000))
+        assertTrue(swipedToGiveUp(-400f, 1000))
+        assertTrue(swipedToGiveUp(-1000f, 1000))
+        assertFalse(swipedToGiveUp(500f, 1000))
+        assertFalse(swipedToGiveUp(-500f, 0))
+    }
 
     // 다른 장소를 열면 길잡이를 닫고, 길잡이 장소 자신을 열 때만 남김
     @Test

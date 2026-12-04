@@ -48,6 +48,7 @@ import com.bbolbbol.app.ui.map.QuestProgress
  *   onDetail    = [자세히 보기] → 장소 상세 시트
  *   onComplete  = [도착 완료] → 장소를 열면서 도착 인증까지 함 (진행 중 띠의 [도착 완료]와 같음)
  *   onClose     = [닫기] → 진행 중 띠로 돌아감
+ *   onGiveUp    = 카드 바탕을 꾹 누름 → 포기 확인 창 (QuestGiveUp.kt)
  */
 @Composable
 internal fun QuestGuideCard(
@@ -59,6 +60,7 @@ internal fun QuestGuideCard(
     onDetail: () -> Unit,
     onComplete: () -> Unit,
     onClose: () -> Unit,
+    onGiveUp: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val quest = progress.quest
@@ -73,7 +75,7 @@ internal fun QuestGuideCard(
     ) {
         val onCard = LocalContentColor.current // 보라색 카드면 흰색
         Column(
-            Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+            Modifier.onLongPress(onGiveUp).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             QuestCompassContent(
