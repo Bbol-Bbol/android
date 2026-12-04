@@ -58,7 +58,7 @@ internal fun guideAfterOpening(guiding: Long?, placeId: Long): Long? = guiding?.
 internal fun withSelected(places: List<Place>, selected: Place?): List<Place> =
     if (selected == null || places.any { it.placeId == selected.placeId }) places else places + selected
 
-/** 길잡이 중(guiding = 장소 id)이면 그 장소만 남김. 지도에 그 퀘스트의 핀만 그릴 때 씀. 길잡이가 없으면(null) 그대로 */
+/** guiding(장소 id)이 있으면 그 장소만 남김. 지도에 길잡이 퀘스트나 목록에서 연 장소의 핀만 그릴 때 씀. null이면 그대로 */
 internal fun <T> onlyGuided(items: List<T>, guiding: Long?, placeId: (T) -> Long): List<T> =
     if (guiding == null) items else items.filter { placeId(it) == guiding }
 
