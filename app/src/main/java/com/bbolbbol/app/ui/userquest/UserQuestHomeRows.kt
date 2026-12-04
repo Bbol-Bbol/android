@@ -1,7 +1,7 @@
 package com.bbolbbol.app.ui.userquest
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,11 +60,18 @@ internal const val HOME_PROGRESS_LIMIT = 3
 
 /** 홈 진행 중인 퀘스트 카드의 한 줄: 혼자 퀘스트이거나 같이 퀘스트 */
 internal sealed interface HomeProgressRow {
+    /** 목록에서 줄을 구별하는 값 (Compose key). 한 줄이 빠져도 다른 줄의 상태가 섞이지 않게 */
+    val rowKey: String
+
     /** 혼자 퀘스트 (지도에서 수락한 곳). 누르면 지도에서 그 장소, 도착해 있으면 [도착 완료] */
-    data class Solo(val progress: QuestProgress) : HomeProgressRow
+    data class Solo(val progress: QuestProgress) : HomeProgressRow {
+        override val rowKey get() = "solo-${progress.quest.placeId}"
+    }
 
     /** 내 같이 퀘스트. 누르면 같이 퀘스트 상세 */
-    data class Together(val quest: UserQuestSummary) : HomeProgressRow
+    data class Together(val quest: UserQuestSummary) : HomeProgressRow {
+        override val rowKey get() = "party-${quest.userQuestId}"
+    }
 }
 
 /** 카드 제목: "진행 중인 퀘스트 4" (혼자 + 같이 모두 센 수) */
@@ -188,11 +195,12 @@ internal fun ProgressQuestRow(
     category: String = "", // 장소 카테고리 코드. 왼쪽 아이콘(PlaceIcon) 색. 모르면 기본색
     done: Boolean = false,
     action: (@Composable () -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null, // 꾹 누름 (개인 퀘스트: 포기 확인 창, ui/guide/QuestGiveUp.kt)
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = horizontalPadding, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -205,7 +213,7 @@ internal fun ProgressQuestRow(
             PlaceIcon(category, 48.dp)
         }
         Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ProgressKindTag(kind, Modifier.padding(top = 4.dp))
             if (sub.isNotEmpty()) Text(
                 // QuestRow와 같이: 붙어 있는 글자 사이에 줄바꿈 금지 문자(U+2060)를 넣어 띄어쓰기에서만 줄이 바뀌게 함

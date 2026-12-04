@@ -270,6 +270,20 @@ data class UserQuestActions(
  */
 internal const val QUEST_DAY_ONLY_MESSAGE = "수행일 당일에만 인증할 수 있어요."
 
+/** 모집이 끝나 [참여 취소]가 숨겨졌을 때 그 자리에 보이는 안내. 버튼이 말없이 사라져 나가는 방법을 찾아 헤매지 않게 */
+internal const val CANCEL_CLOSED_MESSAGE = "모집이 마감돼 참여를 취소할 수 없어요. 수행일이 지나면 자동으로 끝나요."
+
+/**
+ * [참여 취소] 대신 CANCEL_CLOSED_MESSAGE를 보일지. 만든 사람이 아닌 참여자가 아직 인증하지 않았는데 모집이 끝나 취소할 수 없고,
+ * 퀘스트가 아직 진행 중일 때(수행일 전 마감, 오늘 수행, 성공한 그날)만. 끝난 퀘스트, 모집 중(취소 버튼이 보임), 인증한 사람, 만든 사람은 null
+ */
+internal fun cancelClosedNotice(d: UserQuestDetail, today: LocalDate): String? {
+    val stillOn = d.status == UserQuestStatus.CLOSED || d.status == UserQuestStatus.TODAY ||
+        (d.status == UserQuestStatus.SUCCEEDED && isQuestDay(d.questDate, today))
+    val locked = d.isMember && !d.isCreator && !d.verified && !canJoinNow(d.recruiting, d.status)
+    return if (locked && stillOn) CANCEL_CLOSED_MESSAGE else null
+}
+
 /**
  * 서버가 준 상세(상태, 모집 중인지, 나의 상태, 인원)로 정한 버튼 상태. today = 오늘(한국 시간)
  *   - 참여: 참여자가 아니고 모집 중이며 아직 성공하지 않았을 때 (canJoinNow). 정원이 찼으면 이유와 함께 눌리지 않음

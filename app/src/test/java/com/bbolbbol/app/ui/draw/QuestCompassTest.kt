@@ -88,4 +88,23 @@ class QuestCompassTest {
         assertTrue(compassReliable(2))
         assertTrue(compassReliable(3))
     }
+
+    // 정확도가 잠깐 낮아지면 마지막 방향을 그대로 둠 (화살표가 깜빡이지 않게). 오래 낮으면 숨김
+    @Test
+    fun keepsLastHeadingBriefly() {
+        assertTrue(keepLastHeading(0))
+        assertTrue(keepLastHeading(HEADING_STALE_MS))
+        assertFalse(keepLastHeading(HEADING_STALE_MS + 1))
+        assertFalse(keepLastHeading(-1)) // 시각이 거꾸로면 믿지 않음
+    }
+
+    // 화살표는 짧은 쪽으로 돎. 359도 → 1도는 +2도, 쌓인 각도(725도 = 5도)에서도 같음
+    @Test
+    fun arrowTurnsTheShortWay() {
+        assertEquals(2f, shortestTurn(359f, 1f), 1e-3f)
+        assertEquals(-2f, shortestTurn(1f, 359f), 1e-3f)
+        assertEquals(10f, shortestTurn(725f, 15f), 1e-3f)
+        assertEquals(-90f, shortestTurn(-720f, 270f), 1e-3f)
+        assertEquals(0f, shortestTurn(90f, 90f), 1e-3f)
+    }
 }

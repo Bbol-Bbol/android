@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +38,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -47,17 +49,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.R
+import com.bbolbbol.app.data.AcceptedQuest
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.QuestStore
@@ -66,6 +71,8 @@ import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.UserQuestSummary
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.draw.QuestDrawSheet
+import com.bbolbbol.app.ui.guide.GiveUpDialog
+import com.bbolbbol.app.ui.guide.SwipeToGiveUp
 import com.bbolbbol.app.ui.map.ArrivalVibration
 import com.bbolbbol.app.ui.map.ArriveButton
 import com.bbolbbol.app.ui.map.PHOTO_BONUS_POINT
@@ -81,7 +88,6 @@ import com.bbolbbol.app.ui.mypage.CARD_H_PADDING
 import com.bbolbbol.app.ui.mypage.CARD_V_PADDING
 import com.bbolbbol.app.ui.mypage.CardHeader
 import com.bbolbbol.app.ui.mypage.MyPageCard
-import com.bbolbbol.app.ui.mypage.OneLineText
 import com.bbolbbol.app.ui.mypage.fetchCategoryNames
 import com.bbolbbol.app.ui.mypage.formatPoint
 import com.bbolbbol.app.ui.mypage.formatPointGain
@@ -100,14 +106,6 @@ import com.bbolbbol.app.ui.userquest.fetchOpenParties
 import com.bbolbbol.app.ui.userquest.homeProgressRows
 import com.bbolbbol.app.ui.userquest.progressCardTitle
 import com.bbolbbol.app.ui.userquest.resumedOnly
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -117,6 +115,14 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 // =====================================================================================
 // 홈 (아래 탭 "홈"). 로그인·온보딩을 마치면 처음 보이는 화면
@@ -124,6 +130,7 @@ import kotlin.math.sqrt
 //   2) 오늘: 완료한 곳 / 받은 점수 / 연속 참여
 //   3) 사진 보너스 대기: 첫 방문 인증 뒤 1시간 안에 사진을 올리면 받는 보너스가 남아 있을 때만 보임
 //   4) 진행 중인 퀘스트: 지도에서 [퀘스트 수락]을 누른 곳 (QuestStore)과 내 파티 퀘스트(ui/userquest/). 있을 때만 보임.
+//      혼자 퀘스트 줄을 누르면 지도 탭에서 그 장소 쪽을 가리키는 길잡이 카드가 열림 (ui/guide/).
 //      그 장소에 도착해 있으면 [도착 완료]가 생김 → 지도 탭으로 넘어가 도착 인증까지 함.
 //      모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인"(회색), 파티 퀘스트는 "파티"(보라). 파티 줄을 누르면 그 상세.
 //      최대 3줄, 더 있으면 [전체 보기] 시트 (UserQuestHomeRows.kt)
@@ -131,7 +138,7 @@ import kotlin.math.sqrt
 //   6) 추천 퀘스트: 내 위치 기준 추천 장소(아직 수락 안 한 곳) + 오늘 완료한 곳. 앞의 2줄만 보임.
 //      제목 줄을 누르면 지도의 [추천 퀘스트]와 같은 추천 목록 시트가 올라옴.
 //      위치 권한이 없으면 추천 대신 지도 탭에서 위치를 허용하라는 안내를 보여줌
-//   퀘스트 한 줄을 누르면 지도에서 그 장소가 열림. 카드와 줄, 추천 목록 시트는 마이페이지·지도 화면의 것을 그대로 씀
+//   추천·사진 보너스 줄을 누르면 지도에서 그 장소의 상세 시트가 열림. 카드와 줄, 추천 목록 시트는 마이페이지·지도 화면의 것을 그대로 씀
 //
 // 업적(Achievement.kt)을 새로 달성했으면 폭죽과 함께 축하 창을 띄움
 // =====================================================================================
@@ -439,7 +446,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
 /**
  *   onOpenMap      : [지도에서 퀘스트 찾기] → 지도 탭
- *   onPlaceClick   : 퀘스트 한 줄, 퀘스트 뽑기 결과의 [퀘스트 수락]·[자세히 보기] → 지도 탭에서 그 장소를 엶
+ *   onPlaceClick   : 추천·사진 보너스 줄, 추천 목록 시트의 줄, 퀘스트 뽑기 결과의 [자세히 보기] → 지도 탭에서 그 장소의 상세 시트를 엶
+ *   onPlaceGuide   : 진행 중인 퀘스트의 혼자 퀘스트 줄(카드와 [전체 보기] 시트), 퀘스트 뽑기 결과의 [퀘스트 수락]
+ *                    → 지도 탭에서 그 장소의 길잡이 카드를 엶
  *   onPlaceComplete: 진행 중인 퀘스트의 [도착 완료] → 지도 탭에서 그 장소를 열면서 도착 인증까지 함
  *   onOpenUserQuests: 파티 퀘스트 카드의 제목 줄·버튼 → 파티 퀘스트 목록 (ui/userquest/)
  *   onOpenUserQuest : 진행 중인 퀘스트의 파티 줄, 파티 퀘스트 카드의 파티 줄 → 그 파티 퀘스트 상세
@@ -449,6 +458,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 fun HomeScreen(
     onOpenMap: () -> Unit,
     onPlaceClick: (placeId: Long) -> Unit,
+    onPlaceGuide: (placeId: Long) -> Unit,
     onPlaceComplete: (placeId: Long) -> Unit,
     onOpenUserQuests: () -> Unit = {},
     onOpenUserQuest: (id: Long) -> Unit = {},
@@ -467,6 +477,7 @@ fun HomeScreen(
     val today = LocalDate.now(KST)
     val inProgress = remember(quests, ui.userQuests, today) { homeProgressRows(quests, ui.userQuests, today) }
     var showInProgress by rememberSaveable { mutableStateOf(false) } // 진행 중인 퀘스트 [전체 보기] 시트 (추천 시트와 따로)
+    var giveUp by remember { mutableStateOf<AcceptedQuest?>(null) } // 밀거나 꾹 눌러서 포기 확인 창을 띄운 퀘스트 (ui/guide/QuestGiveUp.kt)
     val openUserQuest = resumedOnly(onOpenUserQuest) // 연타해도 파티 퀘스트 상세가 두 겹 쌓이지 않게
 
     // 홈 탭이 그려질 때마다 새로 불러옴 (지도에서 인증하고 돌아오면 바로 반영됨). 추천은 그때 알고 있는 내 위치로 받음
@@ -551,7 +562,7 @@ fun HomeScreen(
                 }
             }
 
-            // 4) 진행 중인 퀘스트. 혼자 퀘스트는 누르면 지도에서 그 장소가 열리고, 도착해 있으면 [도착 완료]가 생김.
+            // 4) 진행 중인 퀘스트. 혼자 퀘스트는 누르면 지도에서 그 장소의 길잡이 카드가 열리고, 도착해 있으면 [도착 완료]가 생김.
             // 파티 퀘스트는 누르면 그 상세. 앞의 3줄만 보이고 더 있으면 [전체 보기]로 시트에서 전부 보임
             if (inProgress.isNotEmpty()) {
                 MyPageCard {
@@ -565,7 +576,19 @@ fun HomeScreen(
                             CardHeader(title = progressCardTitle(inProgress.size))
                         }
                         inProgress.take(HOME_PROGRESS_LIMIT).forEach { row ->
-                            InProgressRow(row, today, CARD_H_PADDING, onPlaceClick, onPlaceComplete, openUserQuest)
+                            key(row.rowKey) { // 한 줄이 빠지면 다음 줄이 그 줄의 밀린 상태를 물려받지 않게
+                                InProgressRow(
+                                    row,
+                                    today,
+                                    CARD_H_PADDING,
+                                    onPlaceGuide,
+                                    onPlaceComplete,
+                                    openUserQuest,
+                                    rowColor = MaterialTheme.colorScheme.surfaceContainerLowest, // MyPageCard 바탕
+                                    asking = giveUp?.placeId,
+                                    onGiveUp = { giveUp = it },
+                                )
+                            }
                         }
                     }
                 }
@@ -624,6 +647,10 @@ fun HomeScreen(
         }
     }
 
+    // 시트에서 마지막 줄까지 포기하면 빈 시트가 남지 않게 닫음
+    val noneInProgress = inProgress.isEmpty()
+    LaunchedEffect(noneInProgress) { if (noneInProgress) showInProgress = false }
+
     if (showInProgress) {
         // 시트를 닫고 한 번 그려진 뒤에 넘어감 (추천 목록 시트와 같은 이유)
         val closeThen = { go: () -> Unit ->
@@ -642,14 +669,19 @@ fun HomeScreen(
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 inProgress.forEach { row ->
-                    InProgressRow(
-                        row,
-                        today,
-                        horizontalPadding = 24.dp,
-                        onPlaceClick = { placeId -> closeThen { onPlaceClick(placeId) } },
-                        onPlaceComplete = { placeId -> closeThen { onPlaceComplete(placeId) } },
-                        onOpenUserQuest = { id -> closeThen { openUserQuest(id) } },
-                    )
+                    key(row.rowKey) {
+                        InProgressRow(
+                            row,
+                            today,
+                            horizontalPadding = 24.dp,
+                            onPlaceGuide = { placeId -> closeThen { onPlaceGuide(placeId) } },
+                            onPlaceComplete = { placeId -> closeThen { onPlaceComplete(placeId) } },
+                            onOpenUserQuest = { id -> closeThen { openUserQuest(id) } },
+                            rowColor = BottomSheetDefaults.ContainerColor,
+                            asking = giveUp?.placeId,
+                            onGiveUp = { giveUp = it }, // 시트는 그대로 두고 그 위에 확인 창
+                        )
+                    }
                 }
             }
         }
@@ -676,9 +708,22 @@ fun HomeScreen(
                 categoryNames = ui.categoryNames,
                 onAllowOnMap = { closeDrawThen(onOpenMap) }, // 위치 권한은 지도 탭이 요청함
                 onRetryLocation = { locationRetry++ },
-                onOpenPlace = { placeId -> closeDrawThen { onPlaceClick(placeId) } }, // 지도 탭에서 그 장소를 엶
+                onAcceptPlace = { placeId -> closeDrawThen { onPlaceGuide(placeId) } }, // 지도 탭에서 그 장소의 길잡이 카드를 엶
+                onOpenPlace = { placeId -> closeDrawThen { onPlaceClick(placeId) } }, // 지도 탭에서 그 장소의 상세 시트를 엶
             )
         }
+    }
+
+    // 진행 중인 퀘스트 포기 확인 창. 포기하면 진행 중에서 빠짐 (지도 상세 시트의 [퀘스트 포기]와 같음)
+    giveUp?.let { quest ->
+        GiveUpDialog(
+            name = quest.name,
+            onConfirm = {
+                QuestStore.remove(quest.placeId)
+                giveUp = null
+            },
+            onDismiss = { giveUp = null },
+        )
     }
 
     if (ui.achieved.isNotEmpty()) Celebration("업적 달성!", ui.achieved, vm::celebrated)
@@ -696,29 +741,40 @@ private fun OneLineText(text: String) {
     )
 }
 
-/** 진행 중인 퀘스트 한 줄. 두 종류가 섞여 보여서 모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인", 파티 퀘스트는 "파티" (UserQuestHomeRows.kt) */
+/**
+ * 진행 중인 퀘스트 한 줄. 두 종류가 섞여 보여서 모든 줄에 종류 꼬리표: 혼자 퀘스트는 "개인", 파티 퀘스트는 "파티" (UserQuestHomeRows.kt).
+ * 혼자 퀘스트 줄을 누르면 길잡이(onPlaceGuide), 파티 퀘스트 줄을 누르면 그 파티 상세(onOpenUserQuest).
+ * 혼자 퀘스트 줄은 왼쪽으로 밀거나 꾹 누르면 포기 확인 창(onGiveUp). rowColor = 줄 바탕색(밀 때 뒤의 빨간 바탕을 가림),
+ * asking = 지금 확인 창을 띄운 퀘스트의 장소 id (그 줄은 창이 닫힐 때까지 밀린 채로 둠)
+ */
 @Composable
 private fun InProgressRow(
     row: HomeProgressRow,
     today: LocalDate,
     horizontalPadding: Dp,
-    onPlaceClick: (placeId: Long) -> Unit,
+    onPlaceGuide: (placeId: Long) -> Unit,
     onPlaceComplete: (placeId: Long) -> Unit,
     onOpenUserQuest: (id: Long) -> Unit,
+    rowColor: Color,
+    asking: Long?,
+    onGiveUp: (AcceptedQuest) -> Unit,
 ) = when (row) {
     is HomeProgressRow.Solo -> {
         val progress = row.progress
         val quest = progress.quest
-        ProgressQuestRow(
-            kind = ProgressKind.PERSONAL,
-            name = quest.name,
-            sub = questStatus(progress), // "여기서 350m", "도착했어요!"
-            trailing = "${quest.expectedPoint}점",
-            onClick = { onPlaceClick(quest.placeId) },
-            horizontalPadding = horizontalPadding,
-            category = quest.category, // 왼쪽 아이콘 색 (PlaceIcon)
-            action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
-        )
+        SwipeToGiveUp(rowColor, asking = asking == quest.placeId, onSwiped = { onGiveUp(quest) }) {
+            ProgressQuestRow(
+                kind = ProgressKind.PERSONAL,
+                name = quest.name,
+                sub = questStatus(progress), // "여기서 350m", "도착했어요!"
+                trailing = "${quest.expectedPoint}점",
+                onClick = { onPlaceGuide(quest.placeId) },
+                horizontalPadding = horizontalPadding,
+                category = quest.category, // 왼쪽 아이콘 색 (PlaceIcon)
+                action = if (progress.arrived) ({ ArriveButton(onClick = { onPlaceComplete(quest.placeId) }) }) else null,
+                onLongClick = { onGiveUp(quest) },
+            )
+        }
     }
     is HomeProgressRow.Together ->
         UserQuestProgressRow(row.quest, today, onClick = { onOpenUserQuest(row.quest.userQuestId) }, horizontalPadding = horizontalPadding)
@@ -761,6 +817,24 @@ private fun HomeQuestRow(quest: HomeQuest, onPlaceClick: (placeId: Long) -> Unit
     horizontalPadding = CARD_H_PADDING,
     category = quest.category, // 왼쪽 아이콘 색
 )
+
+/** 한 줄에 안 들어가면 글자를 줄여서 한 줄로. 홈 맨 위 버튼과 오늘 카드 숫자 칸(StatCell)이 씀 */
+@Composable
+private fun OneLineText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current, // 버튼 안이면 labelLarge
+    color: Color = LocalContentColor.current,
+    textAlign: TextAlign? = null,
+) {
+    BasicText(
+        text,
+        modifier,
+        style = style.copy(color = color, textAlign = textAlign ?: style.textAlign),
+        maxLines = 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
+}
 
 /** 숫자 칸 하나: 위에 이름(흐리게), 아래 값(굵게). 둘 다 칸 가운데 정렬. */
 @Composable

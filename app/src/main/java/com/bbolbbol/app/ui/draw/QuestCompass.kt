@@ -8,12 +8,17 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
 import android.view.Surface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,12 +37,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 // =====================================================================================
-// 퀘스트 나침반 (뽑기 결과 카드). 지도를 열지 않아도 "저쪽으로 650m"를 화살표로 보여줌.
+// 퀘스트 나침반 (뽑기 결과 카드와 지도의 길잡이 카드, QuestCompassContent.kt). 지도를 열지 않아도 "저쪽으로 650m"를 화살표로 보여줌.
 //   - 폰이 향한 방위: 회전 벡터 센서(TYPE_ROTATION_VECTOR)의 방위각(자북 기준) + GeomagneticField의 편각 → 진북 기준
 //   - 장소 방위각: 내 위치에서 장소로 가는 처음 방향 (구면 삼각법, 직접 계산)
 //   - 화살표 각도 = 장소 방위각 − 폰 방위. 흔들림은 저역 필터로 부드럽게 (0/360 경계를 넘을 때도 짧은 쪽으로)
-//   - 센서가 없거나 정확도가 낮으면 화살표를 숨기고 거리만
-// 결과 카드가 보이는 동안만 센서를 켬 (화면이 안 보이면 끔). 위치는 홈과 같이 5초마다 받는 값
+//   - 센서가 없으면 화살표 없이 거리만. 정확도가 잠깐(HEADING_STALE_MS 안) 낮아지는 것은 마지막 방향을 그대로 둠 (실내에서 화살표가 깜빡이지 않게)
+//   - 화살표는 새 각도로 바로 튀지 않고 짧은 쪽으로 돌아가며, 방향을 모를 때는 동그라미만 남기고 화살표를 흐리게 숨김 (글자가 옆으로 튀지 않게)
+// 카드가 보이는 동안만 센서를 켬 (화면이 안 보이면 끔). 위치는 홈·지도가 5초마다 받는 값
 // =====================================================================================
 
 /** 폰 방위를 부드럽게 하는 저역 필터 비율 (새 값을 이만큼 반영). 작을수록 부드럽지만 늦게 따라옴 */
@@ -97,6 +103,15 @@ internal fun headingFromRotationMatrix(r: FloatArray): Double {
 /** 센서 정확도(SensorEvent.accuracy)로 화살표를 보여줄지 */
 internal fun compassReliable(accuracy: Int): Boolean = accuracy >= MIN_COMPASS_ACCURACY
 
+/** 정확도가 낮아져도 이 시간(ms) 동안은 마지막으로 믿을 만했던 방향을 그대로 보여줌. 실내에서는 정확도가 수시로 오르내림 */
+internal const val HEADING_STALE_MS = 3000L
+
+/** 정확도가 낮은 값이 왔을 때 마지막 방향을 그대로 둘지. sinceReliableMs = 마지막으로 정확했던 값에서 지난 시간 */
+internal fun keepLastHeading(sinceReliableMs: Long): Boolean = sinceReliableMs in 0..HEADING_STALE_MS
+
+/** from에서 to로 짧은 쪽으로 돌 각도(−180 이상 180 미만). from은 360을 넘게 쌓인 값이어도 됨 (화살표를 한 바퀴 거꾸로 돌리지 않게) */
+internal fun shortestTurn(from: Float, to: Float): Float = (((to - from) % 360f) + 540f) % 360f - 180f
+
 /** 나침반 상태. hasSensor = 회전 벡터 센서가 있음, heading = 폰이 향한 방위(진북 기준). 정확도가 낮거나 아직 모르면 null */
 internal data class CompassState(val hasSensor: Boolean, val heading: Double?)
 
@@ -131,13 +146,17 @@ internal fun rememberCompass(here: Location?): CompassState {
                 private val matrix = FloatArray(9)
                 private val remapped = FloatArray(9)
                 private var smoothed: Double? = null
+                private var reliableAt = 0L // 마지막으로 정확했던 값의 시각(ns, SensorEvent.timestamp)
 
                 override fun onSensorChanged(event: SensorEvent) {
                     if (!compassReliable(event.accuracy)) {
+                        // 잠깐 낮아진 것이면 마지막 방향을 그대로 둠. 오래 낮으면 화살표를 숨김
+                        if (smoothed != null && keepLastHeading((event.timestamp - reliableAt) / 1_000_000)) return
                         smoothed = null
                         heading = null
                         return
                     }
+                    reliableAt = event.timestamp
                     SensorManager.getRotationMatrixFromVector(matrix, event.values)
                     remapForDisplay(matrix, displayRotation, remapped)
                     val magnetic = headingFromRotationMatrix(remapped) // 자북 기준. 눕혀 들든 세워 들든 앞쪽 방향
@@ -169,12 +188,32 @@ private fun remapForDisplay(matrix: FloatArray, rotation: Int, out: FloatArray) 
     SensorManager.remapCoordinateSystem(matrix, x, y, out)
 }
 
-/** 동그라미 안의 화살표. degrees = 폰 위쪽에서 시계 방향 각도 (arrowDegrees) */
+/**
+ * 동그라미 안의 화살표. degrees = 폰 위쪽에서 시계 방향 각도 (arrowDegrees). 방향을 모르면 null.
+ * 새 각도로 바로 튀지 않고 짧은 쪽으로 부드럽게 돎. 방향을 모르면 동그라미는 그대로 두고 화살표만 흐리게 사라짐
+ */
 @Composable
-internal fun CompassArrow(degrees: Float, modifier: Modifier = Modifier) {
+internal fun CompassArrow(degrees: Float?, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.primary
+    // 돈 각도를 360에 묶지 않고 쌓아 둠. 359도 → 1도면 2도만 더 돌게 (애니메이션이 거꾸로 한 바퀴 돌지 않게)
+    val angle = remember { Animatable(degrees ?: 0f) }
+    var showing by remember { mutableStateOf(degrees != null) } // 화살표가 보이는 중인지. 숨었다 다시 나올 때는 돌지 않고 바로 그 방향에서 나옴
+    LaunchedEffect(degrees) {
+        if (degrees == null) {
+            showing = false
+            return@LaunchedEffect
+        }
+        val target = angle.targetValue + shortestTurn(angle.targetValue, degrees)
+        if (showing) {
+            angle.animateTo(target, spring(stiffness = Spring.StiffnessLow)) // 새 값이 오면 이어서 그쪽으로 돎 (속도 유지)
+        } else {
+            angle.snapTo(target)
+            showing = true
+        }
+    }
+    val alpha by animateFloatAsState(if (degrees != null) 1f else 0f, label = "compassAlpha")
     Canvas(modifier.size(56.dp).background(MaterialTheme.colorScheme.surface, CircleShape)) {
-        rotate(degrees) {
+        rotate(angle.value) {
             val w = size.width
             val h = size.height
             // 길쭉한 화살촉 (아래가 안쪽으로 파인 모양). 위쪽 끝이 가리키는 방향
@@ -185,7 +224,7 @@ internal fun CompassArrow(degrees: Float, modifier: Modifier = Modifier) {
                 lineTo(w * 0.25f, h * 0.8f)
                 close()
             }
-            drawPath(arrow, color)
+            drawPath(arrow, color, alpha = alpha)
         }
     }
 }

@@ -61,10 +61,8 @@ import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.LocationGuide
 import com.bbolbbol.app.ui.home.RecommendCard
 import com.bbolbbol.app.ui.home.distanceMeters
-import com.bbolbbol.app.ui.map.distanceText
 import com.bbolbbol.app.ui.mypage.CARD_H_PADDING
 import com.bbolbbol.app.ui.mypage.fetchCategoryNames
-import com.bbolbbol.app.ui.theme.PawAvatar
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.categoryColor
 import kotlin.random.Random
@@ -81,7 +79,7 @@ import kotlinx.coroutines.launch
 //   1) 고르기: [추천 퀘스트] 칩 + 카테고리 칩(뽑을 수 있는 곳 수, 0곳은 흐림) → [뽑기] 또는 휴대폰 흔들기
 //   2) 연출: 후보 이름이 슬롯처럼 돌다가 느려지며 멈춤 + 짧은 진동.
 //      [뽑기]로 시작하면 [멈춤]을 누르거나 3초 뒤, 흔들어서 시작하면 2초 뒤 저절로 멈춤. 후보가 1곳이면 바로 결과
-//   3) 결과: [퀘스트 수락](기기에 저장 → 지도에서 그 장소를 "진행 중"으로 엶), [자세히 보기], [다시 뽑기], [다른 카테고리].
+//   3) 결과: [퀘스트 수락](기기에 저장 → 지도에서 그 장소의 길잡이 카드를 엶), [자세히 보기](지도에서 상세 시트), [다시 뽑기], [다른 카테고리].
 //      그 장소 쪽을 가리키는 나침반 화살표와 거리 (QuestCompass.kt)
 // 뽑는 규칙(후보, 무게, 셔플 백, 흔들기 판정)은 QuestDraw.kt. 시트를 닫으면 뽑은 기록을 비움
 // =====================================================================================
@@ -250,7 +248,8 @@ class QuestDrawViewModel : ViewModel() {
  *   categoryNames  : 홈이 받아 둔 카테고리 이름. 비어 있으면 시트가 받음
  *   onAllowOnMap   : [지도에서 허용] → 시트를 닫고 지도 탭 (위치 권한은 지도 탭이 요청함)
  *   onRetryLocation: [다시 확인]·[다시 시도] → 위치를 처음부터 다시 받음
- *   onOpenPlace    : [퀘스트 수락](기기에 저장한 뒤)·[자세히 보기] → 시트를 닫고 지도에서 그 장소를 엶
+ *   onAcceptPlace  : [퀘스트 수락](기기에 저장한 뒤) → 시트를 닫고 지도에서 그 장소의 길잡이 카드를 엶 (ui/guide/)
+ *   onOpenPlace    : [자세히 보기] → 시트를 닫고 지도에서 그 장소의 상세 시트를 엶 (수락하지 않음)
  */
 @Composable
 internal fun QuestDrawSheet(
@@ -259,6 +258,7 @@ internal fun QuestDrawSheet(
     categoryNames: Map<String, String>,
     onAllowOnMap: () -> Unit,
     onRetryLocation: () -> Unit,
+    onAcceptPlace: (placeId: Long) -> Unit,
     onOpenPlace: (placeId: Long) -> Unit,
     vm: QuestDrawViewModel = viewModel(),
 ) {
@@ -343,11 +343,11 @@ internal fun QuestDrawSheet(
                     here = location,
                     canShake = canShake,
                     onAccept = {
-                        // 지도 상세의 [퀘스트 수락]과 같이 기기에 저장함. 지도에서 그 장소가 "진행 중"으로 열림
+                        // 지도 상세의 [퀘스트 수락]과 같이 기기에 저장함. 지도에서 그 장소의 길잡이 카드가 열림
                         QuestStore.accept(
                             AcceptedQuest(result.placeId, result.name, result.lat, result.lng, result.radius, result.expectedPoint, result.category),
                         )
-                        onOpenPlace(result.placeId)
+                        onAcceptPlace(result.placeId)
                     },
                     onDetail = { onOpenPlace(result.placeId) },
                     onAgain = { vm.start(SpinStart.BUTTON) },
@@ -582,72 +582,27 @@ private fun ResultContent(
 
 /**
  * 뽑힌 장소 카드: 카테고리·첫 방문 꼬리표, 이름, 나침반 화살표와 거리·걸어서 걸리는 시간, 받을 점수.
- * here = 지금 내 위치. 나침반 화살표는 센서가 있고 정확할 때만 보임 (QuestCompass.kt)
+ * 내용은 지도의 길잡이 카드와 같이 씀 (QuestCompassContent.kt). here = 지금 내 위치
  */
-@OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
 private fun ResultCard(result: DrawCandidate, categoryName: String?, meters: Double?, here: Location?) {
-    // 결과 카드가 보이는 동안만 나침반 센서를 켬
-    val compass = rememberCompass(here)
-    val arrow = arrowTo(here?.let { GeoPoint(it.latitude, it.longitude) }, GeoPoint(result.lat, result.lng), compass.heading)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().padding(horizontal = SHEET_PADDING),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                categoryName?.let { name ->
-                    val color = categoryColor(result.category)
-                    Surface(color = color.copy(alpha = 0.22f).compositeOver(MaterialTheme.colorScheme.surface), shape = CircleShape) {
-                        Row(
-                            Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Box(Modifier.size(8.dp).background(color, CircleShape))
-                            Text(name, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-                if (!result.visitedBefore) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = CircleShape) {
-                    Text("첫 방문", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
-                }
-            }
-            Text(result.name, style = MaterialTheme.typography.headlineMedium)
-            meters?.let {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    arrow?.let { degrees -> CompassArrow(degrees.toFloat()) }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "여기서 ${distanceText(it.toFloat())} · 걸어서 약 ${walkMinutes(it)}분",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        when {
-                            arrow != null -> Text("화살표 쪽으로 가면 돼요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                            // 센서는 있는데 정확도가 낮거나 아직 방향을 모름 → 화살표 없이 거리만
-                            compass.hasSensor && here != null -> Text(
-                                "방향을 잡는 중이에요",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PawAvatar(MaterialTheme.colorScheme.surface, 40.dp)
-                Column {
-                    Text("${result.expectedPoint}점", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text(
-                        if (result.visitedBefore) "재방문이라 절반을 받아요" else "도착을 인증하면 받아요",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
+        QuestCompassContent(
+            name = result.name,
+            category = result.category,
+            categoryName = categoryName,
+            firstVisit = !result.visitedBefore,
+            target = GeoPoint(result.lat, result.lng),
+            meters = meters,
+            here = here,
+            expectedPoint = result.expectedPoint,
+            pointNote = if (result.visitedBefore) "재방문이라 절반을 받아요" else "도착을 인증하면 받아요",
+            modifier = Modifier.padding(16.dp),
+        )
     }
 }
 
