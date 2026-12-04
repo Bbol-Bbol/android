@@ -79,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -117,6 +118,14 @@ import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.guide.GuideCamera
+import com.bbolbbol.app.ui.guide.GuideCameraEffect
+import com.bbolbbol.app.ui.guide.GuideLayout
+import com.bbolbbol.app.ui.guide.PlaceOpen
+import com.bbolbbol.app.ui.guide.QuestGuideCard
+import com.bbolbbol.app.ui.guide.guideCameraAfterFit
+import com.bbolbbol.app.ui.guide.resolvePlaceOpen
+import com.bbolbbol.app.ui.guide.shouldCloseGuide
 import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.distanceMeters
 import com.bbolbbol.app.ui.theme.BbolPastels
@@ -205,8 +214,11 @@ data class MapUiState(
     val showRecommended: Boolean = false, // 추천 장소 목록 시트를 띄움
     val recommended: List<RecommendationSection>? = null, // 추천 구역. 불러오는 중이거나 실패했으면 null
     val recommendedError: String? = null,
+    // 길잡이 카드를 보여주는 장소(진행 중인 퀘스트)의 id. null이면 길잡이 없이 진행 중 띠를 보여줌 (ui/guide/)
+    val guiding: Long? = null,
+    val guideCamera: GuideCamera = GuideCamera.DONE, // 길잡이를 연 뒤 지도를 맞췄는지
 ) {
-    /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움 */
+    /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
         checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
@@ -290,9 +302,10 @@ class MapViewModel : ViewModel() {
     /**
      * 랭킹에서 고른 장소를 엶. 지금 지도에 없는 장소일 수 있어서,
      * 상세를 먼저 불러온 다음 시트를 띄우고 지도를 그 장소로 옮기게 함.
+     * moveCamera = false면 지도를 옮기지 않음 (길잡이 카드의 [자세히 보기]·[도착 완료]: 길잡이가 맞춰 둔 화면을 그대로 둠).
      * checkInWith = 진행 중 띠나 홈의 [도착 완료]를 눌러 연 것이면 지금 위치를 받는 함수. 장소를 열자마자 도착 인증까지 함
      */
-    fun openPlace(placeId: Long, checkInWith: (suspend () -> Location?)? = null) {
+    fun openPlace(placeId: Long, moveCamera: Boolean = true, checkInWith: (suspend () -> Location?)? = null) {
         detailJob?.cancel()
         _ui.update { it.withoutSheet() }
         detailJob = viewModelScope.launch {
@@ -307,7 +320,7 @@ class MapViewModel : ViewModel() {
                         isCompleted = detail.isCompleted,
                         category = detail.category,
                     )
-                    _ui.update { it.copy(selected = place, detail = detail, moveTo = place) }
+                    _ui.update { it.copy(selected = place, detail = detail, moveTo = if (moveCamera) place else it.moveTo) }
                     if (checkInWith != null && !detail.isCompleted) checkIn(placeId, checkInWith)
                     findPhotoTarget(detail)
                 }
@@ -335,6 +348,22 @@ class MapViewModel : ViewModel() {
         detailJob?.cancel()
         _ui.update { it.withoutSheet() }
     }
+
+    /**
+     * 진행 중인 퀘스트의 길잡이 카드를 띄움 (홈의 진행 중인 퀘스트 줄, 퀘스트 뽑기의 [퀘스트 수락], 지도의 진행 중 띠).
+     * 떠 있던 시트는 닫음. 서버 요청은 없고, 지도는 화면이 내 위치와 장소에 맞춤 (GuideCameraEffect)
+     */
+    fun openGuide(placeId: Long) {
+        detailJob?.cancel()
+        _ui.update { it.withoutSheet().copy(showRecommended = false, guiding = placeId, guideCamera = GuideCamera.PENDING) }
+    }
+
+    /** 길잡이의 [닫기], 또는 길잡이 장소가 진행 중인 퀘스트에서 빠졌을 때. 진행 중 띠로 돌아감 */
+    fun closeGuide() = _ui.update { it.copy(guiding = null, guideCamera = GuideCamera.DONE) }
+
+    /** 길잡이 지도를 맞춘 뒤 부름. 내 위치를 몰라 장소로만 옮겼으면(withLocation = false) 위치를 알게 될 때 한 번 더 맞춤 */
+    fun guideFitted(withLocation: Boolean) =
+        _ui.update { if (it.guiding == null) it else it.copy(guideCamera = guideCameraAfterFit(withLocation)) }
 
     /**
      * [도착 완료]를 누르면 부름. freshLocation으로 누른 시점의 위치를 받아 서버에 보냄.
@@ -432,7 +461,8 @@ private fun File.toUploadJpeg(): ByteArray {
 
 /**
  *   placeToOpen    : 홈·랭킹에서 고른 장소. 들어오자마자 그 장소를 엶
- *   completeOnOpen : 홈의 [도착 완료]를 눌러 넘어온 것이면 true. 장소를 열면서 도착 인증까지 함
+ *   openHow        : 그 장소를 여는 방식. DETAIL = 상세 시트, GUIDE = 길잡이 카드(진행 중인 퀘스트일 때. 아니면 상세 시트),
+ *                    COMPLETE = 홈의 [도착 완료]를 눌러 넘어온 것. 상세 시트를 열면서 도착 인증까지 함
  *   onCreateUserQuest: 장소 시트의 [이 장소로 같이 퀘스트 만들기] → 그 장소로 같이 퀘스트 만들기 화면 (ui/userquest/)
  */
 @SuppressLint("MissingPermission") // 위치 요청은 권한이 있을 때만 함 (if (coarse))
@@ -440,7 +470,7 @@ private fun File.toUploadJpeg(): ByteArray {
 @Composable
 fun MapScreen(
     placeToOpen: Long? = null,
-    completeOnOpen: Boolean = false,
+    openHow: PlaceOpen = PlaceOpen.DETAIL,
     onPlaceOpened: () -> Unit = {},
     onCreateUserQuest: (placeId: Long) -> Unit = {},
     vm: MapViewModel = viewModel(),
@@ -464,6 +494,12 @@ fun MapScreen(
     val accepted by QuestStore.accepted.collectAsStateWithLifecycle()
     val quests = questProgresses(accepted, myLocation)
     ArrivalVibration(quests)
+    // 길잡이 중인 퀘스트 (ui/guide/). 그 장소가 진행 중에서 빠지면(포기, 도착 인증 성공, 다른 기기에서 완료) 길잡이도 닫음
+    val guide = quests.firstOrNull { it.quest.placeId == ui.guiding }
+    val guideLayout = remember { GuideLayout() } // 길잡이 지도를 맞출 때 쓰는 화면 크기
+    LaunchedEffect(ui.guiding, accepted) {
+        if (shouldCloseGuide(ui.guiding, accepted.map { it.placeId })) vm.closeGuide()
+    }
 
     val locationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
     val prefs = remember { context.getSharedPreferences("map", Context.MODE_PRIVATE) }
@@ -552,10 +588,15 @@ fun MapScreen(
         vm.loadPlaces(location.latitude, location.longitude)
     }
 
-    // 랭킹에서 장소를 골라 넘어왔으면 그 장소의 상세를 엶
+    // 홈·랭킹에서 장소를 골라 넘어왔으면 그 장소를 엶: 상세 시트, 길잡이 카드, 또는 상세 시트 + 도착 인증.
+    // 길잡이로 받았어도 그 장소가 지금 진행 중이 아니면 상세 시트로 엶 (QuestStore는 수락하자마자 바뀌므로 최신 값을 바로 읽음)
     LaunchedEffect(placeToOpen) {
-        placeToOpen?.let {
-            vm.openPlace(it, if (completeOnOpen) ({ locationClient.freshLocation() }) else null)
+        placeToOpen?.let { placeId ->
+            when (resolvePlaceOpen(openHow, placeId, QuestStore.accepted.value.map { it.placeId })) {
+                PlaceOpen.GUIDE -> vm.openGuide(placeId)
+                PlaceOpen.COMPLETE -> vm.openPlace(placeId) { locationClient.freshLocation() }
+                PlaceOpen.DETAIL -> vm.openPlace(placeId)
+            }
             onPlaceOpened()
         }
     }
@@ -568,8 +609,20 @@ fun MapScreen(
         vm.cameraPlaced = true
         vm.moved()
     }
+    // 길잡이를 열면 내 위치와 그 장소가 한 화면에 들어오게 지도를 맞추고, 맞춘 자리 주변의 장소를 불러옴
+    GuideCameraEffect(map, guide?.quest, ui.guideCamera, myLocation, sheetOpen = ui.selected != null, guideLayout) { center, withLocation ->
+        vm.loadPlaces(center.lat, center.lng)
+        vm.cameraPlaced = true
+        vm.guideFitted(withLocation)
+    }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxSize().onSizeChanged {
+            guideLayout.width = it.width
+            guideLayout.height = it.height
+        },
+        contentAlignment = Alignment.Center,
+    ) {
         if (BuildConfig.KAKAO_NATIVE_APP_KEY.isBlank()) {
             Text(
                 "local.properties에 KAKAO_NATIVE_APP_KEY를 넣고 다시 실행해 주세요.",
@@ -619,7 +672,7 @@ fun MapScreen(
         )
 
         Column(
-            Modifier.align(Alignment.TopCenter).padding(12.dp),
+            Modifier.align(Alignment.TopCenter).onSizeChanged { guideLayout.top = it.height }.padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -652,9 +705,9 @@ fun MapScreen(
             }
         }
 
-        // 아래쪽: [추천 퀘스트] · [내 위치] 버튼 줄, 그 아래에 진행 중인 퀘스트 띠.
+        // 아래쪽: [추천 퀘스트] · [내 위치] 버튼 줄, 그 아래에 진행 중인 퀘스트 띠(길잡이가 열려 있으면 길잡이 카드).
         // 아래 여백을 넉넉히 줘서 지도 오른쪽 아래의 카카오 로고를 가리지 않게 함
-        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp)) {
+        Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { guideLayout.bottom = it.height }.padding(bottom = 34.dp)) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -692,12 +745,25 @@ fun MapScreen(
                     }
                 }
             }
-            // 진행 중인 퀘스트 띠. 여러 개면 옆으로 넘겨 봄. 시트가 떠 있을 때는 숨김
-            if (quests.isNotEmpty() && ui.selected == null) {
+            // 길잡이가 열려 있으면 길잡이 카드, 아니면 진행 중인 퀘스트 띠(여러 개면 옆으로 넘겨 봄). 시트가 떠 있을 때는 둘 다 숨김
+            if (guide != null && ui.selected == null) {
+                QuestGuideCard(
+                    progress = guide,
+                    categoryName = ui.categories.firstOrNull { it.code == guide.quest.category }?.name,
+                    here = myLocation,
+                    canLocate = coarse,
+                    canComplete = fine, // 도착 인증에는 정확한 위치가 필요함
+                    // 지도는 길잡이가 맞춰 둔 그대로 두고 시트만 띄움. 시트를 닫으면 길잡이로 돌아옴
+                    // (도착 인증에 성공하면 진행 중에서 빠져서 길잡이도 닫히고, 실패하면 길잡이로 돌아옴)
+                    onDetail = { vm.openPlace(guide.quest.placeId, moveCamera = false) },
+                    onComplete = { vm.openPlace(guide.quest.placeId, moveCamera = false) { locationClient.freshLocation() } },
+                    onClose = vm::closeGuide,
+                )
+            } else if (quests.isNotEmpty() && ui.selected == null) {
                 QuestPager(
                     quests = quests,
                     canComplete = fine, // 도착 인증에는 정확한 위치가 필요함
-                    onOpen = { placeId -> vm.openPlace(placeId) },
+                    onOpen = vm::openGuide, // 띠를 누르면 길잡이. 장소 정보는 길잡이의 [자세히 보기]로 봄
                     onComplete = { placeId -> vm.openPlace(placeId) { locationClient.freshLocation() } },
                 )
             }
@@ -1041,8 +1107,8 @@ internal fun questPagerSub(progress: QuestProgress, page: Int, count: Int): Stri
 /**
  * 지도 아래의 진행 중인 퀘스트 띠. 여러 개를 수락했으면 옆으로 밀어서 넘겨 봄 (다음 띠가 오른쪽에 살짝 보임).
  * 도착한 곳은 보라색으로 바뀌고 [도착 완료]가 생김.
- *   canComplete = 정확한 위치 권한이 있는지. 없으면 [도착 완료]를 안 보여줌 (띠를 눌러 시트에서 이유를 봄)
- *   onOpen      = 띠를 누름 → 그 장소를 엶
+ *   canComplete = 정확한 위치 권한이 있는지. 없으면 [도착 완료]를 안 보여줌 (띠를 눌러 길잡이 카드에서 이유를 봄)
+ *   onOpen      = 띠를 누름 → 그 퀘스트의 길잡이 카드를 엶 (ui/guide/)
  *   onComplete  = [도착 완료]를 누름 → 그 장소를 열면서 도착 인증까지 함
  */
 @Composable
