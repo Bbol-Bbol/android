@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -369,7 +368,7 @@ private fun QuestPaperContent(
                     Icon(PawIcon, contentDescription = null, Modifier.size(16.dp), tint = QuestTitlePaw)
                 }
                 // 장소 이름: 제목 바로 아래 크게, 가운데
-                Text(name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                Text(name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                 // 분류 칩 줄. 추천 근거 배지도 같은 모양으로 붙이고, 많으면 다음 줄로 넘어감. 가운데 정렬
                 // ([퀘스트 포기]는 여기 두지 않고, 아래 [도착 완료] 옆에 나란히 둠)
                 if (detail != null) FlowRow(
@@ -401,7 +400,6 @@ private fun QuestPaperContent(
                         }
                         // ---- 목표 두 줄 (연보라 둥근 칸) ----
                         // "목표"/"보상" 칸 이름과 구분선은 없애고 칸 모양만으로 구분
-                        Spacer(Modifier.height(4.dp))
                         questGoals(arrived, photoDone = ui.photo != null, accepted, distance, detail.radius).forEach { GoalRow(it) }
 
                         // ---- 보상 칸 두 개 ----
@@ -538,17 +536,18 @@ private fun QuestPaperContent(
                     }
                 }
             }
-            // CLEAR 도장: 도착 인증을 끝냈으면 종이 오른쪽 위 구석에 찍음
-            // 방금 인증했으면 축하 창(폭죽, ui.celebrate)이 먼저 뜨므로, 축하 창을 닫은 뒤에 "쾅" 찍히게 함 (시연에서 잘 보이게)
-            // 오늘 이미 인증해 둔 장소를 다시 열었으면 애니메이션 없이 찍힌 채로 보여줌
+            // ★ 여기에 도장 (종이 전체 Box 안, 내용 Column 바깥)
             val stamped = ui.checkIn != null || detail?.isCompleted == true
             if (stamped && !ui.celebrate) {
-                ClearStamp(animate = ui.checkIn != null, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
+                ClearStamp(
+                    animate = ui.checkIn != null,
+                    // 종이 오른쪽 위 기준 고정 자리. top으로 높이, end로 오른쪽 끝과의 거리를 맞춤
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 80.dp, end = 36.dp),
+                )
             }
         }
     }
 }
-
 /**
  * 종이를 위에서부터 fraction(0~1)만큼만 보이게 자르는 모양. 0 = 안 보임, 1 = 다 보임.
  * graphicsLayer의 shape로 써서, 자르기(clip)와 그림자가 같은 모양을 따라가게 함.
