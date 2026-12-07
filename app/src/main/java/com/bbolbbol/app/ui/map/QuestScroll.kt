@@ -536,7 +536,9 @@ private fun QuestPaperContent(
                     }
                 }
             }
-            // ★ 여기에 도장 (종이 전체 Box 안, 내용 Column 바깥)
+            // CLEAR 도장: 도착 인증을 끝냈으면 퀘스트 제목(장소 이름) 오른쪽 아래쪽에 찍음
+            // 방금 인증했으면 축하 창(폭죽, ui.celebrate)이 먼저 뜨므로, 축하 창을 닫은 뒤에 "쾅" 찍히게 함 (시연에서 잘 보이게)
+            // 오늘 이미 인증해 둔 장소를 다시 열었으면 애니메이션 없이 찍힌 채로 보여줌
             val stamped = ui.checkIn != null || detail?.isCompleted == true
             if (stamped && !ui.celebrate) {
                 ClearStamp(
@@ -548,6 +550,7 @@ private fun QuestPaperContent(
         }
     }
 }
+
 /**
  * 종이를 위에서부터 fraction(0~1)만큼만 보이게 자르는 모양. 0 = 안 보임, 1 = 다 보임.
  * graphicsLayer의 shape로 써서, 자르기(clip)와 그림자가 같은 모양을 따라가게 함.
