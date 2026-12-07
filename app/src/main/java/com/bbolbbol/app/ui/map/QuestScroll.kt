@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,17 +59,15 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -92,15 +89,16 @@ import androidx.lifecycle.compose.dropUnlessResumed
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.ui.theme.PawIcon
-import com.bbolbbol.app.ui.theme.QuestCurlArc
-import com.bbolbbol.app.ui.theme.QuestCurlLight
-import com.bbolbbol.app.ui.theme.QuestCurlLine
-import com.bbolbbol.app.ui.theme.QuestCurlShade
-import com.bbolbbol.app.ui.theme.QuestCurlShadow
+import com.bbolbbol.app.ui.theme.QuestGoalBg
+import com.bbolbbol.app.ui.theme.QuestGoalDash
 import com.bbolbbol.app.ui.theme.QuestPaper
 import com.bbolbbol.app.ui.theme.QuestPaperEdge
 import com.bbolbbol.app.ui.theme.QuestRewardBg
+import com.bbolbbol.app.ui.theme.QuestRewardInk
+import com.bbolbbol.app.ui.theme.QuestRewardPink
+import com.bbolbbol.app.ui.theme.QuestRod
 import com.bbolbbol.app.ui.theme.QuestStamp
+import com.bbolbbol.app.ui.theme.QuestTitlePaw
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -109,13 +107,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 // ======================================================================
 // 퀘스트 의뢰서 (지도에서 핀을 눌렀을 때 뜨는 장소 시트)
 //
-//   바텀시트 자체가 두루마리 (MapScreen.kt에서 시트 바탕·모서리·손잡이 막대를 없앰)
-//   위 말린 끝(ScrollCurl) → 흰 종이(QuestPaper) → 아래 말린 끝(좌우를 뒤집어 그림)
-//   다 펼쳐진 크기의 자리를 처음부터 잡아 두고, 위 말린 끝은 그 자리 맨 위에 고정, 아래 말린 끝이 내려가며 종이가 위에서 아래로 펼쳐짐
-//   순서: 핀을 누름 → 말린 두루마리(위아래 말린 끝만)가 아래에서 올라옴 → 다 올라오면 종이가 위에서 아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
-//   종이 안: "~ 퀘스트 의뢰서 ~" / 분류 칩 / 장소 이름 / 주소
-//           / 목표 체크리스트 2줄 / 보상 칸 2개 / 버튼 / 사진 / 같이 퀘스트 / 카카오맵
-//   인증하면 분홍 발바닥 "CLEAR" 도장이 이름·주소 줄 오른쪽에 비스듬히 찍힘 (ClearStamp)
+//   QuestScrollPanel이 지도 화면 안에 띄우는 두루마리 (ModalBottomSheet 대신 써서 아래 탭바를 가리지 않음)
+//   위 손잡이 막대(ScrollRod) → 흰 종이(QuestPaper, 위아래 가장자리 반원 물결) → 아래 손잡이 막대
+//   다 펼쳐진 크기의 자리를 처음부터 잡아 두고, 위 막대는 그 자리 맨 위에 고정, 아래 막대가 내려가며 종이가 위에서 아래로 펼쳐짐
+//   순서: 핀을 누름 → 막대 두 개만 붙은 채 아래에서 올라옴 → 다 올라오면 종이가 위에서 아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
+//   종이 안(가운데 정렬): 분홍 발바닥 사이 "퀘스트 의뢰서" / 장소 이름(크게) / 분류 칩 / 주소 · 거리
+//           / 목표 2줄(연보라 칸, 점선 동그라미) / 보상 칸 2개(분홍) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
+//   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
 //
@@ -136,7 +134,7 @@ private const val PANEL_WAIT_MS = 1500L
 /** 두루마리 칸(QuestScrollPanel)이 올라오고 내려가는 시간(ms) */
 private const val PANEL_SLIDE_MS = 260
 
-/** 닫을 때 위 말린 끝이 종이를 감으며 아래로 내려가는 시간(ms) */
+/** 닫을 때 위 막대가 종이를 감으며 아래로 내려가는 시간(ms) */
 private const val ROLL_CLOSE_MS = 350
 
 /** 다 감은 뒤 그 자리에서 흐려지며 사라지는 시간(ms) */
@@ -148,15 +146,22 @@ private const val PANEL_DISMISS_DP = 120
 /** 이 속도(px/초)보다 빠르게 아래로 튕기면 조금만 끌어도 닫힘 */
 private const val PANEL_DISMISS_VELOCITY = 1500f
 
+/** 종이 위아래 물결 가장자리의 반원 하나의 폭(dp). 종이 폭을 이 폭에 가깝게 나눠서 반원 개수를 정함 */
+private const val SCALLOP_W = 16
+
+/** 물결 반원의 깊이(dp). 종이 안쪽으로 이만큼 들어간 곳까지가 물결 */
+private const val SCALLOP_D = 5
+
 /** CLEAR 도장이 기울어진 각도(도). 음수 = 왼쪽으로 기울어짐 */
 private const val STAMP_TILT = -14f
 
 /**
  * 의뢰서 목표 한 줄.
- *   text = 보여줄 글 (예: "도착하기 · 남은 거리 120m")
- *   done = 끝냈는지. true면 체크 표시
+ *   text  = 보여줄 글 (예: "도착하기 · 남은 거리 120m")
+ *   done  = 끝냈는지. true면 체크 표시
+ *   bonus = 보너스 목표인지. true면 줄 오른쪽 끝에 보라 글씨 "보너스"를 붙임
  */
-internal data class QuestGoal(val text: String, val done: Boolean)
+internal data class QuestGoal(val text: String, val done: Boolean, val bonus: Boolean = false)
 
 /**
  * 목표 체크리스트 두 줄을 만듦. 화면과 떼어 놓아서 단위 테스트(QuestScrollTest)로 확인함.
@@ -181,7 +186,8 @@ internal fun questGoals(
     }
     return listOf(
         QuestGoal("도착하기$suffix", arrived),
-        QuestGoal("사진 남기기 (보너스)", photoDone),
+        // 줄 오른쪽 끝에 따로 "보너스"를 씀 (GoalRow)
+        QuestGoal("사진 남기기", photoDone, bonus = true),
     )
 }
 
@@ -208,12 +214,12 @@ internal fun rewardCells(detail: PlaceDetail, done: CompletionResponse?): List<R
 }
 
 /**
- * 장소 시트 전체 = 두루마리 퀘스트 의뢰서. MapScreen의 ModalBottomSheet 안에서 부름.
+ * 장소 시트 전체 = 두루마리 퀘스트 의뢰서. MapScreen에서 QuestScrollPanel 안에 넣어 부름.
  * 퀘스트 흐름: [퀘스트 수락] → 진행 중(목표 첫 줄에 남은 거리, 버튼이 [도착 완료]) → 인증하면 CLEAR 도장 → [사진 올리기](보너스)
- *   dragY    = 손가락으로 아래로 끌어 내린 거리(px)를 읽는 함수 (QuestScrollPanel). 끄는 동안 위 말린 끝이 손가락을 따라 내려오며 종이를 감음.
+ *   dragY    = 손가락으로 아래로 끌어 내린 거리(px)를 읽는 함수 (QuestScrollPanel). 끄는 동안 위 막대이 손가락을 따라 내려오며 종이를 감음.
  *              함수로 받는 까닭: 끄는 동안 매 프레임 바뀌는 값을 그리기 단계(graphicsLayer)에서만 읽어서 화면 전체를 다시 구성하지 않게
- *   closing  = 닫히는 중인지 (QuestScrollPanel). true가 되면 위 말린 끝이 종이를 감으며 아래로 내려감
- *   sheetExpanded = 바텀시트가 다 올라왔는지 (MapScreen.kt의 sheetState). true가 되면 그때 종이를 펼침
+ *   closing  = 닫히는 중인지 (QuestScrollPanel). true가 되면 위 막대이 종이를 감으며 아래로 내려감
+ *   sheetExpanded = 두루마리 칸이 아래에서 다 올라왔는지 (QuestScrollPanel의 slidUp). true가 되면 그때 종이를 펼침
  *   name     = 장소 이름 (상세가 오기 전에도 바로 보여줌)
  *   ui       = 지도 화면 상태. detail, checkIn, photo 등을 읽음
  *   blocker  = [도착 완료]를 누를 수 없는 이유 (누를 수 있으면 null). MapScreen.kt의 checkInBlocker
@@ -258,23 +264,28 @@ internal fun QuestScrollSheet(
             1f at UNROLL_MS
         })
     }
-    // 바텀시트가 아래에서 다 올라온 뒤에 펼침. 두 동작이 겹치면 펼쳐지는 게 시트 올라오는 데 묻혀서 잘 안 보임
+    // 두루마리 칸이 아래에서 다 올라온 뒤에 펼침. 두 동작이 겹치면 펼쳐지는 게 칸이 올라오는 데 묻혀서 잘 안 보임
     LaunchedEffect(sheetExpanded) { if (sheetExpanded) unrollOnce() }
-    // 닫을 때 종이를 감은 정도. 0 = 안 감음, 1 = 다 감음. 위 말린 끝이 종이를 감으며 아래 말린 끝까지 내려감
+    // 닫을 때 종이를 감은 정도. 0 = 안 감음, 1 = 다 감음. 위 막대가 종이를 감으며 아래 막대까지 내려감
     val rollDown = remember { Animatable(0f) }
-    // 종이의 원래(다 펼쳐진) 높이(px). 아래 말린 끝을 펼쳐진 만큼만 내려 보내는 데 씀
+    // 종이의 원래(다 펼쳐진) 높이(px). 아래 막대을 펼쳐진 만큼만 내려 보내는 데 씀
     var paperHeight by remember { mutableIntStateOf(0) }
 
-    /** 손가락으로 끌어 내린 만큼 감은 정도(0~1). 지금 보이는 종이 길이(높이 × unroll)에 대한 끈 거리의 비율 → 위 말린 끝이 손가락을 그대로 따라옴 */
+    /** 손가락으로 끌어 내린 만큼 감은 정도(0~1). 지금 보이는 종이 길이(높이 × unroll)에 대한 끈 거리의 비율 → 위 막대이 손가락을 그대로 따라옴 */
     fun dragRoll(): Float {
         val shown = paperHeight * unroll.value
         return if (shown > 0f) (dragY() / shown).coerceIn(0f, 1f) else 0f
     }
 
-    /** 지금 감은 정도. 닫히는 중이면 애니메이션 값(rollDown), 아니면 손가락으로 끈 만큼 */
+    /**
+     * 지금 감은 정도. 닫히는 중이면 애니메이션 값(rollDown), 아니면 손가락으로 끈 만큼.
+     * 닫히는 중에도 손가락으로 감은 만큼(dragRoll)보다 덜 감기지는 않게 maxOf로 막음.
+     * (closing이 true가 된 첫 프레임에는 아래 LaunchedEffect가 아직 rollDown을 끈 자리로 옮기기(snapTo) 전이라 rollDown = 0.
+     *  그대로 쓰면 그 한 프레임 동안 종이가 다 펼쳐진 모양으로 그려져서, 끌어 내리다 놓으면 종이가 위로 튀었다가 다시 감기는 잔상이 보였음)
+     */
     fun rolled(): Float = if (closing) maxOf(rollDown.value, dragRoll()) else dragRoll()
 
-    // 닫을 때: 아래 말린 끝은 그대로 두고, 위 말린 끝이 아래로 감겨 내려감.
+    // 닫을 때: 아래 막대은 그대로 두고, 위 막대이 아래로 감겨 내려감.
     // 손가락으로 끌다가 놓아서 닫히면 그 자리(끈 만큼 감긴 곳)부터 이어서 감음. 펼치던 중이었으면 펼치기를 멈추고 그 자리까지만 감음
     LaunchedEffect(closing) {
         if (!closing) return@LaunchedEffect
@@ -283,55 +294,43 @@ internal fun QuestScrollSheet(
         rollDown.animateTo(1f, tween(ROLL_CLOSE_MS, easing = FastOutSlowInEasing))
     }
 
-    // 바닥에서 16dp 띄워서 두루마리 아래 끝이 화면 끝에 딱 붙지 않게 함
-    // 펼치는 방식: 다 펼쳐진 크기의 자리를 처음부터 잡아 둠 → 위 말린 끝은 그 자리 맨 위에 그대로 있고,
-    // 종이는 위에서부터 (높이 × unroll)만큼만 보이며, 아래 말린 끝이 그 끝을 따라 아래로 내려감 = 위에서 아래로 펼쳐짐
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
-        // 위 말린 끝. 펼쳐지는 동안은 움직이지 않고, 끌어 내리거나 닫을 때 감은 만큼(감은 정도 × 펼쳐진 종이 길이) 아래로 내려감
-        ScrollCurl(modifier = Modifier.graphicsLayer { translationY = rolled() * unroll.value * paperHeight })
+    // 바닥에서 16dp 띄워서 두루마리 아래 끝이 화면 끝에 딱 붙지 않게 함 (양옆 여백 12dp → 8dp: 막대가 종이보다 넓게 보이도록 막대 자리를 넓힘)
+    // 펼치는 방식: 다 펼쳐진 크기의 자리를 처음부터 잡아 둠 → 위 막대는 그 자리 맨 위에 그대로 있고,
+    // 종이는 위에서부터 (높이 × unroll)만큼만 보이며, 아래 막대가 그 끝을 따라 아래로 내려감 = 위에서 아래로 펼쳐짐
+    Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
+        // 위 손잡이 막대. 펼쳐지는 동안은 움직이지 않고, 끌어 내리거나 닫을 때 감은 만큼(감은 정도 × 펼쳐진 종이 길이) 아래로 내려감
+        // 내려온 위 막대가 종이에 가려지지 않는 까닭: 종이는 감긴 부분(막대 위쪽)을 잘라 내고 그 아래만 그림 (UnrolledShape의 rolledTop)
+        ScrollRod(modifier = Modifier.graphicsLayer { translationY = rolled() * unroll.value * paperHeight })
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp) // 종이는 말린 끝보다 조금 좁게 해서 말린 끝이 양옆으로 살짝 튀어나와 보이게
+                .padding(horizontal = 14.dp) // 종이는 막대보다 양옆 14dp씩 좁게 → 막대가 양옆으로 튀어나와 손잡이처럼 보임
                 .onSizeChanged { paperHeight = it.height } // 다 펼쳐진 종이 높이를 기억
-                // 위에서부터 (높이 × unroll)만큼만 보이게 자름. 자리는 처음부터 다 차지하므로 위 말린 끝은 움직이지 않음.
-                // 그림자(shadowElevation)도 잘린 모양(UnrolledShape)을 따라 함께 늘어남.
-                // "~ 퀘스트 의뢰서 ~"와 장소 이름이 먼저 보이고 아래로 차례로 드러남
+                // 위에서부터 (높이 × unroll)만큼만 보이게 자름. 자리는 처음부터 다 차지하므로 위 막대는 움직이지 않음.
+                // 잘린 위아래 가장자리는 반원 물결 모양(UnrolledShape)이라, 펼쳐지는 동안에도 끝이 물결로 보임.
+                // 그림자(shadowElevation)도 잘린 모양을 따라 함께 늘어남
                 .graphicsLayer {
                     clip = true
-                    shape = UnrolledShape(unroll.value, rolled())
-                    shadowElevation = 6.dp.toPx() // 지도 위에 떠 보이게 하는 그림자
+                    shape = UnrolledShape(unroll.value, rolled(), scallopWidth = SCALLOP_W.dp.toPx(), scallopDepth = SCALLOP_D.dp.toPx())
+                    shadowElevation = 3.dp.toPx() // 지도 위에 살짝 떠 보이게 하는 그림자
                 }
                 .background(QuestPaper)
-                // 종이 양옆 테두리만 그림 (위아래는 말린 끝이 덮음)
+                // 종이 양옆 옅은 보라 테두리 (흰 종이가 지도 위에서 묻히지 않게). 위아래는 물결 가장자리라 테두리를 그리지 않음
                 .drawBehind {
                     val w = 1.5.dp.toPx()
                     drawLine(QuestPaperEdge, Offset(w / 2, 0f), Offset(w / 2, size.height), strokeWidth = w)
                     drawLine(QuestPaperEdge, Offset(size.width - w / 2, 0f), Offset(size.width - w / 2, size.height), strokeWidth = w)
                 },
         ) {
-            PawWatermarks() // 종이 위쪽 구석의 옅은 발바닥 장식
             QuestPaperContent(name, ui, blocker, accepted, distance, onAccept, onGiveUp, onCheckIn, onTakePhoto, onShareCard, onCreateUserQuest)
-            // 종이가 위아래 말린 끝으로 말려 들어가는 곳의 옅은 그림자 (말린 느낌을 줌)
-            Box(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(14.dp)
-                    .background(Brush.verticalGradient(listOf(QuestCurlShadow, Color.Transparent))),
-            )
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(14.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, QuestCurlShadow))),
-            )
         }
-        // 아래 말린 끝. 단면(C자)이 오른쪽에 오도록 좌우를 뒤집음.
-        // 처음에는 (펼쳐지지 않은 종이 높이)만큼 위로 올려서 위 말린 끝 바로 아래에 붙여 두고, 펼쳐지는 만큼 아래로 내려옴
-        ScrollCurl(
-            flip = true,
-            modifier = Modifier.graphicsLayer { translationY = -(1f - unroll.value) * paperHeight },
-        )
+        // 아래 손잡이 막대. 위 막대와 똑같이 생김
+        // 처음에는 (펼쳐지지 않은 종이 높이)만큼 위로 올려서 위 막대 바로 아래에 붙여 두고, 펼쳐지는 만큼 아래로 내려옴
+        ScrollRod(modifier = Modifier.graphicsLayer { translationY = -(1f - unroll.value) * paperHeight })
     }
 }
 
-/** 종이 안의 글과 버튼. PlaceSheet의 내용을 의뢰서 순서로 다시 놓은 것 */
+/** 종이 안의 글과 버튼. 예전 PlaceSheet의 내용을 의뢰서 순서로 다시 놓은 것 */
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
 private fun QuestPaperContent(
@@ -350,272 +349,267 @@ private fun QuestPaperContent(
     val uriHandler = LocalUriHandler.current
     val detail = ui.detail
     val error = ui.detailError
-    // 350줄 바로 위에 추가
-    ProvideTextStyle(MaterialTheme.typography.bodyMedium) { // 의뢰서 안 기본 글씨 = bodyMedium(14sp)
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // 맨 위 제목
-            Text(
-                "~ 퀘스트 의뢰서 ~",
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            // 분류 칩 줄. 추천 근거 배지도 같은 모양으로 붙이고, 많으면 다음 줄로 넘어감
-            // ([퀘스트 포기]는 여기 두지 않고, 아래 [도착 완료] 옆에 나란히 둠)
-            if (detail != null) FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+    // 종이 안 글은 모두 가운데 정렬. 기본 글씨 = bodyMedium(14sp)에 가운데 정렬을 더해서,
+    // style을 따로 주지 않은 안내 글(수락 안내, 거리 안내, 오류 등)이 여러 줄이 되어도 가운데로 모이게 함
+    ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center)) {
+        // Box: 내용 위에 CLEAR 도장을 종이 오른쪽 위 구석에 겹쳐 찍기 위해 감쌈
+        Box(Modifier.fillMaxWidth()) {
+            Column(
+                // 위아래 여백 16dp → 20dp: 위아래 물결 가장자리(SCALLOP_D 5dp)가 글자에 닿지 않게
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, // 칩·이름·주소·버튼을 모두 가운데에
             ) {
-                QuestChip(detail.categoryName, MaterialTheme.colorScheme.primaryContainer)
-                if (detail.isHot) QuestChip(HOT_LABEL, MaterialTheme.colorScheme.tertiaryContainer)
-                detailBadgeTags(detail).forEach { QuestChip(it.text, it.kind.color()) }
-                if (accepted) QuestChip("진행 중", MaterialTheme.colorScheme.primary)
-            }
-            // 이름·주소(·전화) 칸. CLEAR 도장은 이 칸 오른쪽 가운데에 찍음 → 위의 "진행 중" 칩을 가리지 않음
-            Box(Modifier.fillMaxWidth()) {
-                // 줄 간격 2dp: 이름·주소·전화가 한 덩어리로 읽히게 붙임
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(name, style = MaterialTheme.typography.titleLarge)
-                    if (error == null && detail != null) {
-                        Text(detail.roadAddress ?: detail.address, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        detail.phone?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
+                // 맨 위 제목: 분홍 발바닥 두 개 사이 "퀘스트 의뢰서"
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(PawIcon, contentDescription = null, Modifier.size(16.dp), tint = QuestTitlePaw)
+                    Spacer(Modifier.width(10.dp))
+                    Text("퀘스트 의뢰서", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Icon(PawIcon, contentDescription = null, Modifier.size(16.dp), tint = QuestTitlePaw)
                 }
-                // CLEAR 도장: 도착 인증을 끝냈으면 찍음.
-                // 방금 인증했으면 축하 창(폭죽, ui.celebrate)이 먼저 뜨므로, 축하 창을 닫은 뒤에 "쾅" 찍히게 함 (시연에서 잘 보이게)
-                // 오늘 이미 인증해 둔 장소를 다시 열었으면 애니메이션 없이 찍힌 채로 보여줌
-                val stamped = ui.checkIn != null || detail?.isCompleted == true
-                if (stamped && !ui.celebrate) {
-                    // matchParentSize: 이름·주소 칸 크기만 따르고 칸 높이를 늘리지 않음
-                    Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
-                        // wrapContentSize(unbounded): 칸이 도장(64dp)보다 낮아도 도장을 줄이지 않고 위아래로 살짝 넘치게 그림
-                        ClearStamp(animate = ui.checkIn != null, modifier = Modifier.wrapContentSize(unbounded = true))
-                    }
+                // 장소 이름: 제목 바로 아래 크게, 가운데
+                Text(name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                // 분류 칩 줄. 추천 근거 배지도 같은 모양으로 붙이고, 많으면 다음 줄로 넘어감. 가운데 정렬
+                // ([퀘스트 포기]는 여기 두지 않고, 아래 [도착 완료] 옆에 나란히 둠)
+                if (detail != null) FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QuestChip(detail.categoryName, MaterialTheme.colorScheme.primaryContainer)
+                    if (detail.isHot) QuestChip(HOT_LABEL, MaterialTheme.colorScheme.tertiaryContainer)
+                    detailBadgeTags(detail).forEach { QuestChip(it.text, it.kind.color()) }
+                    if (accepted) QuestChip("진행 중", MaterialTheme.colorScheme.primary)
                 }
-            }
-            when {
-                error != null -> Text(error, color = MaterialTheme.colorScheme.error)
-                detail == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-                else -> {
-                    PaperDivider()
-
-                    // ---- 목표 체크리스트 ----
-                    val done = ui.checkIn
-                    val arrived = done != null || detail.isCompleted
-                    SectionLabel("목표")
-                    questGoals(arrived, photoDone = ui.photo != null, accepted, distance, detail.radius).forEach { GoalRow(it) }
-
-                    // ---- 보상 칸 두 개 ----
-                    SectionLabel("보상")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rewardCells(detail, done).forEach { RewardBox(it, Modifier.weight(1f)) }
-                    }
-                    if (detail.completedCount > 0) {
-                        Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    PaperDivider()
-
-                    // ---- 버튼 (예전 PlaceSheet와 같은 규칙) ----
-                    // 방금 완료했으면 결과를, 아직 수락 전이면 [퀘스트 수락]을, 진행 중이면 [도착 완료]를 보여줌
-                    if (done != null) {
-                        Text(
-                            "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요! " +
-                                    "지금까지 모은 점수는 ${done.totalPoint}점이에요.",
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else if (!accepted && !detail.isCompleted) {
-                        Button(onClick = onAccept, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                            Icon(PawIcon, contentDescription = null, Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("퀘스트 수락", style = MaterialTheme.typography.titleMedium)
+                when {
+                    error != null -> Text(error, color = MaterialTheme.colorScheme.error)
+                    detail == null -> CircularProgressIndicator()
+                    else -> {
+                        val done = ui.checkIn
+                        val arrived = done != null || detail.isCompleted
+                        // 주소 · 거리 한 줄. 거리는 위치를 알고 아직 도착 인증 전일 때만 붙임 (distanceText: MapScreen.kt)
+                        val address = detail.roadAddress ?: detail.address
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                if (distance != null && !arrived) "$address · ${distanceText(distance)}" else address,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            detail.phone?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
-                        Text("수락하면 홈과 지도에 진행 중인 퀘스트로 표시돼요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        // 오늘 이미 인증한 곳도 여기로 옴 (버튼은 꺼져 있고 아래에 이유가 보임)
-                        // 진행 중(수락함)이면 [도착 완료 | 퀘스트 포기]를 한 줄에 나란히 둠
-                        //   도착 완료 = 진한 보라, 폭 2칸 → 해야 할 일이라 크게
-                        //   퀘스트 포기 = 빨간 테두리만, 폭 1칸 → 있다는 건 바로 보이지만 실수로 누르기는 어렵게
-                        // 수락하지 않은 채 오늘 이미 인증한 곳이면 포기할 퀘스트가 없으니 [도착 완료] 혼자 폭을 다 씀
+                        // ---- 목표 두 줄 (연보라 둥근 칸) ----
+                        // "목표"/"보상" 칸 이름과 구분선은 없애고 칸 모양만으로 구분
+                        Spacer(Modifier.height(4.dp))
+                        questGoals(arrived, photoDone = ui.photo != null, accepted, distance, detail.radius).forEach { GoalRow(it) }
+
+                        // ---- 보상 칸 두 개 ----
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = onCheckIn,
-                                enabled = blocker == null && !ui.checkingIn,
-                                modifier = Modifier.weight(2f).height(48.dp),
-                            ) {
-                                Icon(Icons.Default.Check, contentDescription = null, Modifier.size(22.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (ui.checkingIn) "완료하는 중..." else "도착 완료", style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                            }
-                            if (accepted) {
-                                OutlinedButton(
-                                    onClick = onGiveUp,
-                                    modifier = Modifier.weight(1f).height(48.dp), // 옆의 [도착 완료]와 같은 높이
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                    contentPadding = PaddingValues(horizontal = 8.dp), // 좁은 칸이라 좌우 여백을 줄여 글자가 안 잘리게
-                                ) { Text("퀘스트 포기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
-                            }
+                            rewardCells(detail, done).forEach { RewardBox(it, Modifier.weight(1f)) }
                         }
-                        // 완료에 실패했으면 그 이유를, 아니면 버튼을 누를 수 없는 이유나 도착 안내를 보여줌
-                        if (ui.checkInError != null) {
-                            Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
-                        } else if (blocker != null) {
-                            Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            Text("장소에 도착했어요! 도착 완료를 눌러 주세요.", color = MaterialTheme.colorScheme.primary)
+                        if (detail.completedCount > 0) {
+                            Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }
 
-                    // ---- 사진 (예전과 같음) ----
-                    // 방금 올렸으면 결과를, 올릴 수 있는 인증이 있으면 [사진 올리기]를 보여줌
-                    val photo = ui.photo
-                    if (photo != null) {
-                        Text(
-                            if (photo.bonusPoint > 0) "사진 보너스 ${photo.bonusPoint}점을 받아서 모두 ${photo.totalPoint}점이 됐어요." else "사진을 올렸어요.",
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        if (ui.photoFor != null) {
-                            // 보라색(primary) 40dp 버튼. 사진 보너스는 1시간 안에만 받을 수 있어서 공유 줄보다 위에 크게 둠
-                            // 먼저 사진을 올리면 그 사진이 공유 카드에 들어가니까 위→아래로 "사진 → 공유" 순서가 맞음
-                            Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth().height(40.dp)) {
-                                Text(photoButtonText(done, ui.uploadingPhoto), style = MaterialTheme.typography.labelLarge)
+                        // ---- 버튼 (예전 PlaceSheet와 같은 규칙) ----
+                        // 방금 완료했으면 결과를, 아직 수락 전이면 [퀘스트 수락]을, 진행 중이면 [도착 완료]를 보여줌
+                        if (done != null) {
+                            Text(
+                                "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요! " +
+                                        "지금까지 모은 점수는 ${done.totalPoint}점이에요.",
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else if (!accepted && !detail.isCompleted) {
+                            Button(onClick = onAccept, modifier = Modifier.fillMaxWidth().height(48.dp), shape = CircleShape) {
+                                Text("퀘스트 수락", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text("수락하면 홈과 지도에 진행 중인 퀘스트로 표시돼요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            // 오늘 이미 인증한 곳도 여기로 옴 (버튼은 꺼져 있고 아래에 이유가 보임)
+                            // 진행 중(수락함)이면 [도착 완료 | 퀘스트 포기]를 한 줄에 나란히 둠
+                            //   도착 완료 = 진한 보라, 폭 2칸 → 해야 할 일이라 크게
+                            //   퀘스트 포기 = 빨간 테두리만, 폭 1칸 → 있다는 건 바로 보이지만 실수로 누르기는 어렵게
+                            // 수락하지 않은 채 오늘 이미 인증한 곳이면 포기할 퀘스트가 없으니 [도착 완료] 혼자 폭을 다 씀
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onCheckIn,
+                                    enabled = blocker == null && !ui.checkingIn,
+                                    modifier = Modifier.weight(2f).height(48.dp),
+                                    shape = CircleShape,
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = null, Modifier.size(22.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (ui.checkingIn) "완료하는 중..." else "도착 완료", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                }
+                                if (accepted) {
+                                    OutlinedButton(
+                                        onClick = onGiveUp,
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                        contentPadding = PaddingValues(horizontal = 8.dp), // 좁은 칸이라 좌우 여백을 줄여 글자가 안 잘리게
+                                    ) { Text("퀘스트 포기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                                }
+                            }
+                            // 완료에 실패했으면 그 이유를, 아니면 버튼을 누를 수 없는 이유나 도착 안내를 보여줌
+                            if (ui.checkInError != null) {
+                                Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
+                            } else if (blocker != null) {
+                                Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                Text("장소에 도착했어요! 도착 완료를 눌러 주세요.", color = MaterialTheme.colorScheme.primary)
                             }
                         }
-                        // 버튼을 치운 뒤에도(마감이 지남, 이미 올림) 왜 못 올렸는지는 보여줌
-                        if (ui.photoError != null) {
-                            Text(ui.photoError, color = MaterialTheme.colorScheme.error)
-                        } else if (ui.photoFor != null) {
-                            Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                        // 방금 올렸으면 결과를, 올릴 수 있는 인증이 있으면 [사진 올리기]를 보여줌
+                        val photo = ui.photo
+                        if (photo != null) {
+                            Text(
+                                if (photo.bonusPoint > 0) "사진 보너스 ${photo.bonusPoint}점을 받아서 모두 ${photo.totalPoint}점이 됐어요." else "사진을 올렸어요.",
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            if (ui.photoFor != null) {
+                                // 보라색(primary) 44dp 둥근 버튼. 사진 보너스는 1시간 안에만 받을 수 있어서 공유 줄보다 위에 크게 둠
+                                // 먼저 사진을 올리면 그 사진이 공유 카드에 들어가니까 위→아래로 "사진 → 공유" 순서가 맞음
+                                Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth().height(44.dp), shape = CircleShape) { // 40dp → 44dp, 둥근 모양
+                                    Text(photoButtonText(done, ui.uploadingPhoto), style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            // 버튼을 치운 뒤에도(마감이 지남, 이미 올림) 왜 못 올렸는지는 보여줌
+                            if (ui.photoError != null) {
+                                Text(ui.photoError, color = MaterialTheme.colorScheme.error)
+                            } else if (ui.photoFor != null) {
+                                Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
-                    }
-                    // ---- 아래 버튼 줄 (시안 v5) ----
-                    // 인증 후: [카드로 공유 | 파티 퀘스트 만들기]를 보상 칸처럼 반반 나란히 (둘 다 40dp 한 줄, 이모티콘 없음)
-                    //   두 버튼 모두 연보라 바탕(QuestRewardBg) + 옅은 테두리(QuestCurlLine)
-                    //   (진한 보라는 위의 [사진 올리기] 버튼 하나만 써서, 지금 가장 먼저 할 일이 한눈에 보이게 함)
-                    // 인증 전(수락 전, 진행 중): 공유할 기록이 아직 없으므로 [파티 퀘스트 만들기] 한 칸이 폭을 꽉 채움
-                    //   (Row 안에서 weight(1f)가 하나만 남으면 혼자 전체 폭을 씀)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (done != null) {
-                            // 방금 인증한 곳을 카드로 공유. 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감 (ui/share/)
-                            // 색은 옆의 [파티 퀘스트 만들기]와 같음 (연보라 바탕 + 옅은 테두리 + 진한 보라 글씨)
+                        // ---- 아래 버튼 줄 ----
+                        // 인증 후: [카드로 공유 | 파티 퀘스트 만들기]를 보상 칸처럼 반반 나란히 (둘 다 40dp 한 줄)
+                        //   두 버튼 모두 연보라 바탕(QuestRewardBg), 테두리 없이 양끝이 둥근 모양(CircleShape)
+                        //   (진한 보라는 위의 [사진 올리기] 버튼 하나만 써서, 지금 가장 먼저 할 일이 한눈에 보이게 함)
+                        // 인증 전(수락 전, 진행 중): 공유할 기록이 아직 없으므로 [파티 퀘스트 만들기] 한 칸이 폭을 꽉 채움
+                        //   (Row 안에서 weight(1f)가 하나만 남으면 혼자 전체 폭을 씀)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (done != null) {
+                                // 방금 인증한 곳을 카드로 공유. 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감 (ui/share/)
+                                // 색은 옆의 [파티 퀘스트 만들기]와 같음 (연보라 바탕 + 진한 보라 글씨, 테두리 없음)
+                                OutlinedButton(
+                                    onClick = onShareCard,
+                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = QuestRewardBg,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                    border = null,
+                                    contentPadding = PaddingValues(horizontal = 8.dp), // 반 칸이라 좌우 여백을 줄여 글자가 안 잘리게
+                                ) { Text("카드로 공유", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                            }
+                            // 이 장소로 파티 퀘스트 만들기 (ui/userquest/). 예전 UserQuestPlaceButton과 같이
+                            // dropUnlessResumed: 지금 보이는 화면에서만 누름이 먹게 함 → 연타해도 만들기 화면이 두 겹 쌓이지 않음
                             OutlinedButton(
-                                onClick = onShareCard,
+                                onClick = dropUnlessResumed(block = onCreateUserQuest),
                                 modifier = Modifier.weight(1f).height(40.dp),
-                                shape = MaterialTheme.shapes.medium, // 보상 칸(RewardBox)과 같은 둥근 모서리
+                                shape = CircleShape,
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = QuestRewardBg
-                                    ,
+                                    containerColor = QuestRewardBg,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 ),
-                                border = BorderStroke(1.dp, QuestCurlLine),
-                                contentPadding = PaddingValues(horizontal = 8.dp), // 반 칸이라 좌우 여백을 줄여 글자가 안 잘리게
-                            ) { Text("카드로 공유", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                                border = null,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) { Text("파티 퀘스트 만들기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                         }
-                        // 이 장소로 파티 퀘스트 만들기 (ui/userquest/). 예전 UserQuestPlaceButton과 같이
-                        // dropUnlessResumed: 지금 보이는 화면에서만 누름이 먹게 함 → 연타해도 만들기 화면이 두 겹 쌓이지 않음
-                        OutlinedButton(
-                            onClick = dropUnlessResumed(block = onCreateUserQuest),
-                            modifier = Modifier.weight(1f).height(40.dp),
-                            shape = MaterialTheme.shapes.medium,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = QuestRewardBg,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                            border = BorderStroke(1.dp, QuestCurlLine),
+                        // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
+                        // 덜 중요한 기능이라 버튼 대신 맨 아래 작은 밑줄 링크로만 둠 (높이 32dp, 가운데).
+                        TextButton(
+                            onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
+                            modifier = Modifier.height(32.dp), // Column이 가운데 정렬이라 align 없이도 가운데
                             contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text("파티 퀘스트 만들기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
-                    }
-                    // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
-                    // 덜 중요한 기능이라 버튼 대신 맨 아래 작은 회색 밑줄 링크로만 둠 (높이 32dp, 가운데)
-                    TextButton(
-                        onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
-                        modifier = Modifier.align(Alignment.CenterHorizontally).height(32.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) {
-                        Text(
-                            "카카오맵에서 보기",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textDecoration = TextDecoration.Underline,
-                        )
+                        ) {
+                            Text(
+                                "카카오맵에서 보기",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                textDecoration = TextDecoration.Underline,
+                            )
+                        }
                     }
                 }
             }
+            // CLEAR 도장: 도착 인증을 끝냈으면 종이 오른쪽 위 구석에 찍음
+            // 방금 인증했으면 축하 창(폭죽, ui.celebrate)이 먼저 뜨므로, 축하 창을 닫은 뒤에 "쾅" 찍히게 함 (시연에서 잘 보이게)
+            // 오늘 이미 인증해 둔 장소를 다시 열었으면 애니메이션 없이 찍힌 채로 보여줌
+            val stamped = ui.checkIn != null || detail?.isCompleted == true
+            if (stamped && !ui.celebrate) {
+                ClearStamp(animate = ui.checkIn != null, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
+            }
         }
-}
-
+    }
 }
 
 /**
  * 종이를 위에서부터 fraction(0~1)만큼만 보이게 자르는 모양. 0 = 안 보임, 1 = 다 보임.
- * graphicsLayer의 shape로 써서, 자르기(clip)와 그림자가 같은 모양을 따라가게 함
+ * graphicsLayer의 shape로 써서, 자르기(clip)와 그림자가 같은 모양을 따라가게 함.
+ * 보이는 범위의 위아래 끝을 반원 물결로 깎음. 펼치거나 감는 동안에도 잘린 끝이 늘 물결 모양.
+ *   rolledTop    = 닫을 때 위 막대가 감은 정도(0~1). 보이는 범위의 위 끝이 이만큼 내려감
+ *   scallopWidth = 반원 하나의 폭(px). 종이 폭을 이 폭에 가장 가깝게 똑같이 나눔
+ *   scallopDepth = 반원의 깊이(px). 위 끝은 아래로, 아래 끝은 위로 이만큼 파임
  */
-private class UnrolledShape(private val fraction: Float, private val rolledTop: Float = 0f) : Shape {
-    // 보이는 범위: 위는 (닫을 때 위 말린 끝이 감은 만큼), 아래는 (펼쳐진 만큼)
+private class UnrolledShape(
+    private val fraction: Float,
+    private val rolledTop: Float = 0f,
+    private val scallopWidth: Float = 0f,
+    private val scallopDepth: Float = 0f,
+) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        // 보이는 범위: 위는 (닫을 때 위 막대가 감은 만큼), 아래는 (펼쳐진 만큼)
         val bottom = size.height * fraction
-        return Outline.Rectangle(Rect(0f, bottom * rolledTop, size.width, bottom))
+        val top = bottom * rolledTop
+        // 물결을 그릴 수 없을 만큼 좁거나(펼치기 시작·감기 끝) 물결 크기가 없으면 예전처럼 네모로 자름
+        if (scallopWidth <= 0f || scallopDepth <= 0f || bottom - top < scallopDepth * 2) {
+            return Outline.Rectangle(Rect(0f, top, size.width, bottom))
+        }
+        val count = maxOf(1, (size.width / scallopWidth).toInt()) // 반원 개수
+        val w = size.width / count // 실제 반원 폭 (종이 폭을 똑같이 나눔 → 양끝이 반원 중간에서 잘리지 않음)
+        val d = scallopDepth
+        val path = Path().apply {
+            // 위 끝: 왼쪽에서 오른쪽으로 볼록한 반원(위로 솟은 모양)을 이어 붙임. 반원 사이 골은 top + d
+            moveTo(0f, top + d)
+            for (k in 0 until count) {
+                arcTo(Rect(k * w, top, (k + 1) * w, top + 2 * d), 180f, 180f, false)
+            }
+            // 오른쪽 옆선을 따라 아래 끝까지
+            lineTo(size.width, bottom - d)
+            // 아래 끝: 오른쪽에서 왼쪽으로 아래로 볼록한 반원을 이어 붙임
+            for (k in count - 1 downTo 0) {
+                arcTo(Rect(k * w, bottom - 2 * d, (k + 1) * w, bottom), 0f, 180f, false)
+            }
+            close() // 왼쪽 옆선을 따라 처음 자리로
+        }
+        return Outline.Generic(path)
     }
 }
 
 /**
- * 두루마리의 말린 끝 하나 (종이 끝이 한 번 말린 모양).
- * 가로로 긴 둥근 원통 + 왼쪽 끝의 타원 단면 + 단면 안의 "C"자 말림 선 하나. 소용돌이·손잡이는 넣지 않음 (휴지처럼 보이지 않게)
- *   flip = true면 좌우를 뒤집어서 단면이 오른쪽에 옴 (아래 말린 끝)
- *   modifier = 아래 말린 끝을 펼쳐지는 만큼 내려 보낼 때 씀 (graphicsLayer의 translationY)
- * 크기는 높이(24dp)를 기준으로 비율로 그림: 단면 중심 x = 높이의 절반, 단면 반지름 = 가로 1/4, 세로 3/8
+ * 두루마리 위아래 손잡이 막대
+ * 연보라(QuestRod) 알약 모양 막대 + 흰 테두리 3dp + 가운데 흰 발바닥 3개. 그림자로 지도 위에 살짝 떠 보이게 함.
+ *   modifier = 막대를 펼쳐지는/감기는 만큼 위아래로 옮길 때 씀 (graphicsLayer의 translationY)
  */
 @Composable
-private fun ScrollCurl(flip: Boolean = false, modifier: Modifier = Modifier) {
-    Canvas(modifier.fillMaxWidth().height(24.dp).graphicsLayer { if (flip) scaleX = -1f }) {
-        val h = size.height
-        val line = 1.3.dp.toPx() // 테두리 굵기
-        val tubeTop = h * 0.125f
-        val tubeH = h * 0.75f
-        val cx = h * 0.5f // 단면 중심 x
-        val rx = h * 0.25f // 단면 가로 반지름
-        val ry = h * 0.375f // 단면 세로 반지름
-        val tubeLeft = cx - rx
-        val tubeSize = Size(size.width - tubeLeft, tubeH)
-        // 1) 원통: 위는 흰색, 아래로 갈수록 연보라 음영 → 둥글게 말린 종이처럼 보임
-        drawRoundRect(
-            Brush.verticalGradient(listOf(Color.White, QuestCurlLight, QuestCurlShade), startY = tubeTop, endY = tubeTop + tubeH),
-            topLeft = Offset(tubeLeft, tubeTop), size = tubeSize, cornerRadius = CornerRadius(tubeH / 2),
-        )
-        drawRoundRect(QuestCurlLine, topLeft = Offset(tubeLeft, tubeTop), size = tubeSize, cornerRadius = CornerRadius(tubeH / 2), style = Stroke(line))
-        // 2) 광택: 원통 윗부분의 흰 줄
-        drawLine(
-            Color.White.copy(alpha = 0.9f),
-            Offset(h * 0.85f, tubeTop + tubeH * 0.25f), Offset(size.width - h * 0.6f, tubeTop + tubeH * 0.25f),
-            strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
-        )
-        // 3) 왼쪽 끝 단면 (흰 타원 + 테두리)
-        val ovalTopLeft = Offset(cx - rx, h / 2 - ry)
-        val ovalSize = Size(rx * 2, ry * 2)
-        drawOval(Color.White, topLeft = ovalTopLeft, size = ovalSize)
-        drawOval(QuestCurlLine, topLeft = ovalTopLeft, size = ovalSize, style = Stroke(line))
-        // 4) 단면 안의 "C"자 말림 선 하나 (한 번 말렸다는 표시)
-        val u = h / 24f // 시안(24px 높이)에서 잰 좌표를 dp 크기에 맞추는 배율
-        val curl = Path().apply {
-            moveTo(cx + 0.5f * u, h / 2 - 5f * u)
-            cubicTo(cx - 3f * u, h / 2 - 4.5f * u, cx - 3f * u, h / 2 + 3.5f * u, cx + 0.5f * u, h / 2 + 4f * u)
-        }
-        drawPath(curl, QuestCurlArc, style = Stroke(line, cap = StrokeCap.Round))
-    }
-}
-
-/** 종이 위쪽 양 구석의 옅은 발바닥 장식. 글 뒤에 깔려서 읽는 데 방해가 안 되게 아주 옅게(10%) */
-@Composable
-private fun PawWatermarks() {
-    val tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-    Box(Modifier.fillMaxWidth()) {
-        Icon(PawIcon, null, Modifier.align(Alignment.TopStart).padding(8.dp).size(28.dp).rotate(-20f), tint = tint)
-        Icon(PawIcon, null, Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).rotate(20f), tint = tint)
+private fun ScrollRod(modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .shadow(4.dp, CircleShape) // 막대 아래 옅은 그림자
+            .background(QuestRod, CircleShape)
+            .border(3.dp, Color.White, CircleShape),
+        horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally), // 발바닥 3개를 가운데에 모음
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { Icon(PawIcon, contentDescription = null, Modifier.size(15.dp), tint = Color.White) }
     }
 }
 
@@ -625,59 +619,63 @@ private fun QuestChip(text: String, color: Color) = Surface(color = color, shape
     Text(text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
 }
 
-/** "목표", "보상" 같은 칸 이름 */
-@Composable
-private fun SectionLabel(text: String) =
-    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-
-/** 종이 위 옅은 구분선 */
-@Composable
-private fun PaperDivider() = HorizontalDivider(color = QuestPaperEdge, thickness = 1.dp)
-
 /**
- * 목표 한 줄: [체크 상자] 글.
- * 끝낸 목표는 상자가 보라로 채워지고 흰 체크가 들어감. 글은 옅어짐
+ * 목표 한 줄: 연보라 둥근 칸(QuestGoalBg) 안에 [동그라미] 글 ...... [보너스].
+ *   아직이면 점선 동그라미(QuestGoalDash), 끝냈으면 보라로 채운 동그라미 + 흰 체크. 끝낸 목표는 글이 옅어짐
+ *   goal.bonus면 줄 오른쪽 끝에 보라 글씨 "보너스"
  */
 @Composable
 private fun GoalRow(goal: QuestGoal) {
     val primary = MaterialTheme.colorScheme.primary
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(18.dp)
-                .background(if (goal.done) primary else Color.Transparent, RoundedCornerShape(6.dp))
-                .border(2.dp, primary, RoundedCornerShape(6.dp)),
-            contentAlignment = Alignment.Center,
+    Surface(color = QuestGoalBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.height(44.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (goal.done) Icon(Icons.Default.Check, contentDescription = "완료", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimary)
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            goal.text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (goal.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-        )
-    }
-}
-
-/** 보상 칸 하나: 아주 연한 보라(QuestRewardBg) 둥근 칸 안에 작은 이름("첫 방문")과 큰 점수("300점"). 사진 칸 점수는 젤리 핑크 계열(tertiary) */
-@Composable
-private fun RewardBox(cell: RewardCell, modifier: Modifier) {
-    Surface(color = QuestRewardBg, shape = MaterialTheme.shapes.medium, modifier = modifier) {
-        // 위아래 여백 5dp(예전 10dp): 보상 칸이 버튼보다 커 보이지 않게 낮춤
-        Column(Modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(cell.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (goal.done) {
+                Box(Modifier.size(22.dp).background(primary, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Check, contentDescription = "완료", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                }
+            } else {
+                // 점선 동그라미: 선 2dp, 4dp 긋고 3dp 띄움
+                Canvas(Modifier.size(22.dp)) {
+                    val w = 2.dp.toPx()
+                    drawCircle(
+                        QuestGoalDash,
+                        radius = (size.minDimension - w) / 2,
+                        style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
             Text(
-                cell.point,
-                style = MaterialTheme.typography.titleMedium, // 16sp (예전 titleLarge 22sp)
-                color = if (cell.label == "사진") MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onPrimaryContainer,
+                goal.text,
+                modifier = Modifier.weight(1f), // 남은 폭을 다 써서 "보너스"를 오른쪽 끝으로 밀어 냄
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (goal.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
+            if (goal.bonus) Text("보너스", style = MaterialTheme.typography.labelLarge, color = primary)
         }
     }
 }
 
 /**
- * 분홍 발바닥 CLEAR 장. 동그라미 두 겹 테두리 안에 발바닥 + "CLEAR", 비스듬히(STAMP_TILT) 찍힘.
+ * 보상 칸 하나: 둥근 칸 안에 작은 이름("첫 방문")과 큰 점수("300점").
+ * 바탕을 분홍(QuestRewardPink)으로, 이름은 진분홍(tertiary), 점수는 진한 자주(QuestRewardInk)
+ */
+@Composable
+private fun RewardBox(cell: RewardCell, modifier: Modifier) {
+    Surface(color = QuestRewardPink, shape = MaterialTheme.shapes.medium, modifier = modifier) {
+        // 위아래 여백 5dp: 보상 칸이 버튼보다 커 보이지 않게 낮춤
+        Column(Modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(cell.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+            Text(cell.point, style = MaterialTheme.typography.titleMedium, color = QuestRewardInk) // 16sp
+        }
+    }
+}
+
+/**
+ * 분홍 발바닥 CLEAR 도장. 동그라미 두 겹 테두리 안에 발바닥 + "CLEAR", 비스듬히(STAMP_TILT) 찍힘.
  *   animate = true면 크게(2.4배) 투명하게 시작해서 통통 튀며 제자리로 내려와 "쾅" 찍히는 느낌을 줌
  *             false면(이미 인증해 둔 장소를 다시 열었을 때) 처음부터 찍혀 있음
  */
@@ -698,15 +696,15 @@ private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
                 this.alpha = alpha.value
                 rotationZ = STAMP_TILT
             }
-            .size(64.dp) // 이름·주소 두 줄 높이에 맞춘 크기
+            .size(70.dp) // 종이 오른쪽 위 구석에 들어가는 크기
             .border(3.dp, QuestStamp, CircleShape) // 바깥 테두리
             .padding(5.dp)
             .border(1.5.dp, QuestStamp, CircleShape), // 안쪽 얇은 테두리
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(PawIcon, contentDescription = null, Modifier.size(18.dp), tint = QuestStamp)
-            Text("CLEAR", color = QuestStamp, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.1.sp)
+            Icon(PawIcon, contentDescription = null, Modifier.size(22.dp), tint = QuestStamp)
+            Text("CLEAR", color = QuestStamp, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.4.sp)
         }
     }
 }
@@ -717,9 +715,9 @@ private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
  * 이 칸은 지도 화면 안(AppNavHost의 Scaffold가 탭바 높이만큼 비워 둔 곳)에만 그리므로 탭바를 가리지 않고, 탭바도 그대로 누를 수 있음.
  * ModalBottomSheet가 해 주던 일을 여기서 직접 함:
  *   - 열릴 때 아래에서 올라옴 (다 올라오면 content의 slidUp = true → 종이를 펼침)
- *   - 아래로 쓸어 내리면 위 말린 끝이 손가락을 따라 내려오며 종이를 감고, 충분히 감으면 닫힘 (조금만 내리면 다시 펼쳐짐)
+ *   - 아래로 쓸어 내리면 위 막대가 손가락을 따라 내려오며 종이를 감고, 충분히 감으면 닫힘 (조금만 내리면 다시 펼쳐짐)
  *   - 뒤의 옅은 덮개를 누르거나 뒤로 가기를 누르면 닫힘
- *   - 닫힐 때는 위 말린 끝이 종이를 아래로 감아 내린 뒤(content의 closing = true) 그 자리에서 흐려지며 사라짐
+ *   - 닫힐 때는 위 막대가 종이를 아래로 감아 내린 뒤(content의 closing = true) 그 자리에서 흐려지며 사라짐
  *   - 내용이 화면보다 길면 안에서 위아래로 스크롤됨
  *   ready     = 장소 상세(GET /places/{placeId})를 받았는지(실패도 포함). 받은 뒤에 올라와야 다 펼쳐진 크기를 알고 위에서 아래로 한 번에 펼칠 수 있음.
  *               PANEL_WAIT_MS(1.5초)가 지나도 안 오면 기다리지 않고 로딩 표시가 있는 채로 먼저 올림
@@ -737,18 +735,18 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
     var dismissing by remember { mutableStateOf(false) } // 닫히는 중인지 (두 번 닫지 않게)
     // 칸이 제자리에서 아래로 내려가 있는 거리(px). 0 = 제자리. 열릴 때 아래에서 올라오는 데만 씀
     var offsetY by remember { mutableFloatStateOf(0f) }
-    // 손가락으로 아래로 끌어 내린 거리(px). 칸은 움직이지 않고, content가 이만큼 위 말린 끝을 내려서 종이를 감음.
+    // 손가락으로 아래로 끌어 내린 거리(px). 칸은 움직이지 않고, content가 이만큼 위 막대를 내려서 종이를 감음.
     // 손가락으로 끌 때 바로 바뀌어야 해서 Animatable 대신 상태값을 씀
     var dragY by remember { mutableFloatStateOf(0f) }
     var fade by remember { mutableFloatStateOf(1f) } // 칸과 덮개의 불투명도. 닫을 때 1 → 0
 
     /**
-     * 닫기: 위 말린 끝이 종이를 아래로 감아 내린 뒤(content의 closing = true, ROLL_CLOSE_MS) 그 자리에서 흐려지며 사라지고 onDismiss.
+     * 닫기: 위 막대를 아래로 감아 내린 뒤(content의 closing = true, ROLL_CLOSE_MS) 그 자리에서 흐려지며 사라지고 onDismiss.
      * 아래로 쓸기·덮개 누르기·뒤로 가기 모두 이 모션. 쓸어서 닫으면 손가락으로 감은 자리부터 이어서 마저 감음
      */
     fun dismiss() {
         if (dismissing) return
-        dismissing = true // content에 closing으로 넘어가서 위 말린 끝이 종이를 감기 시작함
+        dismissing = true // content에 closing으로 넘어가서 위 막대가 종이를 감기 시작함
         scope.launch {
             delay(ROLL_CLOSE_MS.toLong()) // 다 감길 때까지 기다림
             animate(1f, 0f, animationSpec = tween(PANEL_FADE_MS)) { v, _ -> fade = v }
@@ -776,7 +774,7 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
                 return Offset(0f, dragY - before)
             }
 
-            // 내용이 맨 위라 더 못 내려가면, 남은 만큼 위 말린 끝을 끌어 내려 종이를 감음 (칸 높이를 넘지는 않게)
+            // 내용이 맨 위라 더 못 내려가면, 남은 만큼 위 막대를 끌어 내려 종이를 감음 (칸 높이를 넘지는 않게)
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (dismissing || available.y <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
                 dragY = (dragY + available.y).coerceAtMost(panelHeight.toFloat())
@@ -792,7 +790,7 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
         }
     }
 
-    // 상세가 오면(또는 1.5초가 지나면) 높이를 잰 뒤에 아래에서 올라옴. 이때는 종이가 말려 있어서 위아래 말린 끝만 올라옴
+    // 상세가 오면(또는 1.5초가 지나면) 높이를 잰 뒤에 아래에서 올라옴. 이때는 종이가 말려 있어서 위아래 대만 올라옴
     LaunchedEffect(Unit) {
         withTimeoutOrNull(PANEL_WAIT_MS) { snapshotFlow { readyNow }.first { it } } // 상세를 기다림 (최대 1.5초)
         snapshotFlow { panelHeight }.first { it > 0 } // 높이를 잴 때까지
@@ -807,7 +805,7 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
     BackHandler(onBack = ::dismiss) // 뒤로 가기 = 닫기
 
     Box(Modifier.fillMaxSize()) {
-        // 뒤의 옅은 덮개(8%). 지도는 그대로 보이고, 누르면 닫힘. 덮개가 지도 터치를 막아서 시트가 떠 있는 동안 지도는 안 움직임 (예전과 같음)
+        // 뒤의 옅은 덮개(8%). 지도는 그대로 보이고, 누르면 닫힘. 덮개가 지도 터치를 막아서 시트가 떠 있는 동안 지도는 안 움직임
         Box(
             Modifier
                 .matchParentSize()

@@ -71,26 +71,31 @@ private val Ink = Color(0xFF2A2550)
 /** 젤리 핑크. 마스코트 발바닥 젤리(Paw.kt의 PawMascot)에서 씀. 같은 패키지에서만 쓰게 internal */
 internal val Jelly = Color(0xFFFF9DB5)
 
-/** 퀘스트 의뢰서(ui/map/QuestScroll.kt)의 종이. 크림색보다 깔끔하게 흰색 */
+/** 퀘스트 의뢰서(ui/map/QuestScroll.kt)의 종이. 크림색보다 깔끔하게 흰색 (시안 v10에서도 흰색 유지) */
 val QuestPaper = Color(0xFFFFFFFF)
 
-/** 퀘스트 의뢰서 종이 양옆 테두리와 구분선. 아주 연한 보라 */
+/** 퀘스트 의뢰서 종이 양옆 테두리. 아주 연한 보라 */
 val QuestPaperEdge = Color(0xFFE6E1F7)
 
-/** 의뢰서 위아래 말린 끝(ScrollCurl)의 음영. 위에서 아래로 흰색 → QuestCurlLight → QuestCurlShade로 칠해서 둥글어 보이게 */
-val QuestCurlLight = Color(0xFFF7F5FF)
-val QuestCurlShade = Color(0xFFE2DDF5)
+/** 의뢰서 위아래 손잡이 막대(ScrollRod)의 연보라. 흰 테두리·흰 발바닥과 대비되게 조금 진하게 (시안 v10) */
+val QuestRod = Color(0xFFC9BEF7)
 
-/** 말린 끝의 테두리 선 */
-val QuestCurlLine = Color(0xFFCFC7EE)
+/** "퀘스트 의뢰서" 제목 양옆의 연분홍 발바닥 (시안 v10) */
+val QuestTitlePaw = Color(0xFFF4A3B8)
 
-/** 말린 끝 단면 안의 "C"자 말림 선. 테두리보다 조금 진하게 */
-val QuestCurlArc = Color(0xFFB9AEE8)
+/** 의뢰서 목표 칸(GoalRow) 바탕. 흰 종이 위에서 칸이 보이게 연한 보라 (시안 v10) */
+val QuestGoalBg = Color(0xFFF1EEFF)
 
-/** 종이가 말린 끝으로 말려 들어가는 곳의 옅은 그림자 (primary 보라 10%) */
-val QuestCurlShadow = Color(0x1A6753E0)
+/** 목표 칸의 아직 안 끝낸 점선 동그라미 */
+val QuestGoalDash = Color(0xFFA99BE8)
 
-/** 의뢰서 보상 칸 바탕. 흰 종이와 구분되게 아주 연한 보라 */
+/** 의뢰서 보상 칸(RewardBox) 바탕 분홍 (시안 v10. 예전에는 QuestRewardBg 연보라) */
+val QuestRewardPink = Color(0xFFFBE8EE)
+
+/** 보상 칸 점수 글씨. 분홍 바탕 위에서 잘 읽히게 진한 자주 */
+val QuestRewardInk = Color(0xFF4A1F2E)
+
+/** 의뢰서 아래 버튼 줄([카드로 공유], [파티 퀘스트 만들기]) 바탕. 흰 종이와 구분되게 아주 연한 보라 (예전에는 보상 칸 바탕도 이 색) */
 val QuestRewardBg = Color(0xFFF4F2FF)
 
 /** 퀘스트 의뢰서의 CLEAR 도장 분홍. 젤리 핑크(Jelly)보다 진하게 해서 흰 종이 위에서도 잘 보이게 */
