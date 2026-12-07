@@ -27,7 +27,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +48,10 @@ import com.bbolbbol.app.data.Category
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.share.SHARE_PHOTO_PX
+import com.bbolbbol.app.ui.share.ShareCardData
+import com.bbolbbol.app.ui.share.ShareCardDialog
+import com.bbolbbol.app.ui.share.shareCardDate
 import com.bbolbbol.app.ui.theme.CategoryChips
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -228,6 +235,7 @@ class ActivityLogViewModel : ViewModel() {
 @Composable
 fun ActivityLogScreen(onBack: () -> Unit, vm: ActivityLogViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    var sharing by remember { mutableStateOf<CompletionLogItem?>(null) } // 카드로 공유하려고 고른 기록. null이면 공유 창 닫힘
 
     val list = ui.completions
     SubPageLayout(
@@ -276,7 +284,7 @@ fun ActivityLogScreen(onBack: () -> Unit, vm: ActivityLogViewModel = viewModel()
                         vertical = 24.dp
                     ), // 카드 안쪽 여백 (포인트 내역과 같음)
                 ) {
-                    completionLogItems(ui, vm)
+                    completionLogItems(ui, vm, onShare = { sharing = it })
                 }
             }
         }
@@ -286,6 +294,18 @@ fun ActivityLogScreen(onBack: () -> Unit, vm: ActivityLogViewModel = viewModel()
     ui.viewingPhotoUrl?.let { url ->
         PhotoViewerDialog(url = url, onDismiss = vm::closePhoto)
     }
+
+    // 카드로 공유 창 (ui/share/ShareCard.kt). 사진이 있으면 카드용 크기로 받은 뒤에 카드를 보여줌 (그동안은 동그라미).
+    // 사진을 못 받으면 사진 없는 카드가 됨
+    sharing?.let { c ->
+        val card by produceState<ShareCardData?>(null, c) {
+            value = ShareCardData(
+                c.placeName, c.category, ui.categoryName(c.category), shareCardDate(c.completedAt), c.earnedPoint,
+                photo = c.photoUrl?.let { PhotoLoader.load(it, SHARE_PHOTO_PX) },
+            )
+        }
+        ShareCardDialog(card, onDismiss = { sharing = null })
+    }
 }
 
 /**
@@ -294,7 +314,7 @@ fun ActivityLogScreen(onBack: () -> Unit, vm: ActivityLogViewModel = viewModel()
  * 포인트 내역처럼 날짜 제목과 기록을 LazyColumn 항목으로 하나씩 따로 그림
  * → 하루 기록이 많아도 화면에 보이는 줄만 그려서 스크롤이 가벼움
  */
-private fun LazyListScope.completionLogItems(ui: ActivityLogUiState, vm: ActivityLogViewModel) {
+private fun LazyListScope.completionLogItems(ui: ActivityLogUiState, vm: ActivityLogViewModel, onShare: (CompletionLogItem) -> Unit) {
     val revisitIds = ui.revisitIds // 한 번만 계산해서 모든 줄이 같이 씀
     ui.dayGroups.forEachIndexed { index, day ->
         // 날짜 제목 줄: "오늘 ............ ". key = 날짜 (다음 페이지가 와도 같은 줄로 알아봄)
@@ -308,6 +328,7 @@ private fun LazyListScope.completionLogItems(ui: ActivityLogUiState, vm: Activit
                 modifier = Modifier.padding(vertical = 6.dp), // 줄 사이 12dp = 바텀시트 목록 간격
                 subText = activityDetail(c, ui.categoryName(c.category), isRevisit = c.completionId in revisitIds),
                 onPhotoClick = vm::openPhoto,
+                onShare = { onShare(c) },
             )
         }
     }

@@ -62,6 +62,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -134,6 +135,10 @@ import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.distanceMeters
 import com.bbolbbol.app.ui.theme.BbolPastels
 import com.bbolbbol.app.ui.theme.CategoryChips
+import com.bbolbbol.app.ui.share.ShareCardData
+import com.bbolbbol.app.ui.share.ShareCardDialog
+import com.bbolbbol.app.ui.share.loadCardPhoto
+import com.bbolbbol.app.ui.share.shareCardDate
 import com.bbolbbol.app.ui.theme.Celebration
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PawAvatar
@@ -526,6 +531,8 @@ fun MapScreen(
         val completionId = ui.photoFor
         if (saved && completionId != null) vm.uploadPhoto(completionId, photoFile)
     }
+    // 방금 인증한 곳을 카드로 공유 (ui/share/ShareCard.kt). null이 아니면 공유 창이 떠 있음
+    var shareCard by remember { mutableStateOf<ShareCardData?>(null) }
     fun takePhoto() {
         // 카메라 앱이 없는 기기에서는 launch가 예외를 던짐
         runCatching { cameraLauncher.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", photoFile)) }
@@ -818,6 +825,18 @@ fun MapScreen(
                 onGiveUp = { QuestStore.remove(place.placeId) },
                 onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
                 onTakePhoto = ::takePhoto,
+                onShareCard = {
+                    val detail = ui.detail
+                    val done = ui.checkIn
+                    val bonus = ui.photo // 이 시트에서 사진을 올렸으면 방금 찍은 파일(photoFile)을 카드에 넣음
+                    if (detail != null && done != null) scope.launch {
+                        val photo = if (bonus != null) withContext(Dispatchers.IO) { loadCardPhoto(photoFile) } else null
+                        shareCard = ShareCardData(
+                            detail.name, detail.category, detail.categoryName, shareCardDate(LocalDate.now()),
+                            point = done.earnedPoint + (bonus?.bonusPoint ?: 0), photo = photo,
+                        )
+                    }
+                },
                 onCreateUserQuest = {
                     scope.launch {
                         vm.closePlace()
@@ -838,6 +857,8 @@ fun MapScreen(
             onDismiss = vm::celebrated,
         )
     }
+
+    shareCard?.let { ShareCardDialog(it, onDismiss = { shareCard = null }) }
 
     if (ui.showRecommended) {
         ModalBottomSheet(onDismissRequest = vm::closeRecommended) {
@@ -882,6 +903,7 @@ private fun PlaceSheet(
     onGiveUp: () -> Unit,
     onCheckIn: () -> Unit,
     onTakePhoto: () -> Unit,
+    onShareCard: () -> Unit,
     onCreateUserQuest: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -1003,6 +1025,8 @@ private fun PlaceSheet(
                         Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                // 방금 인증한 곳은 카드로 공유할 수 있음. 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감
+                if (done != null) OutlinedButton(onClick = onShareCard, modifier = Modifier.fillMaxWidth()) { Text("카드로 공유") }
                 UserQuestPlaceButton(onClick = onCreateUserQuest) // 이 장소로 같이 퀘스트 만들기 (ui/userquest/)
                 // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
                 TextButton(

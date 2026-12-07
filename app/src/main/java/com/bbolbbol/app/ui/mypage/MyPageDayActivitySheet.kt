@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -136,6 +140,7 @@ internal fun DayActivitySheet(day: LocalDate, ui: MyPageUiState, onSeeAll: () ->
  *   subText     : 이름 아래 글자. null이면 방문 시각만 ("14:20") → 바텀시트.
  *                 활동 일지는 "14:20 · 카페 · 재방문"을 넘김
  *   onPhotoClick: 있으면 사진을 눌렀을 때 사진 주소를 넘겨줌 (활동 일지의 사진 크게 보기). null이면 못 누름
+ *   onShare     : 있으면 오른쪽 끝에 공유 버튼을 그림 (활동 일지의 카드로 공유, ui/share/ShareCard.kt). null이면 안 그림
  */
 @Composable
 internal fun DayActivityRow(
@@ -143,6 +148,7 @@ internal fun DayActivityRow(
     modifier: Modifier = Modifier,
     subText: String? = null,
     onPhotoClick: ((String) -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val photoModifier = Modifier
@@ -191,6 +197,11 @@ internal fun DayActivityRow(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
+            }
+        }
+        if (onShare != null) {
+            IconButton(onClick = onShare) {
+                Icon(Icons.Filled.Share, contentDescription = "카드로 공유", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
