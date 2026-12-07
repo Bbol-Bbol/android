@@ -71,6 +71,31 @@ private val Ink = Color(0xFF2A2550)
 /** 젤리 핑크. 마스코트 발바닥 젤리(Paw.kt의 PawMascot)에서 씀. 같은 패키지에서만 쓰게 internal */
 internal val Jelly = Color(0xFFFF9DB5)
 
+/** 퀘스트 의뢰서(ui/map/QuestScroll.kt)의 종이. 크림색보다 깔끔하게 흰색 */
+val QuestPaper = Color(0xFFFFFFFF)
+
+/** 퀘스트 의뢰서 종이 양옆 테두리와 구분선. 아주 연한 보라 */
+val QuestPaperEdge = Color(0xFFE6E1F7)
+
+/** 의뢰서 위아래 말린 끝(ScrollCurl)의 음영. 위에서 아래로 흰색 → QuestCurlLight → QuestCurlShade로 칠해서 둥글어 보이게 */
+val QuestCurlLight = Color(0xFFF7F5FF)
+val QuestCurlShade = Color(0xFFE2DDF5)
+
+/** 말린 끝의 테두리 선 */
+val QuestCurlLine = Color(0xFFCFC7EE)
+
+/** 말린 끝 단면 안의 "C"자 말림 선. 테두리보다 조금 진하게 */
+val QuestCurlArc = Color(0xFFB9AEE8)
+
+/** 종이가 말린 끝으로 말려 들어가는 곳의 옅은 그림자 (primary 보라 10%) */
+val QuestCurlShadow = Color(0x1A6753E0)
+
+/** 의뢰서 보상 칸 바탕. 흰 종이와 구분되게 아주 연한 보라 */
+val QuestRewardBg = Color(0xFFF4F2FF)
+
+/** 퀘스트 의뢰서의 CLEAR 도장 분홍. 젤리 핑크(Jelly)보다 진하게 해서 흰 종이 위에서도 잘 보이게 */
+val QuestStamp = Color(0xFFF06A93)
+
 /** Material 색 역할에 뽈뽈 색을 연결한 색표. Theme.kt의 BbolTheme에서만 씀 */
 internal val BbolColors = lightColorScheme(
     primary = Color(0xFF6753E0), // 흰 글자와 하늘색 바탕 위 보라 글자 모두 대비 4.5:1 이상

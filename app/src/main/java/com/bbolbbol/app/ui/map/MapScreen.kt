@@ -24,11 +24,9 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +37,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,7 +59,6 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,7 +80,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,12 +129,12 @@ import com.bbolbbol.app.ui.guide.shouldCloseGuide
 import com.bbolbbol.app.ui.guide.withSelected
 import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.distanceMeters
-import com.bbolbbol.app.ui.theme.BbolPastels
-import com.bbolbbol.app.ui.theme.CategoryChips
 import com.bbolbbol.app.ui.share.ShareCardData
 import com.bbolbbol.app.ui.share.ShareCardDialog
 import com.bbolbbol.app.ui.share.loadCardPhoto
 import com.bbolbbol.app.ui.share.shareCardDate
+import com.bbolbbol.app.ui.theme.BbolPastels
+import com.bbolbbol.app.ui.theme.CategoryChips
 import com.bbolbbol.app.ui.theme.Celebration
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PawAvatar
@@ -146,7 +142,6 @@ import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
 import com.bbolbbol.app.ui.theme.PlaceIcon
 import com.bbolbbol.app.ui.theme.categoryColor
-import com.bbolbbol.app.ui.userquest.UserQuestPlaceButton
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -545,7 +540,7 @@ fun MapScreen(
     var needSettings by remember { mutableStateOf(prefs.getBoolean("locationNeedSettings", false)) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         needSettings = result[Manifest.permission.ACCESS_FINE_LOCATION] != true &&
-            activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) != true
+                activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) != true
         prefs.edit().putBoolean("locationNeedSettings", needSettings).apply()
     }
     fun requestPermission() {
@@ -813,39 +808,48 @@ fun MapScreen(
     }
 
     ui.selected?.let { place ->
-        ModalBottomSheet(onDismissRequest = vm::closePlace) {
-            PlaceSheet(
-                name = place.name,
-                ui = ui,
-                blocker = ui.detail?.let {
-                    checkInBlocker(it, coarse, fine, myLocation?.distanceTo(LatLng.from(place.lat, place.lng)))
-                },
-                accepted = accepted.any { it.placeId == place.placeId },
-                onAccept = { ui.detail?.let { QuestStore.accept(AcceptedQuest(it.placeId, it.name, it.lat, it.lng, it.radius, it.expectedPoint, it.category)) } },
-                onGiveUp = { QuestStore.remove(place.placeId) },
-                onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
-                onTakePhoto = ::takePhoto,
-                onShareCard = {
-                    val detail = ui.detail
-                    val done = ui.checkIn
-                    val bonus = ui.photo // 이 시트에서 사진을 올렸으면 방금 찍은 파일(photoFile)을 카드에 넣음
-                    if (detail != null && done != null) scope.launch {
-                        val photo = if (bonus != null) withContext(Dispatchers.IO) { loadCardPhoto(photoFile) } else null
-                        shareCard = ShareCardData(
-                            detail.name, detail.category, detail.categoryName, shareCardDate(LocalDate.now()),
-                            point = done.earnedPoint + (bonus?.bonusPoint ?: 0), photo = photo,
-                        )
-                    }
-                },
-                onCreateUserQuest = {
-                    scope.launch {
-                        vm.closePlace()
-                        // 시트가 빠진 화면이 한 번 그려진 뒤에 넘어감. 바로 넘어가면 탭이 바뀌는 동안 시트가 남아 비침
-                        withFrameNanos { }
-                        onCreateUserQuest(place.placeId)
-                    }
-                },
-            )
+        // 내 위치에서 장소까지 거리(m). 모르면 null. [도착 완료] 막는 이유와 의뢰서 목표 첫 줄(남은 거리)에 같이 씀
+        val distance = myLocation?.distanceTo(LatLng.from(place.lat, place.lng))
+        // 두루마리는 새 창(ModalBottomSheet) 대신 지도 화면 안에 띄움 → 아래 탭바를 가리지 않고 탭바도 누를 수 있음 (QuestScroll.kt의 QuestScrollPanel)
+        // 상세를 받은 뒤(최대 1.5초) 아래에서 올라오고, 다 올라오면(slidUp) 종이가 위에서 아래로 펼쳐짐. 아래로 쓸기·덮개 누르기·뒤로 가기로 닫힘
+        // 다른 장소를 열면(placeId가 바뀌면) 처음부터 다시 올라오고 펼쳐지게 key로 묶음
+        key(place.placeId) {
+            QuestScrollPanel(ready = ui.detail != null || ui.detailError != null, onDismiss = vm::closePlace) { slidUp, closing, dragY ->
+                QuestScrollSheet( // 두루마리 퀘스트 의뢰서 (QuestScroll.kt)
+                    sheetExpanded = slidUp,
+                    closing = closing, // 닫힐 때 위 말린 끝이 종이를 아래로 감아 내림
+                    dragY = dragY, // 아래로 끄는 동안 손가락을 따라 종이를 감음
+                    name = place.name,
+                    ui = ui,
+                    blocker = ui.detail?.let { checkInBlocker(it, coarse, fine, distance) },
+                    accepted = accepted.any { it.placeId == place.placeId },
+                    distance = distance,
+                    onAccept = { ui.detail?.let { QuestStore.accept(AcceptedQuest(it.placeId, it.name, it.lat, it.lng, it.radius, it.expectedPoint, it.category)) } },
+                    onGiveUp = { QuestStore.remove(place.placeId) },
+                    onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
+                    onTakePhoto = ::takePhoto,
+                    onShareCard = {
+                        val detail = ui.detail
+                        val done = ui.checkIn
+                        val bonus = ui.photo // 이 시트에서 사진을 올렸으면 방금 찍은 파일(photoFile)을 카드에 넣음
+                        if (detail != null && done != null) scope.launch {
+                            val photo = if (bonus != null) withContext(Dispatchers.IO) { loadCardPhoto(photoFile) } else null
+                            shareCard = ShareCardData(
+                                detail.name, detail.category, detail.categoryName, shareCardDate(LocalDate.now()),
+                                point = done.earnedPoint + (bonus?.bonusPoint ?: 0), photo = photo,
+                            )
+                        }
+                    },
+                    onCreateUserQuest = {
+                        scope.launch {
+                            vm.closePlace()
+                            // 시트가 빠진 화면이 한 번 그려진 뒤에 넘어감. 바로 넘어가면 탭이 바뀌는 동안 시트가 남아 비침
+                            withFrameNanos { }
+                            onCreateUserQuest(place.placeId)
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -883,158 +887,6 @@ fun MapScreen(
             },
             dismissButton = { TextButton(onClick = ::closeExplain) { Text("나중에") } },
         )
-    }
-}
-
-/**
- * 마커를 눌렀을 때 뜨는 장소 상세. 이름은 바로 보여주고, 나머지는 상세(ui.detail)가 도착하면 보여줌.
- * 퀘스트 흐름: [퀘스트 수락] → 진행 중 → 장소에 도착하면 [도착 완료] → [사진 올리기](보너스)
- *   blocker  = [도착 완료]를 누를 수 없는 이유(누를 수 있으면 null)
- *   accepted = 수락해서 진행 중인 퀘스트인지
- */
-@OptIn(ExperimentalLayoutApi::class) // FlowRow
-@Composable
-private fun PlaceSheet(
-    name: String,
-    ui: MapUiState,
-    blocker: String?,
-    accepted: Boolean,
-    onAccept: () -> Unit,
-    onGiveUp: () -> Unit,
-    onCheckIn: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onShareCard: () -> Unit,
-    onCreateUserQuest: () -> Unit,
-) {
-    val uriHandler = LocalUriHandler.current
-    val detail = ui.detail
-    val error = ui.detailError
-    Column(
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // 분류 칩. Surface가 글자색을 바탕색에 맞춰 줌 (primaryContainer -> onPrimaryContainer)
-        // 추천 근거 배지(예: "20대 남성 인기")도 같은 모양으로 붙임. 많으면 다음 줄로 넘어감
-        if (detail != null) FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
-                Text(detail.categoryName, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
-            }
-            if (detail.isHot) Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = CircleShape) {
-                Text(HOT_LABEL, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
-            }
-            detailBadgeTags(detail).forEach { tag ->
-                Surface(color = tag.kind.color(), shape = CircleShape) {
-                    Text(tag.text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
-                }
-            }
-            if (accepted) Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape) {
-                Text("진행 중", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
-            }
-        }
-        Text(name, style = MaterialTheme.typography.headlineMedium)
-        when {
-            error != null -> Text(error, color = MaterialTheme.colorScheme.error)
-            detail == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-            else -> {
-                Text(detail.roadAddress ?: detail.address, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                detail.phone?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                // 점수 카드. "첫 방문 300점 + 사진 보너스 50점"은 두 줄로 나눠서 보여줌
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        PawAvatar(MaterialTheme.colorScheme.surface, 40.dp)
-                        Column {
-                            val points = pointText(detail).split(" + ")
-                            Text(points[0], style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            points.getOrNull(1)?.let {
-                                Text("+ $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary)
-                            }
-                        }
-                    }
-                }
-                if (detail.completedCount > 0) {
-                    Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                // 방금 완료했으면 결과를, 아직 수락 전이면 [퀘스트 수락]을, 진행 중이면 [도착 완료]를 보여줌
-                val done = ui.checkIn
-                if (done != null) {
-                    Text(
-                        "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요! " +
-                            "지금까지 모은 점수는 ${done.totalPoint}점이에요.",
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                } else if (!accepted && !detail.isCompleted) {
-                    Button(onClick = onAccept, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                        Icon(PawIcon, contentDescription = null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("퀘스트 수락", style = MaterialTheme.typography.titleLarge)
-                    }
-                    Text("수락하면 홈과 지도에 진행 중인 퀘스트로 표시돼요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    // 오늘 이미 인증한 곳도 여기로 옴 (버튼은 꺼져 있고 아래에 이유가 보임)
-                    Button(
-                        onClick = onCheckIn,
-                        enabled = blocker == null && !ui.checkingIn,
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (ui.checkingIn) "완료하는 중..." else "도착 완료", style = MaterialTheme.typography.titleLarge)
-                    }
-                    // 완료에 실패했으면 그 이유를, 아니면 버튼을 누를 수 없는 이유나 도착 안내를 보여줌
-                    if (ui.checkInError != null) {
-                        Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
-                    } else if (blocker != null) {
-                        Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        Text("장소에 도착했어요! 도착 완료를 눌러 주세요.", color = MaterialTheme.colorScheme.primary)
-                    }
-                    if (accepted) TextButton(onClick = onGiveUp, modifier = Modifier.fillMaxWidth()) { Text("퀘스트 포기") }
-                }
-                // 사진: 방금 올렸으면 결과를, 올릴 수 있는 인증이 있으면 [사진 올리기]를 보여줌
-                val photo = ui.photo
-                if (photo != null) {
-                    Text(
-                        if (photo.bonusPoint > 0) {
-                            "사진 보너스 ${photo.bonusPoint}점을 받아서 모두 ${photo.totalPoint}점이 됐어요."
-                        } else {
-                            "사진을 올렸어요."
-                        },
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                } else {
-                    if (ui.photoFor != null) {
-                        Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth()) {
-                            Text(photoButtonText(done, ui.uploadingPhoto))
-                        }
-                    }
-                    // 버튼을 치운 뒤에도(마감이 지남, 이미 올림) 왜 못 올렸는지는 보여줌
-                    if (ui.photoError != null) {
-                        Text(ui.photoError, color = MaterialTheme.colorScheme.error)
-                    } else if (ui.photoFor != null) {
-                        Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                // 방금 인증한 곳은 카드로 공유할 수 있음. 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감
-                if (done != null) OutlinedButton(onClick = onShareCard, modifier = Modifier.fillMaxWidth()) { Text("카드로 공유") }
-                UserQuestPlaceButton(onClick = onCreateUserQuest) // 이 장소로 같이 퀘스트 만들기 (ui/userquest/)
-                // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
-                TextButton(
-                    onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("카카오맵에서 보기") }
-            }
-        }
     }
 }
 
@@ -1265,7 +1117,7 @@ internal enum class TagKind { CURATED, POPULAR, CATEGORY }
 internal data class RowTag(val text: String, val kind: TagKind)
 
 /** 뽈뽈 추천 꼬리표 글자. 배지를 안 주는 옛 서버 응답(isHot만 있음)일 때 씀 */
-private const val HOT_LABEL = "뽈뽈 추천"
+internal const val HOT_LABEL = "뽈뽈 추천" // QuestScroll.kt도 씀
 
 /** 추천 근거 배지를 꼬리표로. 관심 카테고리 배지는 카테고리 이름이라 카테고리 색, 모르는 종류는 인기 색 */
 internal fun badgeTag(badge: Badge): RowTag = RowTag(
@@ -1299,7 +1151,7 @@ internal fun detailBadgeTags(detail: PlaceDetail): List<RowTag> = detail.badges
 
 /** 꼬리표 색. Surface가 글자색을 바탕색에 맞춰 줌 */
 @Composable
-private fun TagKind.color(): ComposeColor = when (this) {
+internal fun TagKind.color(): ComposeColor = when (this) { // QuestScroll.kt도 씀
     TagKind.CURATED -> MaterialTheme.colorScheme.tertiaryContainer
     TagKind.POPULAR -> MaterialTheme.colorScheme.secondaryContainer
     TagKind.CATEGORY -> MaterialTheme.colorScheme.primaryContainer
@@ -1411,8 +1263,8 @@ internal fun checkInBlocker(detail: PlaceDetail, coarse: Boolean, fine: Boolean,
     !coarse -> "위치 권한을 허용하면 도착을 인증할 수 있어요."
     !fine -> "정확한 위치를 허용해야 도착을 인증할 수 있어요."
     distance == null -> "내 위치를 찾고 있어요."
-    distance > detail.radius ->
-        "장소에서 ${distance.toInt()}m 떨어져 있어요. ${detail.radius}m 안으로 오면 완료할 수 있어요."
+    // 남은 거리는 의뢰서의 목표 줄("도착하기 · 남은 거리 420m")에 이미 보이므로 여기서는 빼고, 얼마나 가까이 와야 하는지만 알려줌
+    distance > detail.radius -> "${detail.radius}m 안으로 오면 완료할 수 있어요."
     else -> null
 }
 

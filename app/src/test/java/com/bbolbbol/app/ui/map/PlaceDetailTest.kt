@@ -68,7 +68,7 @@ class PlaceDetailTest {
         val place = Network.json.decodeFromString<ApiResponse<PlaceDetail>>(body).data!!
         assertNull(checkInBlocker(place, coarse = true, fine = true, distance = 300f))
         assertEquals(
-            "장소에서 301m 떨어져 있어요. 300m 안으로 오면 완료할 수 있어요.",
+            "300m 안으로 오면 완료할 수 있어요.",
             checkInBlocker(place, coarse = true, fine = true, distance = 301.4f),
         )
         assertEquals("내 위치를 찾고 있어요.", checkInBlocker(place, coarse = true, fine = true, distance = null))
