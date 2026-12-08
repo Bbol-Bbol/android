@@ -57,6 +57,23 @@ class ReviewApiTest {
     private val myReviewData =
         """{"reviewId":60,"content":"아침에 가면 한적해요","tags":[{"code":"QUIET","name":"조용해요"},{"code":"MORNING","name":"아침 추천"}],"photoUrl":null,"hidden":false,"visitedAt":"2026-12-07T14:10:00","createdAt":"2026-12-07T14:12:03.123456","updatedAt":"2026-12-07T14:12:03.123456"}"""
 
+    // ---- 쓴 사람 정보 공개를 아는 서버(18-3단계)의 본문: 한 줄마다 shareProfile·writer·matchedInterests, 쪽에 similarItems
+
+    // 정보를 공개한 남의 한줄평: 성별은 비공개라 null, 관심사 셋 중 카페가 나와 겹침
+    private val sharedReview =
+        """{"reviewId":61,"nickname":"공원산책","profileColor":null,"profileImageUrl":null,"content":"라떼가 맛있어요","tags":[],"photoUrl":null,"visitedAt":"2026-12-09T10:00:00","createdAt":"2026-12-09T10:05:00","updatedAt":"2026-12-09T10:05:00","isMine":false,"hidden":false,"shareProfile":true,"writer":{"ageGroup":"THIRTIES","gender":null,"interests":["PARK","CAFE","SHOPPING"]},"matchedInterests":["CAFE"]}"""
+
+    // 공개하지 않은 남의 한줄평: writer는 null, 겹친 관심사는 빈 배열
+    private val privateReview =
+        """{"reviewId":58,"nickname":"뽈뽈이","profileColor":null,"profileImageUrl":null,"content":"조용해요","tags":[],"photoUrl":null,"visitedAt":"2026-12-08T10:00:00","createdAt":"2026-12-08T10:05:00","updatedAt":"2026-12-08T10:05:00","isMine":false,"hidden":false,"shareProfile":false,"writer":null,"matchedInterests":[]}"""
+
+    // 공개한 내 한줄평: 남에게 보이는 대로 writer가 오고, 내 것이라 겹친 관심사는 빈 배열
+    private val mySharedReview =
+        """{"reviewId":55,"nickname":"북촌산책러","profileColor":null,"profileImageUrl":null,"content":"또 올게요","tags":[],"photoUrl":null,"visitedAt":"2026-12-07T10:00:00","createdAt":"2026-12-07T10:05:00","updatedAt":"2026-12-07T10:05:00","isMine":true,"hidden":false,"shareProfile":true,"writer":{"ageGroup":"TWENTIES","gender":"MALE","interests":["CAFE","HISTORIC"]},"matchedInterests":[]}"""
+
+    private val sharedPageData =
+        """{"canWrite":false,"writableVisits":[],"totalCount":3,"tagCounts":[],"items":[$sharedReview,$privateReview,$mySharedReview],"nextCursor":null,"hasNext":false,"similarItems":[$sharedReview]}"""
+
     private val tagListData =
         """{"maxTags":3,"maxContentLength":100,"groups":[{"group":"MOOD","groupName":"분위기","tags":[{"code":"COZY","name":"아늑해요"},{"code":"QUIET","name":"조용해요"}]},{"group":"TIP","groupName":"방문 팁","tags":[{"code":"MORNING","name":"아침 추천"}]}]}"""
 
@@ -155,6 +172,91 @@ class ReviewApiTest {
         assertFalse(mine.hidden)
         assertEquals("2026-12-07T14:10:00", mine.visitedAt)
         assertEquals("2026-12-07T14:12:03.123456", mine.createdAt)
+    }
+
+    // ---------------- 쓴 사람 정보 공개 (18-3단계 칸) ----------------
+
+    @Test
+    fun theWriterFieldsAndSimilarItemsAreReadFromANewServer() {
+        val page = Network.json.decodeFromString<ApiResponse<PlaceReviewPage>>(ok(sharedPageData)).data!!
+
+        val shared = page.items[0]
+        assertTrue(shared.shareProfile)
+        // 값은 서버 코드 그대로 (문구는 화면이 만듦). 비공개로 고른 성별은 null
+        assertEquals(ReviewWriter(ageGroup = "THIRTIES", gender = null, interests = listOf("PARK", "CAFE", "SHOPPING")), shared.writer)
+        assertEquals(listOf("CAFE"), shared.matchedInterests)
+
+        val unshared = page.items[1]
+        assertFalse(unshared.shareProfile)
+        assertNull(unshared.writer)
+        assertEquals(emptyList<String>(), unshared.matchedInterests)
+
+        // 내 한줄평도 공개했으면 남에게 보이는 대로 writer가 옴
+        val mine = page.items[2]
+        assertTrue(mine.isMine)
+        assertTrue(mine.shareProfile)
+        assertEquals(ReviewWriter("TWENTIES", "MALE", listOf("CAFE", "HISTORIC")), mine.writer)
+        assertEquals(emptyList<String>(), mine.matchedInterests)
+
+        // "나와 취향이 비슷한 사람": 아래 목록에도 있는 한줄평이 같은 모양으로 한 번 더 옴
+        assertEquals(listOf(shared), page.similarItems)
+    }
+
+    @Test
+    fun aPageFromAnOlderServerIsReadWithTheNewFieldsAtTheirDefaults() {
+        // 새 칸이 하나도 없는 지금 실서버의 본문: 읽다가 실패하지 않고 "공개 안 함"으로 읽음
+        val page = Network.json.decodeFromString<ApiResponse<PlaceReviewPage>>(ok(pageData)).data!!
+        assertNull(page.similarItems) // null = 이 기능을 모르는 서버 (쓰기 시트의 체크 줄을 숨김)
+        assertEquals(3, page.items.size)
+        page.items.forEach { item ->
+            assertFalse(item.shareProfile)
+            assertNull(item.writer)
+            assertEquals(emptyList<String>(), item.matchedInterests)
+        }
+        assertNull(Network.json.decodeFromString<ApiResponse<PlaceReviewPage>>(ok(emptyPageData)).data!!.similarItems)
+    }
+
+    @Test
+    fun anEmptySimilarListIsNotTheSameAsAMissingOne() {
+        // 새 서버는 비슷한 사람이 없어도(다음 쪽도) 빈 배열을 줌 → null이 아님 (기능은 있음)
+        val data = emptyPageData.dropLast(1) + ""","similarItems":[]}"""
+        val page = Network.json.decodeFromString<ApiResponse<PlaceReviewPage>>(ok(data)).data!!
+        assertEquals(emptyList<PlaceReviewItem>(), page.similarItems)
+    }
+
+    @Test
+    fun aWriterWithOnlySomeFieldsIsRead() {
+        // 관심사만 공개된 사람, 연령대만 공개된 사람 (칸이 빠져 있어도 읽힘)
+        assertEquals(
+            ReviewWriter(interests = listOf("CAFE")),
+            Network.json.decodeFromString<ReviewWriter>("""{"ageGroup":null,"gender":null,"interests":["CAFE"]}"""),
+        )
+        assertEquals(ReviewWriter(ageGroup = "TEENS"), Network.json.decodeFromString<ReviewWriter>("""{"ageGroup":"TEENS"}"""))
+    }
+
+    @Test
+    fun myReviewCarriesTheShareChoiceWhenTheServerSendsIt() {
+        val shared = myReviewData.dropLast(1) + ""","shareProfile":true}"""
+        assertTrue(Network.json.decodeFromString<ApiResponse<MyPlaceReview>>(ok(shared, "COMMON201")).data!!.shareProfile)
+        // 옛 서버의 응답에는 칸이 없음 → 공개 안 함
+        assertFalse(Network.json.decodeFromString<ApiResponse<MyPlaceReview>>(ok(myReviewData, "COMMON201")).data!!.shareProfile)
+    }
+
+    @Test
+    fun shareProfileIsSentOnlyWhenChecked() {
+        val calls = ReviewFakeCalls(201, ok(myReviewData, "COMMON201", "한줄평을 남겼습니다."))
+        val api = createReviewApi(calls)
+        // 체크함: 본문에 shareProfile이 들어감
+        runBlocking { api.write(41, PlaceReviewRequest(content = "좋아요", tags = listOf("QUIET"), shareProfile = true)) }
+        assertEquals("""{"content":"좋아요","tags":["QUIET"],"shareProfile":true}""", calls.bodies.last())
+        // 체크하지 않음: 칸이 빠져서 이 칸이 생기기 전과 본문이 똑같음 (서버는 빠진 칸을 false로 봄)
+        runBlocking { api.write(41, PlaceReviewRequest(content = "좋아요", tags = listOf("QUIET"), shareProfile = false)) }
+        assertEquals("""{"content":"좋아요","tags":["QUIET"]}""", calls.bodies.last())
+        assertEquals(calls.bodies.last(), Network.json.encodeToString(PlaceReviewRequest.serializer(), PlaceReviewRequest("좋아요", listOf("QUIET"))))
+        // 고치기도 같은 본문 모양
+        runBlocking { api.edit(60, PlaceReviewRequest(tags = listOf("QUIET"), shareProfile = true)) }
+        assertEquals("PATCH /reviews/60", calls.requests.last().line())
+        assertEquals("""{"tags":["QUIET"],"shareProfile":true}""", calls.bodies.last())
     }
 
     // ---------------- 시각 읽기 ----------------
