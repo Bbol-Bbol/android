@@ -59,6 +59,9 @@ data class Place(
     val radius: Int = 0, // 인증 반경(m). 뽑기 결과를 수락할 때 진행 중인 퀘스트에 저장함
     val expectedPoint: Int = 0, // 지금 인증하면 받을 점수 (재방문이면 절반)
     val visitedBefore: Boolean = false, // 내가 한 번이라도 인증한 적이 있는지. 뽑기에서 안 가 본 곳을 더 자주 뽑을 때 씀
+    // 기간 한정 행사 장소의 기간("2026-12-25" 형식). 일반 장소와 옛 서버는 null (키가 없어도 null)
+    val availableFrom: String? = null, // 이 날부터 열림
+    val availableUntil: String? = null, // 이 날까지 열림 (이 날 포함)
 )
 
 /**
@@ -100,6 +103,9 @@ data class RecommendedPlace(
     val distance: Long? = null, // 요청한 위치(lat, lng)에서의 거리(m). 2km 안에서 못 채운 구역은 3km 안의 장소도 옴
     val radius: Int = 0, // 인증 반경(m)
     val visitedBefore: Boolean = false, // 내가 한 번이라도 인증한 적이 있는지
+    // 기간 한정 행사 장소의 기간("2026-12-25" 형식). 일반 장소와 옛 서버는 null (키가 없어도 null)
+    val availableFrom: String? = null, // 이 날부터 열림
+    val availableUntil: String? = null, // 이 날까지 열림 (이 날 포함)
 )
 
 /** 장소 상세(마커를 눌렀을 때 뜨는 바텀시트). 서버는 필드를 더 주지만 지금 쓰는 것만 적음 */
@@ -124,6 +130,10 @@ data class PlaceDetail(
     val visitedBefore: Boolean, // 내가 한 번이라도 인증한 적이 있는지
     val isCompleted: Boolean, // 오늘 이미 인증함
     val badges: List<Badge> = emptyList(), // 추천 근거 배지. 근거가 없거나 옛 서버면 빈 목록
+    // 아래 셋은 기간 한정 행사 장소에만 옴. 일반 장소와 옛 서버는 null (키가 없어도 null). 퀘스트 의뢰서(ui/map/QuestEvent.kt)가 씀
+    val availableFrom: String? = null, // 행사 시작일 "2026-12-12"
+    val availableUntil: String? = null, // 행사 종료일 "2026-12-25" (이 날 포함)
+    val imageUrl: String? = null, // 행사 이미지 주소(외부 사이트 culture.seoul.go.kr). 우리 서버 파일이 아니라서 토큰 없이 받음
 )
 
 /** 도착 인증 요청. [도착 완료]를 누른 시점의 내 위치를 보냄 */
