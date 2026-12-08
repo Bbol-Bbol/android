@@ -60,6 +60,7 @@ internal val CategoryColors = mapOf(
     "MOVIE" to Color(0xFFE5607A), // 영화관: 빨강
     "SHOPPING" to Color(0xFFEF7FB5), // 쇼핑센터: 분홍
     "STUDY_CAFE" to Color(0xFF3FB8B0), // 스터디카페: 청록
+    "EVENT" to Color(0xFF3048A8), // 행사(기간 한정): 진한 남색
 )
 
 /** 카테고리의 색. 표에 없는 코드(서버에 새로 생긴 카테고리)는 라벤더 */
