@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 // ======================================================================
 // 퀘스트 의뢰서(QuestScroll.kt)에 붙는 장소 한줄평. 한줄평 전체 화면과 쓰기 시트는 ui/review/에 있고, 여기는 의뢰서에 끼우는 두 가지:
@@ -92,11 +93,12 @@ internal fun QuestReviewUi.withLoadFailure(placeId: Long): QuestReviewUi =
     if (this.placeId != placeId) this else copy(failed = true)
 
 /**
- * 한줄평 화면에 갔다가 지도 화면으로 돌아왔을 때 띠를 다시 받을지: 띠의 [보기 ›]로 그 화면을 열었고(openedFor),
- * 돌아와 보니 같은 장소의 시트가 그대로 떠 있을 때만. 그 화면에서 한줄평을 쓰거나 지웠을 수 있어서 다시 받음
+ * 지도 화면이 다시 보일 때(ON_RESUME) 띠를 다시 받을지: 장소 시트가 떠 있고(sheetPlaceId) 띠를 받는 중이 아닐 때.
+ * 한줄평 화면([보기 ›])뿐 아니라 마이페이지 > 활동 일지 > [한줄평]에서 같은 장소에 쓰고 지도 탭으로 돌아올 수도 있어서,
+ * 어디에 다녀왔는지 따지지 않고 다시 받음. 받는 중이면(장소를 막 열어 지도 화면이 처음 그려질 때 등) 그 응답을 기다림
  */
-internal fun shouldReloadStripOnReturn(openedFor: Long?, sheetPlaceId: Long?): Boolean =
-    openedFor != null && openedFor == sheetPlaceId
+internal fun shouldReloadStripOnResume(sheetPlaceId: Long?, fetching: Boolean): Boolean =
+    sheetPlaceId != null && !fetching
 
 // ---------------- 띠 문구 ----------------
 
@@ -149,7 +151,7 @@ private fun loadedStrip(page: PlaceReviewPage): ReviewStripContent =
     } else {
         ReviewStripContent(
             title = "한줄평",
-            count = "%,d".format(page.totalCount),
+            count = "%,d".format(Locale.KOREA, page.totalCount),
             chips = reviewStripChips(page.tagCounts),
             line = reviewStripLine(page.items),
         )
@@ -157,7 +159,7 @@ private fun loadedStrip(page: PlaceReviewPage): ReviewStripContent =
 
 /** 띠의 키워드 칩 글: 서버가 준 순서(많이 고른 순) 그대로 앞에서 2개, "조용해요 5". 키워드를 고른 한줄평이 없으면 빈 목록 */
 internal fun reviewStripChips(tagCounts: List<ReviewTagCount>): List<String> =
-    tagCounts.filter { it.count > 0 }.take(REVIEW_STRIP_CHIPS).map { "${it.name} ${"%,d".format(it.count)}" }
+    tagCounts.filter { it.count > 0 }.take(REVIEW_STRIP_CHIPS).map { "${it.name} ${"%,d".format(Locale.KOREA, it.count)}" }
 
 /**
  * 띠의 둘째 줄("최신 한 줄")을 고름. items는 최신순.
@@ -168,7 +170,7 @@ internal fun reviewStripChips(tagCounts: List<ReviewTagCount>): List<String> =
  */
 internal fun reviewStripLine(items: List<PlaceReviewItem>): String {
     val visible = items.filter { !it.hidden }
-    val latestLine = visible.firstNotNullOfOrNull { item -> item.content?.replace('\n', ' ')?.trim()?.takeIf { it.isNotEmpty() } }
+    val latestLine = visible.firstNotNullOfOrNull { item -> item.content?.replace("\r\n", " ")?.replace('\n', ' ')?.replace('\r', ' ')?.trim()?.takeIf { it.isNotEmpty() } }
     return when {
         latestLine != null -> "“$latestLine”"
         visible.isNotEmpty() -> REVIEW_STRIP_KEYWORDS_ONLY
@@ -282,9 +284,6 @@ internal class QuestReviewController(
     // 띠 요청은 한 번에 하나만 (장소 상세의 detailJob과 같은 방식). 다른 장소를 열거나 다시 받을 때 앞 요청을 취소함
     private var stripJob: Job? = null
 
-    // 띠의 [보기 ›]로 한줄평 화면을 연 장소. 지도 화면으로 돌아오면 한 번 쓰고 비움
-    private var screenOpenedFor: Long? = null
-
     private inline fun updateReview(change: (QuestReviewUi) -> QuestReviewUi) = ui.update { it.copy(review = change(it.review)) }
 
     /** 장소 시트를 열 때 부름 (MapViewModel.selectPlace, openPlace). 장소 상세와 따로 받아서 상세 표시를 기다리게 하지 않음 */
@@ -315,16 +314,10 @@ internal class QuestReviewController(
         }
     }
 
-    /** 띠를 눌러 한줄평 화면으로 넘어가기 직전에 부름 */
-    fun screenOpened(placeId: Long) {
-        screenOpenedFor = placeId
-    }
-
-    /** 지도 화면이 다시 보일 때(ON_RESUME) 부름. 한줄평 화면에 갔다 온 것이고 같은 장소의 시트가 떠 있으면 띠를 다시 받음 */
+    /** 지도 화면이 다시 보일 때(ON_RESUME) 부름. 장소 시트가 떠 있으면 띠를 다시 받음 (shouldReloadStripOnResume) */
     fun mapResumed() {
-        val openedFor = screenOpenedFor ?: return
-        screenOpenedFor = null
-        if (shouldReloadStripOnReturn(openedFor, ui.value.review.placeId)) reload(openedFor)
+        val placeId = ui.value.review.placeId ?: return
+        if (shouldReloadStripOnResume(placeId, fetching = stripJob?.isActive == true)) reload(placeId)
     }
 
     // ---- 쓰기 시트

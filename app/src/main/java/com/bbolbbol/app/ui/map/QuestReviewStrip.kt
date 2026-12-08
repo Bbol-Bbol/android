@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.map
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -121,7 +122,10 @@ internal fun WriteReviewLine(row: WriteReviewRow, onWrite: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 8.dp),
         ) { Text("한줄평 남기기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
         // 남긴 뒤: 위의 "사진을 올렸어요."와 같은 모양의 한 줄 (종이의 기본 글씨, 가운데)
-        WriteReviewRow.WRITTEN -> Text(WRITTEN_NOTICE, color = primary)
+        // 버튼과 같은 40dp 칸에 둬서, 버튼이 이 글줄로 바뀔 때 종이 길이가 줄며 튀지 않게
+        WriteReviewRow.WRITTEN -> Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) {
+            Text(WRITTEN_NOTICE, color = primary)
+        }
     }
 }
 

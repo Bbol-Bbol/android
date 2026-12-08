@@ -34,8 +34,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,7 +103,7 @@ internal fun ReviewEditorSheet(
     val sending by rememberUpdatedState(editor.sending)
     // 적던 것이 있으면 닫지 않고 버릴지 먼저 물음 (새로 쓰기는 무언가 적었을 때, 고치기는 고치기 전 값에서 달라졌을 때)
     val unsaved by rememberUpdatedState(editor.needsDiscardConfirm)
-    var confirmingDiscard by remember { mutableStateOf(false) } // "작성 중인 한줄평을 버릴까요?" 창이 떠 있는지
+    var confirmingDiscard by rememberSaveable { mutableStateOf(false) } // 화면을 돌려도 남게. "작성 중인 한줄평을 버릴까요?" 창이 떠 있는지
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true, // 반만 열린 상태 없이 [남기기]까지 한 번에 보이게
         // 시트가 닫히려 할 때(끌어내리고 손을 뗌, 바깥 누름) 불림. false를 돌려주면 닫히지 않고 제자리로 돌아옴

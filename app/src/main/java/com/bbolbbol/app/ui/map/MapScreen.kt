@@ -865,10 +865,7 @@ fun MapScreen(
                         }
                     },
                     // 한줄평 띠 → 그 장소의 한줄평 화면. 의뢰서는 닫지 않고 넘어가서 돌아오면 그대로 있고, 띠만 다시 받음 (아래 ON_RESUME)
-                    onOpenReviews = {
-                        vm.reviewActions.screenOpened(place.placeId)
-                        onOpenReviews(place.placeId, place.name)
-                    },
+                    onOpenReviews = { onOpenReviews(place.placeId, place.name) },
                     onWriteReview = vm.reviewActions::startWrite, // 인증 뒤 [한줄평 남기기] → 아래 QuestReviewEditor
                 )
             }

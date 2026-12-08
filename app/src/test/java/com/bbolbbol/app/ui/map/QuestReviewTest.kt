@@ -205,11 +205,17 @@ class QuestReviewTest {
     }
 
     @Test
-    fun stripReloadsOnReturnOnlyForTheSamePlaceSheet() {
-        assertTrue(shouldReloadStripOnReturn(openedFor = place, sheetPlaceId = place))
-        assertFalse(shouldReloadStripOnReturn(openedFor = place, sheetPlaceId = 8)) // 그 사이 다른 장소를 엶
-        assertFalse(shouldReloadStripOnReturn(openedFor = place, sheetPlaceId = null)) // 시트를 닫음
-        assertFalse(shouldReloadStripOnReturn(openedFor = null, sheetPlaceId = place)) // 한줄평 화면에 간 적이 없음 (탭만 오감)
+    fun stripReloadsOnResumeWhileThePlaceSheetIsOpen() {
+        // 한줄평 화면이나 활동 일지 [한줄평]에 다녀옴: 어디에 다녀왔든 시트가 떠 있으면 다시 받음
+        assertTrue(shouldReloadStripOnResume(sheetPlaceId = place, fetching = false))
+        assertFalse(shouldReloadStripOnResume(sheetPlaceId = null, fetching = false)) // 시트를 닫음
+        assertFalse(shouldReloadStripOnResume(sheetPlaceId = place, fetching = true)) // 장소를 막 열어 받는 중
+    }
+
+    @Test
+    fun latestLineTurnsCarriageReturnsIntoSpaces() {
+        val item = reviewItem(1, content = "첫 줄\r\n둘째\r줄")
+        assertEquals("“첫 줄 둘째 줄”", reviewStripLine(listOf(item)))
     }
 
     // ---------------- 인증 뒤 [한줄평 남기기] ----------------
