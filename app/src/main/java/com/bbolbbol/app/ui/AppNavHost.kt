@@ -199,6 +199,8 @@ fun AppNavHost() {
                     openHow = placeOpenHow,
                     onPlaceOpened = { placeToOpen = null },
                     onCreateUserQuest = { placeId -> nav.navigate(UserQuestFormRoute(placeId = placeId)) },
+                    // 의뢰서의 한줄평 띠 → 그 장소의 한줄평 화면 (ui/review/)
+                    onOpenReviews = { placeId, placeName -> nav.navigate(PlaceReviewRoute(placeId, placeName)) },
                 )
             }
             composable<Route.Ranking> {

@@ -617,13 +617,30 @@ private fun HiddenNotice() {
 
 /**
  * 보여 주기만 하는 키워드 칩. 누르는 칩(ui/theme/PillChip.kt의 안 고른 칩)과 같은 모양(흰 알약 + 연한 테두리)이지만
- * 눌리지 않아서 화면 낭독이 버튼으로 읽지 않음
+ * 눌리지 않아서 화면 낭독이 버튼으로 읽지 않음.
+ *   compact = 퀘스트 의뢰서의 한줄평 띠(ui/map/QuestReviewStrip.kt)에 넣는 작은 칩: 글자와 여백을 줄이고, 자리가 모자라면 글자를 말줄임
  */
 @Composable
-private fun ReviewTagChip(name: String) {
+internal fun ReviewTagChip(name: String, modifier: Modifier = Modifier, compact: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    Surface(shape = CircleShape, color = colors.surface, contentColor = colors.onSurfaceVariant, border = BorderStroke(1.dp, colors.outlineVariant)) {
-        Text(name, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+    Surface(
+        shape = CircleShape,
+        color = colors.surface,
+        contentColor = colors.onSurfaceVariant,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = modifier,
+    ) {
+        if (compact) {
+            Text(
+                name,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        } else {
+            Text(name, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        }
     }
 }
 

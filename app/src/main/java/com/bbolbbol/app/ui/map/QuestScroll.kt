@@ -121,6 +121,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 //                                             photoBonusAvailable(사진 보너스가 있는지), isCompleted(오늘 인증했는지), radius
 //   POST /places/{placeId}/completions     → CompletionResponse: isFirstVisit, earnedPoint, photoBonusPoint (도착 인증)
 //   POST /completions/{completionId}/photo → PhotoUploadResponse: bonusPoint (인증 사진)
+//   GET  /places/{placeId}/reviews         → PlaceReviewPage: 보상 칸 아래의 한줄평 띠(한줄평 수, 많이 고른 키워드, 최신 한 줄)와
+//                                             인증 뒤 [한줄평 남기기]. 상태와 규칙은 QuestReview.kt, 그리기는 QuestReviewStrip.kt
 //   퀘스트 "수락"은 서버 API가 없어서 지금처럼 앱 안의 QuestStore에만 저장함
 // ======================================================================
 
@@ -225,6 +227,8 @@ internal fun rewardCells(detail: PlaceDetail, done: CompletionResponse?): List<R
  *   accepted = 수락해서 진행 중인 퀘스트인지 (QuestStore)
  *   distance = 내 위치에서 장소까지 거리(m). 모르면 null
  *   onShareCard = 방금 인증한 곳을 [카드로 공유] (ui/share/ShareCard.kt). 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감
+ *   onOpenReviews = 한줄평 띠를 누름 → 이 장소의 한줄평 화면 (ui/review/). 띠에 보일 내용은 ui.review
+ *   onWriteReview = 인증 뒤 [한줄평 남기기] → 화면을 옮기지 않고 지도 화면 위에 쓰기 시트를 띄움
  *   나머지 on... = 버튼을 눌렀을 때 (예전 PlaceSheet와 같음)
  */
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
@@ -244,6 +248,8 @@ internal fun QuestScrollSheet(
     onTakePhoto: () -> Unit,
     onShareCard: () -> Unit,
     onCreateUserQuest: () -> Unit,
+    onOpenReviews: () -> Unit,
+    onWriteReview: () -> Unit,
 ) {
     // 종이가 펼쳐진 정도. 0 = 말려 있음, 1 = 다 펼쳐짐. 시트가 처음 뜰 때 한 번만 0 → 1
     val unroll = remember { Animatable(0f) }
@@ -321,7 +327,7 @@ internal fun QuestScrollSheet(
                     drawLine(QuestPaperEdge, Offset(size.width - w / 2, 0f), Offset(size.width - w / 2, size.height), strokeWidth = w)
                 },
         ) {
-            QuestPaperContent(name, ui, blocker, accepted, distance, onAccept, onGiveUp, onCheckIn, onTakePhoto, onShareCard, onCreateUserQuest)
+            QuestPaperContent(name, ui, blocker, accepted, distance, onAccept, onGiveUp, onCheckIn, onTakePhoto, onShareCard, onCreateUserQuest, onOpenReviews, onWriteReview)
         }
         // 아래 손잡이 막대. 위 막대와 똑같이 생김
         // 처음에는 (펼쳐지지 않은 종이 높이)만큼 위로 올려서 위 막대 바로 아래에 붙여 두고, 펼쳐지는 만큼 아래로 내려옴
@@ -344,6 +350,8 @@ private fun QuestPaperContent(
     onTakePhoto: () -> Unit,
     onShareCard: () -> Unit,
     onCreateUserQuest: () -> Unit,
+    onOpenReviews: () -> Unit,
+    onWriteReview: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val detail = ui.detail
@@ -409,6 +417,11 @@ private fun QuestPaperContent(
                         if (detail.completedCount > 0) {
                             Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        // ---- 한줄평 띠 (연보라 둥근 칸, QuestReviewStrip.kt) ----
+                        // "한줄평 12" + 많이 고른 키워드 2개 + 최신 한 줄 + "보기 ›". 띠 어디를 눌러도 이 장소의 한줄평 화면으로 감
+                        // 한줄평은 장소 상세와 따로 받아서 늦게 올 수 있음 → 받는 중·실패·0개·있음 모두 높이가 같아서 아래 버튼이 밀리지 않음
+                        // dropUnlessResumed: 연타해도 한줄평 화면이 두 겹 쌓이지 않게 (아래 [파티 퀘스트 만들기]와 같음)
+                        ReviewStrip(reviewStripOf(ui.review), onClick = dropUnlessResumed(block = onOpenReviews))
 
                         // ---- 버튼 (예전 PlaceSheet와 같은 규칙) ----
                         // 방금 완료했으면 결과를, 아직 수락 전이면 [퀘스트 수락]을, 진행 중이면 [도착 완료]를 보여줌
@@ -483,6 +496,9 @@ private fun QuestPaperContent(
                                 Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        // 방금 인증했으면 [한줄평 남기기] 한 줄, 남긴 뒤에는 "한줄평을 남겼어요" (QuestReviewStrip.kt). 그 밖에는 아무것도 그리지 않음
+                        // 누르면 화면을 옮기지 않고 지도 화면 위에 쓰기 시트가 뜸 (옮기면 돌아올 때 두루마리 펼침과 CLEAR 도장이 다시 재생됨)
+                        WriteReviewLine(writeReviewRow(done, ui.review), onWrite = onWriteReview)
                         // ---- 아래 버튼 줄 ----
                         // 인증 후: [카드로 공유 | 파티 퀘스트 만들기]를 보상 칸처럼 반반 나란히 (둘 다 40dp 한 줄)
                         //   두 버튼 모두 연보라 바탕(QuestRewardBg), 테두리 없이 양끝이 둥근 모양(CircleShape)

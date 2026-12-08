@@ -94,6 +94,7 @@ import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -227,12 +228,15 @@ data class MapUiState(
     // 목록(홈·지도의 추천, 랭킹, 파티의 [지도에서 보기], 진행 중 [도착 완료])에서 연 장소의 id. 상세 시트가 떠 있는 동안 지도에 이 핀만 그림.
     // 시트를 닫거나 지도에서 다른 핀을 누르면 비움(withoutSheet)
     val focus: Long? = null,
+    // 의뢰서에 붙는 장소 한줄평: 한줄평 띠, 인증 뒤 [한줄평 남기기]와 그 쓰기 시트 (QuestReview.kt). 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
+    val review: QuestReviewUi = QuestReviewUi(),
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
         checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
         photoFor = null, uploadingPhoto = false, photo = null, photoError = null, focus = null,
+        review = review.cleared(), // 띠와 쓰기 시트를 비움. 받아 둔 키워드 목록만 남김
     )
 
     /** 장소 상세를 열 때: 길잡이 장소가 아닌 다른 장소를 열면 길잡이를 닫음 (guideAfterOpening) */
@@ -246,6 +250,10 @@ class MapViewModel : ViewModel() {
     private var loadJob: Job? = null
     private var detailJob: Job? = null
     private var recommendJob: Job? = null
+
+    // 의뢰서의 장소 한줄평(한줄평 띠, [한줄평 남기기] 쓰기 시트)의 서버 요청을 맡음 (QuestReview.kt).
+    // 띠 요청도 detailJob처럼 한 번에 하나만: 다른 장소를 열면 앞 요청을 취소함
+    internal val reviewActions = QuestReviewController(_ui, viewModelScope)
 
     // 다른 탭에 갔다 오면 지도 화면이 새로 만들어지므로, 돌아왔을 때 이어서 보여줄 것을 여기에 남겨 둠
     var lastCamera: CameraPosition? = null // 마지막으로 보던 자리와 확대 정도
@@ -289,6 +297,7 @@ class MapViewModel : ViewModel() {
     fun selectPlace(place: Place) {
         detailJob?.cancel() // 먼저 누른 장소의 응답이 늦게 도착해서 지금 장소를 덮어쓰지 않게
         _ui.update { it.withoutSheet().closingGuideUnless(place.placeId).copy(selected = place) }
+        reviewActions.open(place.placeId) // 한줄평 띠는 상세와 따로 받음 (상세 표시를 기다리게 하지 않음)
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(place.placeId) }
                 .onSuccess { data ->
@@ -323,6 +332,7 @@ class MapViewModel : ViewModel() {
         detailJob?.cancel()
         // 지도를 그 장소로 옮기며 여는 것(목록에서 고름)이면 그 핀만 보이게. 길잡이 카드에서 연 것은 길잡이 핀 거르기를 그대로 씀
         _ui.update { it.withoutSheet().closingGuideUnless(placeId).copy(focus = if (moveCamera) placeId else null) }
+        reviewActions.open(placeId) // 한줄평 띠는 상세와 따로 받음
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(placeId) }
                 .onSuccess { detail ->
@@ -361,6 +371,7 @@ class MapViewModel : ViewModel() {
 
     fun closePlace() {
         detailJob?.cancel()
+        reviewActions.close()
         _ui.update { it.withoutSheet() }
     }
 
@@ -370,6 +381,7 @@ class MapViewModel : ViewModel() {
      */
     fun openGuide(placeId: Long) {
         detailJob?.cancel()
+        reviewActions.close()
         _ui.update { it.withoutSheet().copy(showRecommended = false, guiding = placeId, guideCamera = GuideCamera.PENDING) }
     }
 
@@ -402,6 +414,8 @@ class MapViewModel : ViewModel() {
             if (result.isSuccess) {
                 AppIcon.onProgress() // 아이콘의 발바닥이 다시 기운을 차림
                 QuestStore.remove(placeId) // 진행 중 → 완료
+                // 한줄평 띠를 다시 받음: 방금 한 인증이 "한줄평을 안 쓴 방문"에 들어옴 (그 장소의 시트가 떠 있을 때만)
+                reviewActions.reload(placeId)
             }
             _ui.update { ui ->
                 // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
@@ -479,6 +493,7 @@ private fun File.toUploadJpeg(): ByteArray {
  *   openHow        : 그 장소를 여는 방식. DETAIL = 상세 시트, GUIDE = 길잡이 카드(진행 중인 퀘스트일 때. 아니면 상세 시트),
  *                    COMPLETE = 홈의 [도착 완료]를 눌러 넘어온 것. 상세 시트를 열면서 도착 인증까지 함
  *   onCreateUserQuest: 장소 시트의 [이 장소로 같이 퀘스트 만들기] → 그 장소로 같이 퀘스트 만들기 화면 (ui/userquest/)
+ *   onOpenReviews  : 장소 시트의 한줄평 띠 → 그 장소의 한줄평 화면 (ui/review/)
  */
 @SuppressLint("MissingPermission") // 위치 요청은 권한이 있을 때만 함 (if (coarse))
 @OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
@@ -488,6 +503,7 @@ fun MapScreen(
     openHow: PlaceOpen = PlaceOpen.DETAIL,
     onPlaceOpened: () -> Unit = {},
     onCreateUserQuest: (placeId: Long) -> Unit = {},
+    onOpenReviews: (placeId: Long, placeName: String) -> Unit = { _, _ -> },
     vm: MapViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -848,6 +864,12 @@ fun MapScreen(
                             onCreateUserQuest(place.placeId)
                         }
                     },
+                    // 한줄평 띠 → 그 장소의 한줄평 화면. 의뢰서는 닫지 않고 넘어가서 돌아오면 그대로 있고, 띠만 다시 받음 (아래 ON_RESUME)
+                    onOpenReviews = {
+                        vm.reviewActions.screenOpened(place.placeId)
+                        onOpenReviews(place.placeId, place.name)
+                    },
+                    onWriteReview = vm.reviewActions::startWrite, // 인증 뒤 [한줄평 남기기] → 아래 QuestReviewEditor
                 )
             }
         }
@@ -863,6 +885,11 @@ fun MapScreen(
     }
 
     shareCard?.let { ShareCardDialog(it, onDismiss = { shareCard = null }) }
+
+    // 의뢰서의 [한줄평 남기기]로 여는 쓰기 시트. 화면을 옮기지 않고 의뢰서 위에 띄움 (QuestReviewStrip.kt)
+    QuestReviewEditor(ui.review, vm.reviewActions)
+    // 한줄평 띠로 한줄평 화면에 갔다가 돌아오면 띠를 다시 받음 (그 화면에서 한줄평을 쓰거나 지웠을 수 있음)
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.reviewActions.mapResumed() }
 
     if (ui.showRecommended) {
         ModalBottomSheet(onDismissRequest = vm::closeRecommended) {

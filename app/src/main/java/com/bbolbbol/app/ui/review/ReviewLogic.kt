@@ -125,11 +125,13 @@ internal fun tagBars(tagCounts: List<ReviewTagCount>): List<TagBar> {
 
 // ---------------- 쓰기·고치기 시트 ----------------
 
+// 아래 세 타입은 지도 화면 상태(MapUiState.review, ui/map/QuestReview.kt)에도 들어가서 internal이 아님 (그 상태가 공개 클래스)
+
 /** 쓰기 시트에 적는 중인 값. tags는 고른 키워드 코드 (고른 순서) */
-internal data class ReviewDraft(val content: String = "", val tags: List<String> = emptyList())
+data class ReviewDraft(val content: String = "", val tags: List<String> = emptyList())
 
 /** 쓰기 시트가 어디로 보낼지: 새로 쓰기(방문 id)나 고치기(한줄평 id). visitedAt은 시트 위쪽에 보일 방문 시각 */
-internal sealed interface EditorTarget {
+sealed interface EditorTarget {
     val visitedAt: String
 
     data class Write(val completionId: Long, override val visitedAt: String) : EditorTarget
@@ -143,7 +145,7 @@ internal sealed interface EditorTarget {
  *   error     = 보내기 전 검사에 걸렸거나 서버가 거절한 이유. 값을 고치면 지움
  *   tagNotice = 키워드를 한도보다 더 고르려 할 때의 안내. 키워드를 다시 누르면 지움
  */
-internal data class ReviewEditorState(
+data class ReviewEditorState(
     val target: EditorTarget,
     val draft: ReviewDraft = ReviewDraft(),
     val initial: ReviewDraft = draft,
