@@ -291,6 +291,66 @@ class ReviewLogicTest {
         assertFalse(ready.beginSubmit(null).editor.sending)
     }
 
+    // ---------------- 닫을 때 적던 것을 버릴지 묻기 ----------------
+
+    @Test
+    fun closingANewReviewAsksOnlyWhenSomethingWasWritten() {
+        val opened = editorForWrite(WritableVisit(41, "2026-12-07T14:10:00"))
+        // 열어만 봤거나 빈칸만 쳤으면 그냥 닫음
+        assertFalse(opened.needsDiscardConfirm)
+        assertFalse(opened.withContent("   ").needsDiscardConfirm)
+        assertFalse(opened.withContent("\n").needsDiscardConfirm)
+        // 한 줄이나 키워드 중 하나라도 있으면 물음
+        assertTrue(opened.withContent("좋").needsDiscardConfirm)
+        assertTrue(opened.toggledTag("COZY", 3).needsDiscardConfirm)
+        // 적었다가 다 지우면 다시 그냥 닫음
+        assertFalse(opened.withContent("좋아요").withContent("").needsDiscardConfirm)
+        assertFalse(opened.toggledTag("COZY", 3).toggledTag("COZY", 3).needsDiscardConfirm)
+        // 한도를 넘겨 누른 넷째 키워드는 더해지지 않았으니 그것만으로는 달라진 게 아님 (앞의 셋 때문에 물음)
+        val three = opened.toggledTag("COZY", 3).toggledTag("QUIET", 3).toggledTag("MORNING", 3)
+        assertEquals(three.draft, three.toggledTag("PHOTO_SPOT", 3).draft)
+        assertTrue(three.toggledTag("PHOTO_SPOT", 3).needsDiscardConfirm)
+    }
+
+    @Test
+    fun closingAnEditAsksOnlyWhenTheReviewChanged() {
+        val item = reviewItem(reviewId = 52, isMine = true, content = "아침에 가면 한적해요", tags = listOf("QUIET" to "조용해요", "MORNING" to "아침 추천"))
+        val opened = editorForEdit(item)
+        // 처음 값은 고치기 전 한줄평. 내용이 차 있어도 열어만 보고 닫으면 묻지 않음
+        assertEquals(opened.draft, opened.initial)
+        assertFalse(opened.needsDiscardConfirm)
+        // 한 줄이나 키워드를 고치면 물음
+        assertTrue(opened.withContent("아침에 가면 정말 한적해요").needsDiscardConfirm)
+        assertTrue(opened.toggledTag("MORNING", 3).needsDiscardConfirm)
+        assertTrue(opened.withContent("").needsDiscardConfirm) // 한 줄을 다 지운 것도 고친 것
+        // 고쳤다가 되돌리면 묻지 않음: 앞뒤 빈칸은 서버가 지우므로 같은 글, 키워드는 뺐다가 다시 골라 순서만 바뀐 것
+        assertFalse(opened.withContent("바꿈").withContent(" 아침에 가면 한적해요 ").needsDiscardConfirm)
+        val reordered = opened.toggledTag("QUIET", 3).toggledTag("QUIET", 3)
+        assertEquals(listOf("MORNING", "QUIET"), reordered.draft.tags)
+        assertFalse(reordered.needsDiscardConfirm)
+        // 처음 값은 고치는 동안 그대로
+        assertEquals(opened.initial, opened.withContent("바꿈").toggledTag("MORNING", 3).initial)
+
+        // 키워드만 있던 한줄평(한 줄 없음)에 한 줄을 더하면 물음
+        val keywordOnly = editorForEdit(reviewItem(reviewId = 53, isMine = true, content = null, tags = listOf("QUIET" to "조용해요")))
+        assertFalse(keywordOnly.needsDiscardConfirm)
+        assertTrue(keywordOnly.withContent("좋아요").needsDiscardConfirm)
+    }
+
+    @Test
+    fun closingIsNotAskedWhileSendingAndIsAskedAgainAfterAFailure() {
+        val written = editorForWrite(WritableVisit(41, "2026-12-07T14:10:00")).withContent("좋아요")
+        // 보내는 중에는 시트가 닫히지 않으므로 묻지 않음
+        val sending = written.beginSubmit(limits).editor
+        assertTrue(sending.sending)
+        assertFalse(sending.needsDiscardConfirm)
+        // 서버가 거절해 시트에 이유가 적힌 뒤에는 적던 것이 그대로 있으니 다시 물음
+        assertTrue(sending.copy(sending = false, error = "쓸 수 없는 단어가 들어 있어요").needsDiscardConfirm)
+        // 보내기 전 검사에 걸린 빈 초안은 적은 것이 없으니 그냥 닫음
+        assertFalse(editorForWrite(WritableVisit(41, "2026-12-07T14:10:00")).beginSubmit(limits).editor.needsDiscardConfirm)
+        assertEquals("작성 중인 한줄평을 버릴까요?", DISCARD_DRAFT_TITLE)
+    }
+
     // ---------------- 방문 고르기 ----------------
 
     @Test

@@ -22,7 +22,7 @@ import java.util.Locale
 //   날짜 문구      "12월 6일 방문", "12월 7일 (월) 오후 2:10", "오늘 · 가장 최근 방문", "1주 전"
 //                 오늘 날짜는 기기 시각을 직접 읽지 않고 인자(today)로 받음 → 테스트가 고정 날짜를 넣음. 화면은 reviewToday()를 넘김
 //   키워드 막대    집계 카드의 상위 3개와 막대 길이
-//   쓰기 시트      초안(ReviewDraft), 키워드 고르기, 보내기 전 검사, 요청 만들기
+//   쓰기 시트      초안(ReviewDraft), 키워드 고르기, 보내기 전 검사, 요청 만들기, 닫을 때 적던 것을 버릴지 물을지
 //   방문 고르기    쓸 수 있는 방문이 1개면 바로 쓰기, 2개 이상이면 고르기 시트
 //   에러 문구      서버 에러 코드 → 화면 문구
 // =====================================================================================
@@ -138,6 +138,7 @@ internal sealed interface EditorTarget {
 
 /**
  * 쓰기·고치기 시트의 상태.
+ *   initial   = 시트를 열었을 때의 값 (새로 쓰기는 빈 값, 고치기는 고치기 전 한줄평). 닫을 때 적던 것이 있는지 견주는 기준
  *   sending   = 서버로 나가 있음 ([남기기]를 끄고 시트가 닫히지 않게 함)
  *   error     = 보내기 전 검사에 걸렸거나 서버가 거절한 이유. 값을 고치면 지움
  *   tagNotice = 키워드를 한도보다 더 고르려 할 때의 안내. 키워드를 다시 누르면 지움
@@ -145,6 +146,7 @@ internal sealed interface EditorTarget {
 internal data class ReviewEditorState(
     val target: EditorTarget,
     val draft: ReviewDraft = ReviewDraft(),
+    val initial: ReviewDraft = draft,
     val sending: Boolean = false,
     val error: String? = null,
     val tagNotice: String? = null,
@@ -160,6 +162,25 @@ internal fun editorForEdit(item: PlaceReviewItem): ReviewEditorState =
         target = EditorTarget.Edit(item.reviewId, item.visitedAt),
         draft = ReviewDraft(content = item.content.orEmpty(), tags = item.tags.map { it.code }),
     )
+
+/**
+ * 초안이 시트를 열었을 때의 값에서 달라졌는지. 서버가 보는 값으로 견줌:
+ * 한 줄은 앞뒤 공백을 지운 글, 키워드는 고른 순서와 상관없이 같은 묶음인지 (뺐다가 다시 고른 것은 안 달라진 것)
+ */
+internal fun draftChanged(initial: ReviewDraft, now: ReviewDraft): Boolean =
+    initial.content.trim() != now.content.trim() || initial.tags.toSet() != now.tags.toSet()
+
+/**
+ * 시트를 닫으려 할 때(끌어내림, 바깥 누름, 뒤로 가기) "작성 중인 한줄평을 버릴까요?"를 물어야 하는지.
+ *   새로 쓰기: 한 줄이나 키워드를 하나라도 적었으면 물음. 비어 있으면(빈칸만 친 것 포함) 그냥 닫음
+ *   고치기  : 고치기 전 값에서 달라졌을 때만 물음. 열어만 보고 닫으면 그냥 닫음
+ * 보내는 중에는 시트가 아예 닫히지 않으므로 묻지 않음
+ */
+internal val ReviewEditorState.needsDiscardConfirm: Boolean
+    get() = !sending && draftChanged(initial, draft)
+
+/** 닫기 확인 창의 제목 */
+internal const val DISCARD_DRAFT_TITLE = "작성 중인 한줄평을 버릴까요?"
 
 /** 한 줄 입력이 바뀜. 한 줄 후기라서 줄바꿈은 빈칸으로 바꿈. 고쳤으니 지난 오류는 지움 */
 internal fun ReviewEditorState.withContent(text: String): ReviewEditorState =

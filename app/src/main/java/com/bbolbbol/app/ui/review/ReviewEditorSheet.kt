@@ -1,5 +1,6 @@
 package com.bbolbbol.app.ui.review
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -30,7 +33,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,6 +68,8 @@ import java.time.LocalDate
 //   │ [            남기기              ]   │  ← 늘 보임. 키보드가 올라오면 키보드 바로 위
 //   └────────────────────────────────────┘
 // 키워드가 38개·6분류라 길어서 가운데만 스크롤하고, 제목과 [남기기]는 고정.
+// 닫기: [취소] 버튼 없이 끌어내림·바깥 누름·뒤로 가기로 닫음. 적던 것이 있으면(ReviewLogic.kt의 needsDiscardConfirm)
+//       닫지 않고 "작성 중인 한줄평을 버릴까요?"를 먼저 물음. 보내는 중에는 닫히지 않음
 // 시트 상태(ReviewEditorState)와 규칙(키워드 고르기, 보내기 전 검사, 요청 만들기)은 ReviewLogic.kt에 있어서
 // 이 시트는 한줄평 화면 말고 다른 화면(도착 인증 직후 등)에서도 그대로 띄울 수 있음
 // =====================================================================================
@@ -76,7 +84,7 @@ import java.time.LocalDate
  *   onToggleTag     키워드 칩을 누름 (코드)
  *   onContentChange 한 줄 입력이 바뀜
  *   onSubmit        [남기기] / [고치기]
- *   onDismiss       끌어내림, 바깥 누름, 뒤로 가기. 보내는 중에는 닫히지 않음
+ *   onDismiss       시트를 닫음: 끌어내림, 바깥 누름, 뒤로 가기 (적던 것이 있으면 확인 창에서 [버리기]를 누른 뒤). 보내는 중에는 닫히지 않음
  */
 @OptIn(ExperimentalMaterial3Api::class) // ModalBottomSheet
 @Composable
@@ -93,14 +101,38 @@ internal fun ReviewEditorSheet(
 ) {
     // 보내는 중에는 끌어내리기·바깥 누름·뒤로 가기로 닫히지 않게 함. 람다는 처음 한 번만 기억되므로 최신 값을 State로 읽음
     val sending by rememberUpdatedState(editor.sending)
+    // 적던 것이 있으면 닫지 않고 버릴지 먼저 물음 (새로 쓰기는 무언가 적었을 때, 고치기는 고치기 전 값에서 달라졌을 때)
+    val unsaved by rememberUpdatedState(editor.needsDiscardConfirm)
+    var confirmingDiscard by remember { mutableStateOf(false) } // "작성 중인 한줄평을 버릴까요?" 창이 떠 있는지
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true, // 반만 열린 상태 없이 [남기기]까지 한 번에 보이게
-        confirmValueChange = { it != SheetValue.Hidden || !sending },
+        // 시트가 닫히려 할 때(끌어내리고 손을 뗌, 바깥 누름) 불림. false를 돌려주면 닫히지 않고 제자리로 돌아옴
+        confirmValueChange = { value ->
+            when {
+                value != SheetValue.Hidden -> true
+                sending -> false
+                unsaved -> {
+                    confirmingDiscard = true
+                    false
+                }
+                else -> true
+            }
+        },
     )
     // 화면을 열 때 키워드 목록을 못 받았으면 시트가 열릴 때 다시 받음
     LaunchedEffect(Unit) { onLoadTags() }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        // 시트가 다 내려간 뒤에 불림. 뒤로 가기는 시트가 닫히지 않았어도(confirmValueChange가 막았어도) 부르므로,
+        // 적던 것이 있으면 여기서도 닫지 않고 확인 창을 띄움. 보내는 중인 것은 부른 쪽(closeEditor)이 닫지 않음
+        onDismissRequest = { if (unsaved) confirmingDiscard = true else onDismiss() },
+        sheetState = sheetState,
+    ) {
+        // 뒤로 가기: 보내는 중이면 아무것도 안 하고, 적던 것이 있으면 닫지 않고 확인 창을 띄움.
+        // 그 밖에는 이 처리를 꺼 둬서 시트가 원래대로 내려가며 닫힘 (onDismissRequest)
+        BackHandler(enabled = editor.sending || editor.needsDiscardConfirm) {
+            if (!editor.sending) confirmingDiscard = true
+        }
         val colors = MaterialTheme.colorScheme
         val editing = editor.target is EditorTarget.Edit
         Column(
@@ -151,6 +183,35 @@ internal fun ReviewEditorSheet(
             }
         }
     }
+
+    if (confirmingDiscard) {
+        DiscardDraftDialog(
+            onDiscard = {
+                confirmingDiscard = false
+                onDismiss()
+            },
+            onKeep = { confirmingDiscard = false },
+        )
+    }
+}
+
+/**
+ * 적던 한줄평을 버릴지 묻는 창. 시트 위에 뜸.
+ *   onDiscard [버리기]: 시트를 닫음 (적던 것은 사라짐)
+ *   onKeep    [계속 쓰기], 바깥 누름, 뒤로 가기: 창만 닫고 시트로 돌아감
+ */
+@Composable
+private fun DiscardDraftDialog(onDiscard: () -> Unit, onKeep: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text(DISCARD_DRAFT_TITLE) },
+        text = { Text("지금 닫으면 적던 내용이 사라져요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        confirmButton = {
+            // 적던 것을 지우는 버튼이라 빨간 글자 (삭제 확인 창과 같음)
+            TextButton(onClick = onDiscard, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("버리기") }
+        },
+        dismissButton = { TextButton(onClick = onKeep) { Text("계속 쓰기") } },
+    )
 }
 
 /** 키워드 목록을 아직 못 받음: 받는 중이면 동그라미, 실패했으면 이유와 [다시 시도] */
