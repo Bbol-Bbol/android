@@ -323,13 +323,16 @@ class ReviewLogicTest {
         assertEquals("이 방문에는 이미 한줄평을 남겼어요", reviewErrorMessage(ApiException(ReviewCodes.ALREADY_WRITTEN, "이 방문에는 이미 한줄평을 남겼습니다.")))
         assertEquals("이미 신고한 한줄평이에요", reviewErrorMessage(ApiException(ReviewCodes.ALREADY_REPORTED, "이미 신고한 한줄평입니다.")))
         assertEquals("지금은 볼 수 없는 장소예요", reviewErrorMessage(ApiException(ReviewCodes.PLACE_NOT_FOUND, "존재하지 않는 장소입니다.")))
+        // 그 사이 지워졌거나(고치기·지우기 REVIEW404) 숨겨진(신고 REVIEW4041) 한줄평, 내 것이 아닌 한줄평(REVIEW403)
+        assertEquals("이미 지워졌거나 볼 수 없는 한줄평이에요", reviewErrorMessage(ApiException(ReviewCodes.NOT_FOUND, "존재하지 않는 한줄평입니다.")))
+        assertEquals("이미 지워졌거나 볼 수 없는 한줄평이에요", reviewErrorMessage(ApiException(ReviewCodes.REPORT_TARGET_GONE, "존재하지 않거나 숨겨진 한줄평입니다.")))
+        assertEquals("내 한줄평만 고치거나 지울 수 있어요", reviewErrorMessage(ApiException(ReviewCodes.NOT_MINE, "내 한줄평만 고치거나 지울 수 있습니다.")))
     }
 
     @Test
     fun otherErrorsShowTheServerMessage() {
-        assertEquals("존재하지 않거나 숨겨진 한줄평입니다.", reviewErrorMessage(ApiException(ReviewCodes.REPORT_TARGET_GONE, "존재하지 않거나 숨겨진 한줄평입니다.")))
-        assertEquals("존재하지 않는 한줄평입니다.", reviewErrorMessage(ApiException(ReviewCodes.NOT_FOUND, "존재하지 않는 한줄평입니다.")))
-        assertEquals("내 한줄평만 고치거나 지울 수 있습니다.", reviewErrorMessage(ApiException(ReviewCodes.NOT_MINE, "내 한줄평만 고치거나 지울 수 있습니다.")))
+        // 앱이 모르는 코드(서버에 새로 생긴 오류 등)는 서버 문구 그대로
+        assertEquals("새로 생긴 오류입니다.", reviewErrorMessage(ApiException("REVIEW4999", "새로 생긴 오류입니다.")))
         // apiCall이 만든 문구(인터넷 끊김, 서버 오류, 응답 읽기 실패)도 그대로
         assertEquals("인터넷 연결을 확인해 주세요.", reviewErrorMessage(ApiException("NETWORK", "인터넷 연결을 확인해 주세요.")))
         assertEquals("잠시 후 다시 시도해 주세요.", reviewErrorMessage(ApiException("DECODE", "잠시 후 다시 시도해 주세요.")))

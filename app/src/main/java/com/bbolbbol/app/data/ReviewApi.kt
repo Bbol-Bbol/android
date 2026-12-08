@@ -1,6 +1,7 @@
 package com.bbolbbol.app.data
 
 import com.bbolbbol.app.BuildConfig
+import kotlinx.serialization.SerializationException
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -22,9 +23,10 @@ import retrofit2.http.Query
 // 팀 ApiService(Network.api)와 따로 둠: Notion 명세에 없는 기능이라 한줄평 화면을 합치거나 빼기 쉽게 하려고 (같이 퀘스트 UserQuestApi.kt와 같은 방식).
 // 서버 주소, 토큰 붙이기·재발급(Network.client), JSON 설정(Network.json)은 팀 것을 그대로 씀.
 //
-// 화면에서는 apiCall 대신 아래 두 함수로 감싸서 부름 (같이 퀘스트의 userQuestCall과 같은 것):
-//   reviewCall { ReviewNetwork.api.list(placeId) }            data가 있는 응답
-//   reviewCallNoData { ReviewNetwork.api.delete(reviewId) }   data가 null인 응답 (지우기, 사진 지우기, 신고)
+// 화면에서는 apiCall 대신 아래 함수로 감싸서 부름 (같이 퀘스트의 userQuestCall과 같은 것):
+//   reviewCall { ReviewNetwork.api.list(placeId) }                         data를 쓰는 응답 (목록, 키워드 목록)
+//   reviewCallNoData { ReviewNetwork.api.delete(reviewId) }                data가 null인 응답 (지우기, 사진 지우기, 신고)
+//   reviewCallIgnoringData { ReviewNetwork.api.write(completionId, body) } data가 있지만 화면이 안 쓰는 응답 (쓰기, 고치기)
 // =====================================================================================
 
 /**
@@ -120,3 +122,19 @@ internal suspend fun <T : Any> reviewCall(call: suspend () -> ApiResponse<T>): R
 
 /** data가 null인 응답(지우기, 사진 지우기, 신고)용. 같이 퀘스트의 userQuestCallNoData 그대로 */
 internal suspend fun reviewCallNoData(call: suspend () -> ApiResponse<Unit>): Result<Unit> = userQuestCallNoData(call)
+
+/**
+ * 쓰기·고치기용: 화면이 응답 본문(MyPlaceReview)을 쓰지 않아서(목록을 첫 쪽부터 다시 받음) HTTP가 성공이면 성공으로 봄.
+ * 본문을 풀다가 실패해도(SerializationException: 2xx 응답의 본문을 풀 때만 남) 서버에는 이미 반영됐으므로 성공.
+ * 이걸 실패로 돌리면 화면은 "실패"라고 하는데 한줄평은 남아 있고, 다시 보내면 "이미 한줄평을 남겼어요"(REVIEW409)가 됨.
+ * 서버가 거절했거나(4xx, 5xx) 인터넷이 끊긴 것은 그대로 실패 (apiCall)
+ */
+internal suspend fun <T> reviewCallIgnoringData(call: suspend () -> ApiResponse<T>): Result<Unit> {
+    val result = try {
+        apiCall(call)
+    } catch (e: SerializationException) {
+        return Result.success(Unit)
+    }
+    val failure = result.exceptionOrNull()
+    return if (failure != null) Result.failure(failure) else Result.success(Unit)
+}

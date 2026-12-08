@@ -62,6 +62,7 @@ import com.bbolbbol.app.data.PlaceReviewItem
 import com.bbolbbol.app.data.ReviewNetwork
 import com.bbolbbol.app.data.ReviewReportRequest
 import com.bbolbbol.app.data.reviewCall
+import com.bbolbbol.app.data.reviewCallIgnoringData
 import com.bbolbbol.app.data.reviewCallNoData
 import com.bbolbbol.app.ui.mypage.CenteredError
 import com.bbolbbol.app.ui.mypage.CenteredProgress
@@ -186,15 +187,18 @@ internal class PlaceReviewViewModel(private val savedStateHandle: SavedStateHand
     fun toggleTag(code: String) = _ui.update { it.toggleTag(code) }
     fun closeEditor() = _ui.update { it.closeEditor() }
 
-    /** 쓰기 시트의 [남기기]. 보내기 전 검사에 걸리거나 이미 보내는 중이면 보내지 않음 (beginSubmit) */
+    /**
+     * 쓰기 시트의 [남기기]. 보내기 전 검사에 걸리거나 이미 보내는 중이면 보내지 않음 (beginSubmit).
+     * 응답 본문은 쓰지 않고(목록을 다시 받음) HTTP 성공만 봄 (ReviewApi.kt의 reviewCallIgnoringData)
+     */
     fun submit() {
         val started = _ui.value.beginSubmit()
         _ui.value = started.state
         val send = started.send ?: return
         viewModelScope.launch {
             val result = when (val target = send.target) {
-                is EditorTarget.Write -> reviewCall { ReviewNetwork.api.write(target.completionId, send.request) }
-                is EditorTarget.Edit -> reviewCall { ReviewNetwork.api.edit(target.reviewId, send.request) }
+                is EditorTarget.Write -> reviewCallIgnoringData { ReviewNetwork.api.write(target.completionId, send.request) }
+                is EditorTarget.Edit -> reviewCallIgnoringData { ReviewNetwork.api.edit(target.reviewId, send.request) }
             }
             finish(result.fold(onSuccess = { _ui.value.afterSubmitSuccess() }, onFailure = { _ui.value.afterSubmitFailure(it) }))
         }
@@ -269,7 +273,9 @@ internal fun PlaceReviewScreen(onBack: () -> Unit, vm: PlaceReviewViewModel = vi
             // 없거나 닫힌 장소: 다시 시도해도 같아서 안내만
             ui.gone -> CenterArea { EmptyText(PLACE_GONE_MESSAGE) }
             error != null -> CenterArea { LoadError(error, onRetry = vm::retry) }
-            !ui.list.loaded -> CenterArea { CircularProgressIndicator(Modifier.size(28.dp)) }
+            // 첫 쪽을 받는 중. 다시 받는 중인데 보여 줄 목록이 없을 때도 동그라미
+            // (빈 목록에서 첫 한줄평을 쓴 직후에 "아직 한줄평이 없어요"와 [한줄평 남기기]가 다시 보이지 않게)
+            !ui.list.loaded || (ui.refreshing && ui.list.items.isEmpty()) -> CenterArea { CircularProgressIndicator(Modifier.size(28.dp)) }
             ui.list.items.isEmpty() -> CenterArea { EmptyReviews(canWrite = ui.canWrite, onWrite = vm::startWrite) }
             else -> ReviewList(
                 ui = ui,
@@ -370,6 +376,7 @@ private fun ReviewList(
                 WriteBanner(
                     title = writableBannerTitle(ui.writableVisits.size),
                     dates = writableBannerDates(ui.writableVisits, today),
+                    enabled = !ui.refreshing,
                     onWrite = onWrite,
                 )
             }
@@ -466,10 +473,12 @@ private fun TagCountCard(bars: List<TagBar>) {
 
 /**
  * "한줄평을 안 쓴 방문이 2번 있어요 / 12월 7일 · 11월 30일 방문" + [한줄평 쓰기].
- * 의뢰서 보상 칸과 같은 톤 (분홍 바탕 QuestRewardPink, 진한 자주 글자 QuestRewardInk)
+ * 의뢰서 보상 칸과 같은 톤 (분홍 바탕 QuestRewardPink, 진한 자주 글자 QuestRewardInk).
+ * enabled: 목록을 다시 받는 중에는 false → 배너는 그대로 두고(깜빡이지 않게) 버튼만 끔. 그동안의 방문 목록은 옛 값이라
+ *          눌러도 쓰기를 시작하지 않음 (PlaceReviewState.kt의 startWrite)
  */
 @Composable
-private fun WriteBanner(title: String, dates: String, onWrite: () -> Unit) {
+private fun WriteBanner(title: String, dates: String, enabled: Boolean, onWrite: () -> Unit) {
     Surface(color = QuestRewardPink, contentColor = QuestRewardInk, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
@@ -480,7 +489,7 @@ private fun WriteBanner(title: String, dates: String, onWrite: () -> Unit) {
                 Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                 if (dates.isNotEmpty()) Text(dates, style = MaterialTheme.typography.bodySmall)
             }
-            Button(onClick = onWrite) { Text("한줄평 쓰기", maxLines = 1) }
+            Button(onClick = onWrite, enabled = enabled) { Text("한줄평 쓰기", maxLines = 1) }
         }
     }
 }
@@ -556,6 +565,7 @@ private fun ReviewCard(item: PlaceReviewItem, today: LocalDate, onEdit: () -> Un
                             url = photoUrl,
                             contentScale = ContentScale.Crop, // 정사각형 칸을 꽉 채움
                             maxSide = REVIEW_PHOTO_DECODE_PX,
+                            contentDescription = "한줄평 사진",
                             modifier = Modifier
                                 .size(REVIEW_PHOTO_SIZE)
                                 .clip(MaterialTheme.shapes.small)

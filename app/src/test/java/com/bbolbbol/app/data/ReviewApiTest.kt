@@ -286,12 +286,60 @@ class ReviewApiTest {
     }
 
     @Test
-    fun theReportReasonsAreTheFiveTheServerAccepts() {
-        // 서버 ReviewReportRequest의 @Pattern: SPAM|ABUSE|INAPPROPRIATE|MISLEADING|OTHER
+    fun everyReportReasonIsSentAsAValueTheServerAccepts() {
+        // 서버 ReviewReportRequest의 @Pattern: SPAM|ABUSE|INAPPROPRIATE|MISLEADING|OTHER. 실제로 나가는 요청 본문으로 확인
+        val calls = ReviewFakeCalls(201, ok("null", "COMMON201", "신고했습니다."))
+        val api = createReviewApi(calls)
+        val reasons = listOf(ReviewReportReason.SPAM, ReviewReportReason.ABUSE, ReviewReportReason.INAPPROPRIATE, ReviewReportReason.MISLEADING, ReviewReportReason.OTHER)
+        reasons.forEach { reason -> assertTrue(runBlocking { reviewCallNoData { api.report(57, ReviewReportRequest(reason)) } }.isSuccess) }
         assertEquals(
-            listOf("SPAM", "ABUSE", "INAPPROPRIATE", "MISLEADING", "OTHER"),
-            listOf(ReviewReportReason.SPAM, ReviewReportReason.ABUSE, ReviewReportReason.INAPPROPRIATE, ReviewReportReason.MISLEADING, ReviewReportReason.OTHER),
+            listOf("SPAM", "ABUSE", "INAPPROPRIATE", "MISLEADING", "OTHER").map { """{"reason":"$it"}""" },
+            calls.bodies,
         )
+    }
+
+    // ---------------- 쓰기·고치기는 HTTP 성공만 봄 ----------------
+
+    @Test
+    fun writeAndEditSucceedOnHttpSuccessWhateverTheBody() {
+        // 화면은 쓰기·고치기 응답 본문을 쓰지 않음(목록을 다시 받음). 본문에 칸이 빠졌거나 JSON이 아니어도 서버에는 반영된 것이라 성공
+        val request = PlaceReviewRequest(content = "좋아요")
+        val bodies = listOf(ok(myReviewData, "COMMON201"), ok("""{"reviewId":60}""", "COMMON201"), ok("null", "COMMON201"), "", "<html>ok</html>")
+        for (body in bodies) {
+            val api = createReviewApi(ReviewFakeCalls(201, body))
+            assertTrue(body, runBlocking { reviewCallIgnoringData { api.write(41, request) } }.isSuccess)
+            assertTrue(body, runBlocking { reviewCallIgnoringData { api.edit(60, request) } }.isSuccess)
+        }
+        // 같은 응답을 본문까지 읽으면 DECODE 오류 → 화면이 "실패"라고 하게 됨 (그래서 쓰기·고치기는 본문을 안 봄)
+        val missing = ReviewFakeCalls(201, ok("""{"reviewId":60}""", "COMMON201"))
+        val decode = runBlocking { reviewCall { createReviewApi(missing).write(41, request) } }.exceptionOrNull() as ApiException
+        assertEquals("DECODE", decode.code)
+    }
+
+    @Test
+    fun writeAndEditStillFailWhenTheServerRejects() {
+        val request = PlaceReviewRequest(content = "좋아요")
+        val written = ReviewFakeCalls(409, """{"success":false,"code":"REVIEW409","message":"이 방문에는 이미 한줄평을 남겼습니다.","data":null}""")
+        val again = runBlocking { reviewCallIgnoringData { createReviewApi(written).write(41, request) } }.exceptionOrNull() as ApiException
+        assertEquals(ReviewCodes.ALREADY_WRITTEN, again.code)
+
+        val deleted = ReviewFakeCalls(404, """{"success":false,"code":"REVIEW404","message":"존재하지 않는 한줄평입니다.","data":null}""")
+        val gone = runBlocking { reviewCallIgnoringData { createReviewApi(deleted).edit(60, request) } }.exceptionOrNull() as ApiException
+        assertEquals(ReviewCodes.NOT_FOUND, gone.code)
+
+        // 금칙어: 걸린 칸(data.errors)도 그대로 전해짐
+        val forbidden = ReviewFakeCalls(
+            400,
+            """{"success":false,"code":"REVIEW4001","message":"한줄평에 사용할 수 없는 단어가 들어 있습니다.","data":{"errors":[{"field":"content","reason":"한줄평에 사용할 수 없는 단어가 들어 있습니다."}]}}""",
+        )
+        val bad = runBlocking { reviewCallIgnoringData { createReviewApi(forbidden).write(41, request) } }.exceptionOrNull() as ApiException
+        assertEquals(ReviewCodes.FORBIDDEN_WORD, bad.code)
+        assertEquals(mapOf("content" to "한줄평에 사용할 수 없는 단어가 들어 있습니다."), fieldErrorsOf(bad))
+
+        // 서버 앞단이 JSON이 아닌 오류를 줘도(본문을 못 읽음) 실패
+        val down = ReviewFakeCalls(502, "<html>Bad Gateway</html>")
+        val unavailable = runBlocking { reviewCallIgnoringData { createReviewApi(down).write(41, request) } }.exceptionOrNull() as ApiException
+        assertEquals("HTTP502", unavailable.code)
     }
 
     // ---------------- 실패 ----------------
@@ -339,6 +387,11 @@ class ReviewApiTest {
         assertEquals("REVIEW4041", ReviewCodes.REPORT_TARGET_GONE)
         assertEquals("REVIEW409", ReviewCodes.ALREADY_WRITTEN)
         assertEquals("REVIEW4091", ReviewCodes.ALREADY_REPORTED)
+        // 한줄평 API가 돌려주는 다른 도메인의 코드 (장소, 도착 인증, 공통)
+        assertEquals("PLACE404", ReviewCodes.PLACE_NOT_FOUND)
+        assertEquals("COMPLETION404", ReviewCodes.COMPLETION_NOT_FOUND)
+        assertEquals("COMPLETION403", ReviewCodes.NOT_MY_COMPLETION)
+        assertEquals("COMMON400", ReviewCodes.INVALID_INPUT)
     }
 
     @Test

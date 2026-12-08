@@ -261,12 +261,19 @@ internal val REVIEW_REPORT_REASONS = listOf(
 /** PLACE404: 없거나 닫힌(숨겨진) 장소. [다시 시도] 없이 이 문구만 보임 */
 internal const val PLACE_GONE_MESSAGE = "지금은 볼 수 없는 장소예요"
 
+/** REVIEW404, REVIEW4041: 그 사이 지워졌거나 신고가 쌓여 숨겨진 한줄평 */
+internal const val REVIEW_GONE_MESSAGE = "이미 지워졌거나 볼 수 없는 한줄평이에요"
+
+/** REVIEW403: 내 것이 아닌 한줄평을 고치거나 지우려 함 */
+internal const val NOT_MINE_MESSAGE = "내 한줄평만 고치거나 지울 수 있어요"
+
 private const val RETRY_LATER_MESSAGE = "잠시 후 다시 시도해 주세요."
 
 /**
  * 한줄평 요청이 실패했을 때 화면에 보여줄 문구.
- * 금칙어, 이미 쓴 방문, 이미 신고함, 볼 수 없는 장소는 앱 문구로 바꾸고, 입력값 오류(COMMON400)는 서버 문구가
- * "입력값을 다시 확인해 주세요."뿐이라 data.errors의 첫 이유를 보여 줌. 그 밖은 서버(또는 apiCall)가 준 문구 그대로
+ * 금칙어, 이미 쓴 방문, 이미 신고함, 사라진 한줄평, 내 것이 아닌 한줄평, 볼 수 없는 장소는 앱 문구(해요체)로 바꾸고,
+ * 입력값 오류(COMMON400)는 서버 문구가 "입력값을 다시 확인해 주세요."뿐이라 data.errors의 첫 이유를 보여 줌.
+ * 그 밖은 서버(또는 apiCall)가 준 문구 그대로
  */
 internal fun reviewErrorMessage(e: Throwable): String {
     val message = (e as? ApiException)?.message?.takeIf { it.isNotBlank() } ?: RETRY_LATER_MESSAGE
@@ -274,6 +281,8 @@ internal fun reviewErrorMessage(e: Throwable): String {
         ReviewCodes.FORBIDDEN_WORD -> "쓸 수 없는 단어가 들어 있어요"
         ReviewCodes.ALREADY_WRITTEN -> "이 방문에는 이미 한줄평을 남겼어요"
         ReviewCodes.ALREADY_REPORTED -> "이미 신고한 한줄평이에요"
+        ReviewCodes.NOT_FOUND, ReviewCodes.REPORT_TARGET_GONE -> REVIEW_GONE_MESSAGE
+        ReviewCodes.NOT_MINE -> NOT_MINE_MESSAGE
         ReviewCodes.PLACE_NOT_FOUND -> PLACE_GONE_MESSAGE
         ReviewCodes.INVALID_INPUT -> fieldErrorsOf(e).values.firstOrNull() ?: message
         else -> message

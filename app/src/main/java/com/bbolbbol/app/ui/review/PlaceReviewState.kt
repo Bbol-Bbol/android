@@ -40,9 +40,12 @@ internal data class ReviewDeleteState(val reviewId: Long, val sending: Boolean =
 
 internal data class PlaceReviewUiState(
     val placeName: String = "",
-    // 한줄평 목록 (최신순). 처음에는 첫 쪽을 받는 중. loading인데 items가 있으면 보이는 목록을 둔 채 첫 쪽부터 다시 받는 중
+    // 한줄평 목록 (최신순). 처음에는 첫 쪽을 받는 중
     val list: Paged<PlaceReviewItem> = Paged(loading = true),
     val gone: Boolean = false, // 없거나 닫힌 장소(PLACE404). [다시 시도] 없이 안내만 보임
+    // 보이는 목록을 둔 채 첫 쪽부터 다시 받는 중 (쓰기·고치기·지우기 뒤, 목록이 어긋났을 때).
+    // 그동안 "한줄평을 안 쓴 방문"은 옛 값이라(방금 쓴 방문이 남아 있음) 쓰기를 시작하지 않음
+    val refreshing: Boolean = false,
     // 아래 다섯은 첫 쪽 응답의 값
     val canWrite: Boolean = false,
     val writableVisits: List<WritableVisit> = emptyList(), // 한줄평을 안 쓴 내 방문 (최신순)
@@ -78,14 +81,14 @@ private fun PlaceReviewUiState.withoutFirstPage(): PlaceReviewUiState =
 
 /** 첫 쪽을 처음부터 받기 시작 (화면을 열 때, [다시 시도]). 화면은 가운데 동그라미만 보임 */
 internal fun PlaceReviewUiState.loadingFirstPage(): PlaceReviewUiState =
-    withoutFirstPage().copy(list = Paged(loading = true), gone = false)
+    withoutFirstPage().copy(list = Paged(loading = true), gone = false, refreshing = false)
 
 /**
  * 보이는 목록을 둔 채 첫 쪽부터 다시 받기 시작 (쓰기·고치기·지우기 뒤, 목록이 어긋났을 때).
- * loading이라서 그동안 다음 쪽 받기(startLoadingMore)는 나가지 않음
+ * loading이라서 그동안 다음 쪽 받기(startLoadingMore)는 나가지 않고, refreshing이라서 쓰기(startWrite)도 시작하지 않음
  */
 internal fun PlaceReviewUiState.refreshingFirstPage(): PlaceReviewUiState =
-    copy(list = list.copy(loading = true, error = null), gone = false)
+    copy(list = list.copy(loading = true, error = null), gone = false, refreshing = true)
 
 /**
  * 첫 쪽을 받음: 목록과 집계, 쓸 수 있는 방문을 통째로 바꿈.
@@ -96,6 +99,7 @@ internal fun PlaceReviewUiState.withFirstPage(page: PlaceReviewPage): PlaceRevie
     val base = copy(
         list = Paged(items = page.items.distinctBy { it.reviewId }, nextCursor = page.nextCursor, hasNext = page.hasNext, loaded = true),
         gone = false,
+        refreshing = false,
         canWrite = page.canWrite,
         writableVisits = page.writableVisits,
         totalCount = page.totalCount,
@@ -116,6 +120,7 @@ internal fun PlaceReviewUiState.withFirstPageError(e: Throwable): PlaceReviewUiS
     withoutFirstPage().copy(
         list = Paged(error = reviewErrorMessage(e)),
         gone = (e as? ApiException)?.code == ReviewCodes.PLACE_NOT_FOUND,
+        refreshing = false,
     )
 
 /**
@@ -148,9 +153,12 @@ internal fun PlaceReviewUiState.withMorePageError(e: Throwable): PlaceReviewUiSt
 private val PlaceReviewUiState.overlayOpen: Boolean
     get() = picker != null || editor != null || report != null || delete != null
 
-/** [한줄평 쓰기]: 쓸 수 있는 방문이 1개면 바로 쓰기 시트, 2개 이상이면 방문 고르기 시트(가장 최근 방문을 골라 둠) */
+/**
+ * [한줄평 쓰기]: 쓸 수 있는 방문이 1개면 바로 쓰기 시트, 2개 이상이면 방문 고르기 시트(가장 최근 방문을 골라 둠).
+ * 첫 쪽을 다시 받는 중(refreshing)에는 시작하지 않음: 배너의 방문이 옛 값이라 방금 쓴 방문으로 또 쓰게 되고 서버가 REVIEW409로 거절함
+ */
 internal fun PlaceReviewUiState.startWrite(): PlaceReviewUiState {
-    if (overlayOpen) return this
+    if (overlayOpen || refreshing) return this
     return when (val start = writeStartOf(writableVisits)) {
         WriteStart.Unavailable -> this
         is WriteStart.Direct -> copy(editor = editorForWrite(start.visit))

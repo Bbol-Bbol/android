@@ -452,6 +452,7 @@ private sealed interface PhotoState {
  * 주소(url)로 사진을 받아서 그림. 받는 중이면 동그라미, 실패하면 "사진을 못 불러왔어요".
  * 같은 사진은 PhotoLoader가 메모리에 보관해서 스크롤로 다시 보여도 새로 받지 않음.
  * maxSide: 사진의 긴 변을 이 px 정도까지 줄여서 읽음 (썸네일은 작게, 크게 보기는 크게)
+ * contentDescription: 화면 낭독이 읽는 사진 이름. 따로 주지 않으면 "인증 사진" (한줄평 목록은 "한줄평 사진"을 넘김)
  * internal: 하루 바텀시트·활동 일지 한 줄(MyPageDayActivitySheet.kt의 DayActivityRow)이 같은 썸네일을 써서 private 대신 internal
  */
 @Composable
@@ -461,6 +462,7 @@ internal fun RemotePhoto(
     maxSide: Int,
     modifier: Modifier = Modifier,
     failColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    contentDescription: String = "인증 사진",
 ) {
     // url이나 maxSide가 바뀌면 다시 받음. 카드가 화면 밖으로 나가면 받던 것도 자동 취소됨
     val state by produceState<PhotoState>(PhotoState.Loading, url, maxSide) {
@@ -475,7 +477,7 @@ internal fun RemotePhoto(
 
             is PhotoState.Loaded -> Image(
                 bitmap = s.bitmap.asImageBitmap(),
-                contentDescription = "인증 사진",
+                contentDescription = contentDescription,
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),
             )

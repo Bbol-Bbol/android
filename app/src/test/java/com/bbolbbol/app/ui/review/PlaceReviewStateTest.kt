@@ -172,6 +172,40 @@ class PlaceReviewStateTest {
     }
 
     @Test
+    fun writingCannotStartFromTheStaleBannerWhileTheListIsRefreshing() {
+        // 가장 최근 방문에 쓰고 난 직후: 첫 쪽을 다시 받는 동안 "안 쓴 방문"은 옛 값이라 방금 쓴 방문이 남아 있음
+        val sending = loaded.startWrite().writeForPickedVisit().editContent("좋아요").beginSubmit().state
+        val refreshing = sending.afterSubmitSuccess().state.refreshingFirstPage()
+        assertTrue(refreshing.refreshing)
+        assertEquals(listOf(latestVisit, olderVisit), refreshing.writableVisits)
+        assertTrue(refreshing.showWriteBanner) // 배너는 그대로 보이고(깜빡이지 않게) 화면이 버튼만 끔
+        // 그동안 [한줄평 쓰기]를 눌러도 방문 고르기·쓰기 시트가 열리지 않음 (열리면 방금 쓴 방문으로 또 쓰게 됨)
+        val pressed = refreshing.startWrite()
+        assertNull(pressed.picker)
+        assertNull(pressed.editor)
+
+        // 새 첫 쪽이 오면 받아 온 방문으로 쓸 수 있음 (남은 방문이 1개라 바로 쓰기 시트)
+        val fresh = refreshing.withFirstPage(
+            reviewPage(items = listOf(reviewItem(60, isMine = true, visitedAt = latestVisit.visitedAt), others), writableVisits = listOf(olderVisit)),
+        )
+        assertFalse(fresh.refreshing)
+        assertEquals(EditorTarget.Write(33, olderVisit.visitedAt), fresh.startWrite().editor!!.target)
+    }
+
+    @Test
+    fun onlyAReloadOfTheFirstPageCountsAsRefreshing() {
+        assertFalse(PlaceReviewUiState().refreshing) // 처음 받는 중
+        assertFalse(loaded.refreshing)
+        // 다음 쪽을 받는 중: 배너의 방문은 그대로 맞아서 쓸 수 있음
+        val loadingMore = loaded.startLoadingMore()!!
+        assertFalse(loadingMore.refreshing)
+        assertNotNull(loadingMore.startWrite().picker)
+        // 다시 받다가 실패했거나, [다시 시도]로 처음부터 받으면 끝남
+        assertFalse(loaded.refreshingFirstPage().withFirstPageError(ApiException("NETWORK", "인터넷 연결을 확인해 주세요.")).refreshing)
+        assertFalse(loaded.refreshingFirstPage().loadingFirstPage().refreshing)
+    }
+
+    @Test
     fun aFailedRefreshDropsTheStaleListAndOffersRetry() {
         val failed = loaded.refreshingFirstPage().withFirstPageError(ApiException("NETWORK", "인터넷 연결을 확인해 주세요."))
         assertEquals("인터넷 연결을 확인해 주세요.", failed.list.firstPageError)
@@ -391,10 +425,11 @@ class PlaceReviewStateTest {
         val gone = sending.afterSubmitFailure(apiFailure(ReviewCodes.NOT_FOUND, "존재하지 않는 한줄평입니다."))
         assertTrue(gone.reload)
         assertNull(gone.state.editor)
-        assertEquals("존재하지 않는 한줄평입니다.", gone.state.notice)
+        assertEquals("이미 지워졌거나 볼 수 없는 한줄평이에요", gone.state.notice) // 서버 문구(합니다체)가 아니라 앱 문구
         val notMine = sending.afterSubmitFailure(apiFailure(ReviewCodes.NOT_MINE, "내 한줄평만 고치거나 지울 수 있습니다."))
         assertTrue(notMine.reload)
         assertNull(notMine.state.editor)
+        assertEquals("내 한줄평만 고치거나 지울 수 있어요", notMine.state.notice)
     }
 
     // ---------------- 지우기 ----------------
@@ -431,7 +466,7 @@ class PlaceReviewStateTest {
         val gone = sending.afterDeleteFailure(apiFailure(ReviewCodes.NOT_FOUND, "존재하지 않는 한줄평입니다."))
         assertTrue(gone.reload)
         assertNull(gone.state.delete)
-        assertEquals("존재하지 않는 한줄평입니다.", gone.state.notice)
+        assertEquals("이미 지워졌거나 볼 수 없는 한줄평이에요", gone.state.notice)
         assertTrue(sending.afterDeleteFailure(apiFailure(ReviewCodes.NOT_MINE)).reload)
         // 인터넷 끊김: 창을 둔 채 이유를 적고 다시 누를 수 있음
         val offline = sending.afterDeleteFailure(ApiException("NETWORK", "인터넷 연결을 확인해 주세요."))
@@ -480,7 +515,7 @@ class PlaceReviewStateTest {
         val hidden = sending.afterReportFailure(apiFailure(ReviewCodes.REPORT_TARGET_GONE, "존재하지 않거나 숨겨진 한줄평입니다."))
         assertTrue(hidden.reload)
         assertNull(hidden.state.report)
-        assertEquals("존재하지 않거나 숨겨진 한줄평입니다.", hidden.state.notice)
+        assertEquals("이미 지워졌거나 볼 수 없는 한줄평이에요", hidden.state.notice)
         // 내 한줄평: 닫고 알리기만
         val self = sending.afterReportFailure(apiFailure(ReviewCodes.SELF_REPORT, "내 한줄평은 신고할 수 없습니다."))
         assertFalse(self.reload)
