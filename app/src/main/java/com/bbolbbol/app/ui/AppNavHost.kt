@@ -42,6 +42,7 @@ import com.bbolbbol.app.ui.mypage.SettingScreen
 import com.bbolbbol.app.ui.mypage.PointHistoryScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
 import com.bbolbbol.app.ui.ranking.RankingScreen
+import com.bbolbbol.app.ui.review.PlaceReviewRoute
 import com.bbolbbol.app.ui.review.reviewGraph
 import com.bbolbbol.app.ui.theme.BbolSky
 import com.bbolbbol.app.ui.userquest.UserQuestDetailRoute
@@ -221,8 +222,17 @@ fun AppNavHost() {
             composable<Route.PointHistory> {
                 PointHistoryScreen(onBack = { nav.popBackStack() })
             }
-            composable<Route.ActivityLog> {
-                ActivityLogScreen(onBack = { nav.popBackStack() })
+            composable<Route.ActivityLog> { entry ->
+                ActivityLogScreen(
+                    onBack = { nav.popBackStack() },
+                    // [임시] 활동 일지 줄의 [한줄평] → 그 장소의 한줄평 화면 (그 방문의 쓰기 시트를 바로 엶).
+                    // 지도 의뢰서에 한줄평 띠가 붙으면(18-2) 뺌. 이 화면이 맨 위일 때만 열어서 연타해도 한 번만 열림
+                    onOpenReview = { placeId, placeName, completionId ->
+                        if (nav.currentBackStackEntry?.id == entry.id) {
+                            nav.navigate(PlaceReviewRoute(placeId, placeName, writeCompletionId = completionId))
+                        }
+                    },
+                )
             }
         }
     }
