@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.map
 
 import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.CompletionResponse
+import com.bbolbbol.app.data.OnboardingInfo
 import com.bbolbbol.app.data.PlaceReviewItem
 import com.bbolbbol.app.data.PlaceReviewPage
 import com.bbolbbol.app.data.PlaceReviewRequest
@@ -13,10 +14,14 @@ import com.bbolbbol.app.data.reviewCall
 import com.bbolbbol.app.data.reviewCallIgnoringData
 import com.bbolbbol.app.ui.review.EditorTarget
 import com.bbolbbol.app.ui.review.ReviewEditorState
+import com.bbolbbol.app.ui.review.ShareProfileRow
 import com.bbolbbol.app.ui.review.beginSubmit
+import com.bbolbbol.app.ui.review.fetchShareInfo
 import com.bbolbbol.app.ui.review.reviewErrorMessage
+import com.bbolbbol.app.ui.review.shareProfileRow
 import com.bbolbbol.app.ui.review.toggledTag
 import com.bbolbbol.app.ui.review.withContent
+import com.bbolbbol.app.ui.review.withShareProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +61,10 @@ private const val REVIEW_STRIP_CHIPS = 2
  *   writtenFor    = 이 시트에서 한줄평을 남긴 방문(completionId). 다시 받는 동안에도 [한줄평 남기기]가 도로 나오지 않게 함
  *   editor        = [한줄평 남기기]로 연 쓰기 시트 (ui/review/ReviewEditorSheet.kt). null이면 닫힘
  *   tagList       = 쓰기 시트의 키워드 목록과 한도 (GET review-tags). 장소와 상관없어서 한 번 받으면 시트를 닫아도 그대로 둠
+ *   shareSupported = 서버가 쓴 사람 정보 공개를 앎 (가장 최근에 받은 띠 응답에 similarItems 칸이 있었음).
+ *                    모르는 옛 서버면 쓰기 시트의 "내 정보도 함께 보이기" 줄을 숨김. 장소와 상관없어서 시트를 닫아도 그대로 둠
+ *   categoryNames, myProfile = 그 줄의 미리보기 재료: 카테고리 코드 → 이름, 내 온보딩 값 (아직 못 받았거나 받지 못했으면 null).
+ *                    쓰기 시트가 열릴 때마다 받음. 장소와 상관없어서 키워드 목록처럼 시트를 닫아도 그대로 둠
  */
 data class QuestReviewUi(
     val placeId: Long? = null,
@@ -67,12 +76,24 @@ data class QuestReviewUi(
     val tagList: ReviewTagListResponse? = null,
     val tagListLoading: Boolean = false,
     val tagListError: String? = null,
+    val shareSupported: Boolean = false,
+    val categoryNames: Map<String, String> = emptyMap(),
+    val myProfile: OnboardingInfo? = null,
 )
 
 // ---------------- 띠 받기 ----------------
 
-/** 장소 시트를 닫거나 다른 장소를 열 때: 띠와 쓰기 시트를 비움. 받아 둔(받는 중인) 키워드 목록만 남김 */
-internal fun QuestReviewUi.cleared(): QuestReviewUi = QuestReviewUi(tagList = tagList, tagListLoading = tagListLoading)
+/**
+ * 장소 시트를 닫거나 다른 장소를 열 때: 띠와 쓰기 시트를 비움.
+ * 장소와 상관없는 것만 남김: 받아 둔(받는 중인) 키워드 목록, 서버가 쓴 사람 정보 공개를 아는지, 내 정보 미리보기 재료
+ */
+internal fun QuestReviewUi.cleared(): QuestReviewUi = QuestReviewUi(
+    tagList = tagList,
+    tagListLoading = tagListLoading,
+    shareSupported = shareSupported,
+    categoryNames = categoryNames,
+    myProfile = myProfile,
+)
 
 /** 장소를 열어 그 장소의 띠를 처음 받기 시작함. 띠는 "한줄평을 불러오는 중…" */
 internal fun QuestReviewUi.loadingFor(placeId: Long): QuestReviewUi = cleared().copy(placeId = placeId)
@@ -84,9 +105,12 @@ internal fun QuestReviewUi.loadingFor(placeId: Long): QuestReviewUi = cleared().
 internal fun QuestReviewUi.reloadingFor(placeId: Long): QuestReviewUi =
     if (this.placeId != placeId) this else copy(failed = false, writableKnown = false)
 
-/** 띠 응답을 받음. 그 사이 시트를 닫았거나 다른 장소를 열었으면(placeId가 다름) 버림 */
+/**
+ * 띠 응답을 받음. 그 사이 시트를 닫았거나 다른 장소를 열었으면(placeId가 다름) 버림.
+ * 응답에 similarItems 칸이 있으면(비어 있어도) 쓴 사람 정보 공개를 아는 서버 → 쓰기 시트에 체크 줄을 보임. 그 칸의 한줄평은 띠에 쓰지 않음
+ */
 internal fun QuestReviewUi.withPage(placeId: Long, page: PlaceReviewPage): QuestReviewUi =
-    if (this.placeId != placeId) this else copy(page = page, failed = false, writableKnown = true)
+    if (this.placeId != placeId) this else copy(page = page, failed = false, writableKnown = true, shareSupported = page.similarItems != null)
 
 /** 띠를 못 받음. 보이던 띠가 있으면(다시 받다가 실패) 그대로 두고, "한줄평을 안 쓴 방문"은 계속 모르는 채로 둠 */
 internal fun QuestReviewUi.withLoadFailure(placeId: Long): QuestReviewUi =
@@ -245,6 +269,20 @@ internal fun QuestReviewUi.toggleTag(code: String): QuestReviewUi {
     return copy(editor = editor?.toggledTag(code, limits.maxTags))
 }
 
+/** 쓰기 시트의 "내 정보도 함께 보이기" 체크를 켜거나 끔 */
+internal fun QuestReviewUi.editShareProfile(checked: Boolean): QuestReviewUi = copy(editor = editor?.withShareProfile(checked))
+
+/**
+ * 쓰기 시트의 "내 정보도 함께 보이기" 줄을 보일지와 미리보기 글 (ui/review/ReviewLogic.kt의 shareProfileRow).
+ * 서버가 그 기능을 아는지는 띠 응답으로 정함 (shareSupported)
+ */
+internal val QuestReviewUi.shareRow: ShareProfileRow
+    get() = shareProfileRow(shareSupported, myProfile, categoryNames)
+
+/** 미리보기 재료(내 온보딩 값, 카테고리 이름)를 받음. 받지 못한 쪽(null)은 지금 값을 그대로 둠 */
+internal fun QuestReviewUi.withShareInfo(mine: OnboardingInfo?, categoryNames: Map<String, String>?): QuestReviewUi =
+    copy(myProfile = mine ?: myProfile, categoryNames = categoryNames ?: this.categoryNames)
+
 /** 쓰기 시트를 닫음. 보내는 중에는 닫지 않음 */
 internal fun QuestReviewUi.closeEditor(): QuestReviewUi = if (editor?.sending == true) this else copy(editor = null)
 
@@ -302,6 +340,9 @@ internal class QuestReviewController(
     // 띠 요청은 한 번에 하나만 (장소 상세의 detailJob과 같은 방식). 다른 장소를 열거나 다시 받을 때 앞 요청을 취소함
     private var stripJob: Job? = null
 
+    // 쓰기 시트의 미리보기 재료 요청. 받는 중이면 또 보내지 않으려고 들고 있음
+    private var shareInfoJob: Job? = null
+
     private inline fun updateReview(change: (QuestReviewUi) -> QuestReviewUi) = ui.update { it.copy(review = change(it.review)) }
 
     /** 장소 시트를 열 때 부름 (MapViewModel.selectPlace, openPlace). 장소 상세와 따로 받아서 상세 표시를 기다리게 하지 않음 */
@@ -345,6 +386,7 @@ internal class QuestReviewController(
 
     fun editContent(text: String) = updateReview { it.editContent(text) }
     fun toggleTag(code: String) = updateReview { it.toggleTag(code) }
+    fun setShareProfile(checked: Boolean) = updateReview { it.editShareProfile(checked) }
     fun closeEditor() = updateReview { it.closeEditor() }
 
     /**
@@ -359,6 +401,19 @@ internal class QuestReviewController(
             reviewCall { ReviewNetwork.api.tags() }
                 .onSuccess { list -> updateReview { it.copy(tagList = list, tagListLoading = false) } }
                 .onFailure { e -> updateReview { it.copy(tagListLoading = false, tagListError = reviewErrorMessage(e)) } }
+        }
+    }
+
+    /**
+     * 쓰기 시트의 "내 정보도 함께 보이기" 미리보기 재료(내 온보딩 값, 카테고리 이름)를 받음 (한줄평 화면과 같은 방식).
+     * 쓰기 시트가 열릴 때마다 부름: 그 사이 개인정보 관리에서 온보딩을 고쳤으면 미리보기도 새 값이어야 함.
+     * 받는 중이면 또 받지 않고, 카테고리 이름은 받아 둔 것이 있으면 다시 받지 않음. 못 받은 것은 지금 값을 그대로 둠
+     */
+    fun loadShareInfo() {
+        if (shareInfoJob?.isActive == true) return
+        shareInfoJob = scope.launch {
+            val info = fetchShareInfo(withCategoryNames = ui.value.review.categoryNames.isEmpty())
+            updateReview { it.withShareInfo(info.mine, info.categoryNames) }
         }
     }
 

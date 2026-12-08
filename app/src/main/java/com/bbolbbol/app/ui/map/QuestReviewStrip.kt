@@ -158,10 +158,13 @@ internal fun QuestReviewEditor(review: QuestReviewUi, actions: QuestReviewContro
         editor = editor,
         tagList = review.tagList,
         tagListError = review.tagListError,
+        shareRow = review.shareRow, // "내 정보도 함께 보이기" 줄. 서버가 아는 기능인지는 띠 응답으로 정함
         today = today,
         onLoadTags = actions::loadTags,
+        onLoadShareInfo = actions::loadShareInfo,
         onToggleTag = actions::toggleTag,
         onContentChange = actions::editContent,
+        onShareProfileChange = actions::setShareProfile,
         onSubmit = actions::submit,
         onDismiss = actions::closeEditor,
     )

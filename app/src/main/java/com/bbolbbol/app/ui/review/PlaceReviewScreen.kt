@@ -74,6 +74,7 @@ import com.bbolbbol.app.ui.mypage.SubPageLayout
 import com.bbolbbol.app.ui.mypage.expandTouchArea
 import com.bbolbbol.app.ui.mypage.firstPageError
 import com.bbolbbol.app.ui.theme.QuestGoalDash
+import com.bbolbbol.app.ui.theme.QuestRewardBg
 import com.bbolbbol.app.ui.theme.QuestRewardInk
 import com.bbolbbol.app.ui.theme.QuestRewardPink
 import com.bbolbbol.app.ui.theme.QuestRod
@@ -92,10 +93,13 @@ import java.time.LocalDate
 //   ← {장소 이름} 한줄평
 //   한줄평 12                      장소 전체의 한줄평 수 (숨긴 것 제외)
 //   키워드 집계 카드               많이 고른 키워드 3개의 막대와 개수. 한줄평이 없으면 숨김
+//   나와 취향이 비슷한 사람         자기 정보를 공개한 사람 중 나와 관심사가 겹치는 사람의 한줄평 3개까지 (연보라 카드). 없으면 숨김.
+//                                  같은 한줄평이 아래 목록에도 그대로 나옴
 //   안 쓴 방문 배너                "한줄평을 안 쓴 방문이 2번 있어요" [한줄평 쓰기]. 쓸 수 있는 방문이 있을 때만
 //   한줄평 목록                    최신순. 끝에 닿으면 다음 쪽을 받음
 //     남의 한줄평: 프로필, 닉네임, "12월 6일 방문", 내용, 사진, 키워드 칩, ⋮ → [신고하기]
 //     내 한줄평  : 연보라 테두리와 "내 한줄평" 뱃지, [수정] [삭제]. 숨겨졌으면 "신고가 쌓여 다른 사람에게는 보이지 않아요"
+//     쓴 사람이 자기 정보를 공개한 한줄평은 날짜 앞에 "20대 · 남성 · 카페 · "가 붙음 (나와 겹치는 관심사는 보라색)
 //
 // 시트와 창 (같은 폴더의 파일):
 //   ReviewVisitPickerSheet.kt  방문 고르기 (쓸 수 있는 방문이 2개 이상일 때만)
@@ -103,6 +107,7 @@ import java.time.LocalDate
 //   ReviewDialogs.kt           신고 사유 고르기, 삭제 확인
 //
 // 쓰는 API (ReviewApi.kt): 장소 한줄평, 키워드 목록, 쓰기, 고치기, 지우기, 신고
+// 그 밖에 팀 API 둘: 카테고리 이름(쓴 사람의 관심사 글자), 내 온보딩 값(쓰기 시트의 "내 정보도 함께 보이기" 미리보기)
 // 상태를 바꾸는 규칙은 PlaceReviewState.kt, 문구는 ReviewLogic.kt (둘 다 화면 없이 테스트함)
 // =====================================================================================
 
@@ -127,9 +132,11 @@ internal class PlaceReviewViewModel(private val savedStateHandle: SavedStateHand
     // 목록 요청(첫 쪽, 다음 쪽)은 한 번에 하나만. 첫 쪽을 다시 받을 때 늦게 온 옛 쪽이 새 목록에 붙지 않게 취소하려고 들고 있음
     private var listJob: Job? = null
     private var noticeJob: Job? = null
+    private var shareInfoJob: Job? = null
 
     init {
         loadTags()
+        loadShareInfo()
         loadFirstPage(silent = false)
     }
 
@@ -179,6 +186,19 @@ internal class PlaceReviewViewModel(private val savedStateHandle: SavedStateHand
         }
     }
 
+    /**
+     * 쓴 사람 정보에 쓰는 값을 받음: 카테고리 이름(목록의 관심사 글자)과 내 온보딩 값(쓰기 시트의 미리보기).
+     * 화면을 열 때와 쓰기 시트가 열릴 때마다 부름 (그 사이 개인정보 관리에서 온보딩을 고쳤으면 미리보기도 새 값이어야 함).
+     * 받는 중이면 또 받지 않고, 카테고리 이름은 받아 둔 것이 있으면 다시 받지 않음. 못 받은 것은 지금 값을 그대로 둠
+     */
+    fun loadShareInfo() {
+        if (shareInfoJob?.isActive == true) return
+        shareInfoJob = viewModelScope.launch {
+            val info = fetchShareInfo(withCategoryNames = _ui.value.categoryNames.isEmpty())
+            _ui.update { it.withShareInfo(info.mine, info.categoryNames) }
+        }
+    }
+
     // ---- 쓰기, 고치기
 
     fun startWrite() = _ui.update { it.startWrite() }
@@ -188,6 +208,7 @@ internal class PlaceReviewViewModel(private val savedStateHandle: SavedStateHand
     fun startEdit(item: PlaceReviewItem) = _ui.update { it.startEdit(item) }
     fun editContent(text: String) = _ui.update { it.editContent(text) }
     fun toggleTag(code: String) = _ui.update { it.toggleTag(code) }
+    fun setShareProfile(checked: Boolean) = _ui.update { it.editShareProfile(checked) }
     fun closeEditor() = _ui.update { it.closeEditor() }
 
     /**
@@ -314,10 +335,13 @@ internal fun PlaceReviewScreen(onBack: () -> Unit, vm: PlaceReviewViewModel = vi
             editor = editor,
             tagList = ui.tagList,
             tagListError = ui.tagListError,
+            shareRow = ui.shareRow,
             today = today,
             onLoadTags = vm::loadTags,
+            onLoadShareInfo = vm::loadShareInfo,
             onToggleTag = vm::toggleTag,
             onContentChange = vm::editContent,
+            onShareProfileChange = vm::setShareProfile,
             onSubmit = vm::submit,
             onDismiss = vm::closeEditor,
         )
@@ -377,6 +401,22 @@ private fun ReviewList(
     ) {
         if (ui.totalCount > 0) item(key = "count") { ReviewCountLine(ui.totalCount) }
         if (ui.showTagCard) item(key = "tags") { TagCountCard(tagBars(ui.tagCounts)) }
+        // 나와 취향이 비슷한 사람: 첫 쪽이 준 3개까지. 다음 쪽을 받아도 바뀌지 않음.
+        // 같은 한줄평이 아래 목록에도 있어서 key를 따로 만듦 (similarRowKey. 같은 key가 둘이면 LazyColumn이 예외를 던짐)
+        if (ui.showSimilar) {
+            item(key = SIMILAR_TITLE_KEY) { SimilarTitle() }
+            items(ui.similarItems, key = { similarRowKey(it.reviewId) }) { item ->
+                ReviewCard(
+                    item = item,
+                    today = today,
+                    categoryNames = ui.categoryNames,
+                    similar = true,
+                    onEdit = { onEdit(item) },
+                    onDelete = { onDelete(item) },
+                    onReport = { onReport(item) },
+                )
+            }
+        }
         if (ui.showWriteBanner) {
             item(key = "banner") {
                 WriteBanner(
@@ -388,8 +428,16 @@ private fun ReviewList(
             }
         }
         // key = 한줄평 id (다음 쪽이 오거나 목록을 다시 받아도 같은 줄로 알아봄)
-        items(ui.list.items, key = { it.reviewId }) { item ->
-            ReviewCard(item, today, onEdit = { onEdit(item) }, onDelete = { onDelete(item) }, onReport = { onReport(item) })
+        items(ui.list.items, key = { reviewRowKey(it.reviewId) }) { item ->
+            ReviewCard(
+                item = item,
+                today = today,
+                categoryNames = ui.categoryNames,
+                similar = false,
+                onEdit = { onEdit(item) },
+                onDelete = { onDelete(item) },
+                onReport = { onReport(item) },
+            )
         }
         reviewListFooter(ui.list, onLoadMore)
     }
@@ -427,6 +475,19 @@ private fun ReviewCountLine(totalCount: Long) {
         },
         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         modifier = Modifier.padding(start = 4.dp),
+    )
+}
+
+/**
+ * "나와 취향이 비슷한 사람" 칸의 제목. 바로 아래에 그 사람들의 한줄평이 연보라 카드로 이어짐 (ReviewCard의 similar).
+ * "한줄평 12" 줄과 같은 왼쪽 선에 맞춤
+ */
+@Composable
+private fun SimilarTitle() {
+    Text(
+        "나와 취향이 비슷한 사람",
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
     )
 }
 
@@ -519,16 +580,32 @@ private val ACTION_TOUCH_V = 14.dp
  * 한줄평 카드 하나.
  *   남의 한줄평: 흰 카드, 오른쪽 위 ⋮ → [신고하기]
  *   내 한줄평  : 연보라 테두리(QuestRod) + "내 한줄평" 뱃지, 오른쪽 위 [수정] [삭제]. 숨겨졌으면 안내 칸
+ *   similar    : "나와 취향이 비슷한 사람" 칸의 카드 → 연보라 바탕(QuestRewardBg)으로 아래 목록의 흰 카드와 구분.
+ *                연보라가 화면 바탕(연하늘)과 밝기가 거의 같아 카드 끝이 안 보이므로 키워드 칩과 같은 옅은 선(outlineVariant)을 두름.
+ *                진한 연보라 테두리(QuestRod)는 "내 한줄평" 표시라서 여기에는 쓰지 않음
  * 내용이 없으면(키워드만 고름) 내용 줄을, 키워드가 없으면 칩 줄을 안 그림. 사진이 있으면 내용 오른쪽에 썸네일
+ *   categoryNames = 카테고리 코드 → 이름. 쓴 사람의 관심사 글자에 씀
  */
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
-private fun ReviewCard(item: PlaceReviewItem, today: LocalDate, onEdit: () -> Unit, onDelete: () -> Unit, onReport: () -> Unit) {
+private fun ReviewCard(
+    item: PlaceReviewItem,
+    today: LocalDate,
+    categoryNames: Map<String, String>,
+    similar: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onReport: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = colors.surface,
-        border = if (item.isMine) BorderStroke(1.5.dp, QuestRod) else null,
+        color = if (similar) QuestRewardBg else colors.surface,
+        border = when {
+            item.isMine -> BorderStroke(1.5.dp, QuestRod)
+            similar -> BorderStroke(1.dp, colors.outlineVariant)
+            else -> null
+        },
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -546,7 +623,7 @@ private fun ReviewCard(item: PlaceReviewItem, today: LocalDate, onEdit: () -> Un
                         )
                         if (item.isMine) MineBadge()
                     }
-                    Text(visitDayLine(item.visitedAt, today), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    ReviewInfoLine(item, categoryNames, today)
                 }
                 if (item.isMine) {
                     Row(Modifier.padding(start = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -588,6 +665,28 @@ private fun ReviewCard(item: PlaceReviewItem, today: LocalDate, onEdit: () -> Un
             }
         }
     }
+}
+
+/**
+ * 닉네임 아래 작은 글: "20대 · 남성 · 카페 · 12월 9일 방문" (ReviewLogic.kt의 reviewInfoLine).
+ * 앞쪽의 쓴 사람 정보는 쓴 사람이 자기 정보를 공개한 한줄평에만 붙고, 아니면 방문 날짜만.
+ * 관심사가 나와 겹치는 것이면 그 글자만 보라색(primary). 길면 다음 줄로 넘어감
+ */
+@Composable
+private fun ReviewInfoLine(item: PlaceReviewItem, categoryNames: Map<String, String>, today: LocalDate) {
+    val colors = MaterialTheme.colorScheme
+    val accent = SpanStyle(color = colors.primary)
+    val pieces = reviewInfoLine(item, categoryNames, today)
+    Text(
+        buildAnnotatedString {
+            pieces.forEachIndexed { i, piece ->
+                if (i > 0) append(REVIEW_INFO_SEPARATOR)
+                if (piece.accent) withStyle(accent) { append(piece.text) } else append(piece.text)
+            }
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.onSurfaceVariant,
+    )
 }
 
 /** "내 한줄평" 알약 뱃지 (연보라 primaryContainer) */
