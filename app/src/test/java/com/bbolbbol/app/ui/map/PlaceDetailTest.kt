@@ -56,6 +56,30 @@ class PlaceDetailTest {
     }
 
     @Test
+    fun questIsDroppedOnlyWhenTheServerSaysItsPlaceIsGone() {
+        val accepted = listOf(1L, 4001L)
+        // 진행 중인 퀘스트의 장소가 없는 장소(PLACE404: 행사 기간이 끝났거나 내려감)로 오면 진행 중에서 뺌
+        assertTrue(questPlaceGone(ApiException("PLACE404", "장소를 찾을 수 없습니다."), 4001, accepted))
+        // 진행 중이 아닌 장소면 뺄 것이 없음
+        assertFalse(questPlaceGone(ApiException("PLACE404", "장소를 찾을 수 없습니다."), 77, accepted))
+        assertFalse(questPlaceGone(ApiException("PLACE404", "장소를 찾을 수 없습니다."), 4001, emptyList()))
+        // 인터넷 끊김, 서버 오류, 로그인 만료, 코드 없는 404 등 그 밖의 실패로는 절대 빼지 않음
+        listOf(
+            ApiException("NETWORK", "인터넷 연결을 확인해 주세요."),
+            ApiException("COMMON500", "잠시 후 다시 시도해 주세요."),
+            ApiException("HTTP500", "잠시 후 다시 시도해 주세요."),
+            ApiException("HTTP502", "잠시 후 다시 시도해 주세요."),
+            ApiException("HTTP404", "잠시 후 다시 시도해 주세요."),
+            ApiException("COMMON404", "요청한 주소를 찾을 수 없습니다."),
+            ApiException("AUTH401", "로그인이 만료되었습니다."),
+            ApiException("place404", "소문자 코드"),
+            Exception("PLACE404"),
+            null,
+        ).forEach { e -> assertFalse(e.toString(), questPlaceGone(e, 4001, accepted)) }
+        assertEquals("기간이 끝났거나 없어진 장소라 진행 중에서 뺐어요.", QUEST_GONE_MESSAGE)
+    }
+
+    @Test
     fun photoIsShrunkUntilLongSideFitsIn1920() {
         assertEquals(1, sampleSizeFor(1920)) // 그대로
         assertEquals(2, sampleSizeFor(1921))
