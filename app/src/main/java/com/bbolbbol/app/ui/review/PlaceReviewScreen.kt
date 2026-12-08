@@ -145,8 +145,11 @@ internal class PlaceReviewViewModel(private val savedStateHandle: SavedStateHand
         listJob = viewModelScope.launch {
             reviewCall { ReviewNetwork.api.list(route.placeId) }
                 .onSuccess { page ->
+                    val noticeBefore = _ui.value.notice
                     _ui.update { it.withFirstPage(page) }
                     savedStateHandle[KEY_WRITE_REQUEST_USED] = true // 쓰기로 바로 열기는 여기서 한 번 쓰였음
+                    // 첫 쪽이 안내를 띄웠으면(쓰기로 바로 열려던 방문에 이미 한줄평이 있음) 잠깐 뒤에 지움
+                    if (_ui.value.notice != noticeBefore) clearNoticeLater()
                 }
                 .onFailure { e -> _ui.update { it.withFirstPageError(e) } }
         }
@@ -245,15 +248,18 @@ internal class PlaceReviewViewModel(private val savedStateHandle: SavedStateHand
     /** 동작이 끝난 상태를 반영하고, 안내가 있으면 잠깐 띄우고, 목록이 바뀌었으면 첫 쪽부터 다시 받음 */
     private fun finish(outcome: Outcome) {
         _ui.value = outcome.state
-        val shown = outcome.state.notice
-        if (shown != null) {
-            noticeJob?.cancel()
-            noticeJob = viewModelScope.launch {
-                delay(NOTICE_MS)
-                _ui.update { if (it.notice == shown) it.copy(notice = null) else it }
-            }
-        }
+        clearNoticeLater()
         if (outcome.reload) loadFirstPage(silent = true)
+    }
+
+    /** 지금 떠 있는 안내를 잠깐 뒤에 지움. 그 사이 다른 안내로 바뀌었으면 그대로 둠 (새 안내가 자기 시간을 다시 잼) */
+    private fun clearNoticeLater() {
+        val shown = _ui.value.notice ?: return
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch {
+            delay(NOTICE_MS)
+            _ui.update { if (it.notice == shown) it.copy(notice = null) else it }
+        }
     }
 }
 

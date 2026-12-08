@@ -227,6 +227,7 @@ class PlaceReviewStateTest {
         assertEquals(ReviewDraft(), opened.editor!!.draft)
         assertNull(opened.picker) // 방문이 2개여도 고르기 시트 없이 그 방문으로 바로
         assertNull(opened.pendingWriteCompletionId) // 한 번 쓰고 비움
+        assertNull(opened.notice) // 쓸 수 있는 방문이라 안내는 없음
 
         // 시트를 닫은 뒤 목록을 다시 받아도(쓰기·지우기 뒤, 다시 시도) 또 열리지 않음
         val closed = opened.closeEditor()
@@ -235,16 +236,23 @@ class PlaceReviewStateTest {
     }
 
     @Test
-    fun aRequestedVisitThatIsNotWritableIsIgnored() {
-        // 이미 한줄평을 쓴 방문이거나 이 장소의 내 방문이 아님: 받아 온 writableVisits에 없으면 시트를 열지 않음
-        val ignored = PlaceReviewUiState(pendingWriteCompletionId = 999).withFirstPage(firstPage)
-        assertNull(ignored.editor)
-        assertNull(ignored.picker)
-        assertNull(ignored.pendingWriteCompletionId) // 그래도 한 번 본 것이라 비움
-        // 쓸 수 있는 방문이 하나도 없는 장소
+    fun aRequestedVisitThatIsAlreadyWrittenOpensNoSheetAndSaysWhyOnce() {
+        // 이미 한줄평을 쓴 방문(활동 일지의 [한줄평]은 쓴 방문에서도 눌림): 받아 온 writableVisits에 없으면 시트를 열지 않고 이유를 알림
+        val written = PlaceReviewUiState(pendingWriteCompletionId = 999).withFirstPage(firstPage)
+        assertNull(written.editor)
+        assertNull(written.picker)
+        assertNull(written.pendingWriteCompletionId) // 한 번 본 것이라 비움
+        assertEquals("이 방문에는 이미 한줄평을 남겼어요", written.notice)
+        assertEquals(3, written.list.items.size) // 목록은 그대로 보임
+        // 안내가 사라진 뒤 목록을 다시 받아도(쓰기·지우기 뒤, 다시 시도) 또 뜨지 않음
+        val later = written.copy(notice = null)
+        assertNull(later.refreshingFirstPage().withFirstPage(firstPage).notice)
+        assertNull(later.loadingFirstPage().withFirstPage(firstPage).notice)
+        // 쓸 수 있는 방문이 하나도 없는 장소도 같음
         val none = PlaceReviewUiState(pendingWriteCompletionId = 41).withFirstPage(reviewPage(items = listOf(others)))
         assertNull(none.editor)
         assertNull(none.pendingWriteCompletionId)
+        assertEquals("이 방문에는 이미 한줄평을 남겼어요", none.notice)
     }
 
     @Test
@@ -252,6 +260,7 @@ class PlaceReviewStateTest {
         val failed = PlaceReviewUiState(pendingWriteCompletionId = 41).withFirstPageError(ApiException("NETWORK", "인터넷 연결을 확인해 주세요."))
         assertNull(failed.editor)
         assertEquals(41L, failed.pendingWriteCompletionId) // 아직 쓰지 않음
+        assertNull(failed.notice) // 목록을 못 받았으니 썼는지도 아직 모름
         val retried = failed.loadingFirstPage().withFirstPage(firstPage)
         assertEquals(EditorTarget.Write(41, latestVisit.visitedAt), retried.editor!!.target)
         assertNull(retried.pendingWriteCompletionId)
@@ -262,6 +271,9 @@ class PlaceReviewStateTest {
         assertNull(loaded.editor)
         assertNull(loaded.picker)
         assertNull(loaded.pendingWriteCompletionId)
+        assertNull(loaded.notice) // 쓰기로 바로 열어 달라는 방문이 없으면 안내도 없음
+        // 쓸 수 있는 방문이 없는 장소를 그냥 열었을 때도 같음
+        assertNull(PlaceReviewUiState().withFirstPage(reviewPage(items = listOf(others))).notice)
     }
 
     // ---------------- 쓰기: 방문 고르기 ----------------

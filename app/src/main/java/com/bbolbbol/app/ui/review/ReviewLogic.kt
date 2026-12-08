@@ -261,6 +261,9 @@ internal val REVIEW_REPORT_REASONS = listOf(
 /** PLACE404: 없거나 닫힌(숨겨진) 장소. [다시 시도] 없이 이 문구만 보임 */
 internal const val PLACE_GONE_MESSAGE = "지금은 볼 수 없는 장소예요"
 
+/** REVIEW409, 그리고 쓰기로 바로 열려던 방문이 "안 쓴 방문"에 없을 때(PlaceReviewState.kt의 withFirstPage) */
+internal const val ALREADY_WRITTEN_MESSAGE = "이 방문에는 이미 한줄평을 남겼어요"
+
 /** REVIEW404, REVIEW4041: 그 사이 지워졌거나 신고가 쌓여 숨겨진 한줄평 */
 internal const val REVIEW_GONE_MESSAGE = "이미 지워졌거나 볼 수 없는 한줄평이에요"
 
@@ -279,7 +282,7 @@ internal fun reviewErrorMessage(e: Throwable): String {
     val message = (e as? ApiException)?.message?.takeIf { it.isNotBlank() } ?: RETRY_LATER_MESSAGE
     return when ((e as? ApiException)?.code) {
         ReviewCodes.FORBIDDEN_WORD -> "쓸 수 없는 단어가 들어 있어요"
-        ReviewCodes.ALREADY_WRITTEN -> "이 방문에는 이미 한줄평을 남겼어요"
+        ReviewCodes.ALREADY_WRITTEN -> ALREADY_WRITTEN_MESSAGE
         ReviewCodes.ALREADY_REPORTED -> "이미 신고한 한줄평이에요"
         ReviewCodes.NOT_FOUND, ReviewCodes.REPORT_TARGET_GONE -> REVIEW_GONE_MESSAGE
         ReviewCodes.NOT_MINE -> NOT_MINE_MESSAGE

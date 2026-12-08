@@ -18,7 +18,7 @@ import kotlinx.serialization.Serializable
  *   placeId           한줄평을 볼 장소
  *   placeName         화면 제목("{장소 이름} 한줄평")에 씀. 장소를 다시 받지 않으려고 여는 쪽이 넘김
  *   writeCompletionId 있으면 화면이 열리자마자 그 방문(도착 인증)의 쓰기 시트를 엶. 그 방문이 받아 온
- *                     "한줄평을 안 쓴 방문"에 없으면(이미 썼음 등) 열지 않고 목록만 보임. 한 번만 엶
+ *                     "한줄평을 안 쓴 방문"에 없으면(이미 썼음) 열지 않고 목록만 보이며 이유를 한 번 알림. 한 번만 엶
  */
 @Serializable
 data class PlaceReviewRoute(val placeId: Long, val placeName: String, val writeCompletionId: Long? = null)

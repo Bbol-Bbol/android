@@ -93,7 +93,9 @@ internal fun PlaceReviewUiState.refreshingFirstPage(): PlaceReviewUiState =
 /**
  * 첫 쪽을 받음: 목록과 집계, 쓸 수 있는 방문을 통째로 바꿈.
  * 화면을 열 때 쓰기로 바로 가 달라는 방문(pendingWriteCompletionId)이 있으면 이때 한 번 쓰고 비움:
- * 받아 온 writableVisits에 그 방문이 있으면 쓰기 시트를 열고, 없으면(이미 썼거나 내 방문이 아님) 열지 않음
+ *   - 받아 온 writableVisits에 그 방문이 있으면 쓰기 시트를 엶
+ *   - 없으면(이미 한줄평을 쓴 방문) 열지 않고 "이 방문에는 이미 한줄평을 남겼어요"를 알림. 시트 없이 목록만 열리는 이유를 알려 주려고.
+ *     활동 일지의 [한줄평](임시 진입점)은 이미 쓴 방문에서도 눌리므로 이 경우가 생김. 한 번 쓰고 비우므로 안내도 한 번만 뜸
  */
 internal fun PlaceReviewUiState.withFirstPage(page: PlaceReviewPage): PlaceReviewUiState {
     val base = copy(
@@ -107,9 +109,13 @@ internal fun PlaceReviewUiState.withFirstPage(page: PlaceReviewPage): PlaceRevie
         writtenVisits = page.items.filter { it.isMine }.map { it.visitedAt },
         pendingWriteCompletionId = null,
     )
-    val visit = pendingWriteCompletionId?.let { id -> page.writableVisits.firstOrNull { it.completionId == id } }
-    // 이미 다른 시트나 창이 떠 있으면 덮지 않음
-    return if (visit != null && !base.overlayOpen) base.copy(editor = editorForWrite(visit)) else base
+    val requested = pendingWriteCompletionId ?: return base
+    val visit = page.writableVisits.firstOrNull { it.completionId == requested }
+    return when {
+        visit == null -> base.copy(notice = ALREADY_WRITTEN_MESSAGE)
+        base.overlayOpen -> base // 이미 다른 시트나 창이 떠 있으면 덮지 않음
+        else -> base.copy(editor = editorForWrite(visit))
+    }
 }
 
 /**
