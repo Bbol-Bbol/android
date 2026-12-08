@@ -113,18 +113,23 @@ internal const val REVIEW_STRIP_KEYWORDS_ONLY = "다녀온 사람들이 키워�
 /** 받아 온 최신 몇 개가 모두 숨겨진 내 한줄평일 때의 둘째 줄 (남들 눈에 보이는 한줄평은 그 뒤에 있음) */
 internal const val REVIEW_STRIP_SEE_ALL = "다녀온 사람들의 한줄평을 볼 수 있어요"
 
+/** 띠의 최신 한 줄이 내가 쓴 것일 때 닉네임 대신 붙이는 말 */
+internal const val REVIEW_STRIP_AUTHOR_ME = "나"
+
 /**
  * 띠에 그릴 것. 어느 상태든 띠 높이는 같음 (QuestReviewStrip.kt).
  *   title = 첫 줄 글: "한줄평"(뒤에 count가 붙음) 또는 "아직 한줄평이 없어요". 받는 중·실패는 null → 둘째 줄만 띠 가운데에 보임
  *   count = "한줄평 12"의 "12" (보라색으로 따로 그림). 한줄평이 없으면 null
  *   chips = 첫 줄의 키워드 칩: 많이 고른 순 2개, "조용해요 5"처럼 고른 수를 붙임
  *   line  = 둘째 줄: 최신 한 줄, 또는 상태 안내
+ *   author = 최신 한 줄을 쓴 사람 닉네임(내 것이면 "나"). 최신 한 줄이 아니면 null
  */
 internal data class ReviewStripContent(
     val title: String?,
     val count: String? = null,
     val chips: List<String> = emptyList(),
     val line: String,
+    val author: String? = null,
 )
 
 /**
@@ -154,6 +159,7 @@ private fun loadedStrip(page: PlaceReviewPage): ReviewStripContent =
             count = "%,d".format(Locale.KOREA, page.totalCount),
             chips = reviewStripChips(page.tagCounts),
             line = reviewStripLine(page.items),
+            author = reviewStripAuthor(page.items),
         )
     }
 
@@ -169,14 +175,26 @@ internal fun reviewStripChips(tagCounts: List<ReviewTagCount>): List<String> =
  *   - 받아 온 것이 모두 숨겨진 것이면 "다녀온 사람들의 한줄평을 볼 수 있어요"
  */
 internal fun reviewStripLine(items: List<PlaceReviewItem>): String {
-    val visible = items.filter { !it.hidden }
-    val latestLine = visible.firstNotNullOfOrNull { item -> item.content?.replace("\r\n", " ")?.replace('\n', ' ')?.replace('\r', ' ')?.trim()?.takeIf { it.isNotEmpty() } }
+    val latest = latestWrittenReview(items)
     return when {
-        latestLine != null -> "“$latestLine”"
-        visible.isNotEmpty() -> REVIEW_STRIP_KEYWORDS_ONLY
+        latest != null -> "“${latest.second}”"
+        items.any { !it.hidden } -> REVIEW_STRIP_KEYWORDS_ONLY
         else -> REVIEW_STRIP_SEE_ALL
     }
 }
+
+/**
+ * 띠의 최신 한 줄 뒤에 붙는 쓴 사람: 그 한 줄을 고른 한줄평(reviewStripLine과 같은 것)의 닉네임, 내가 쓴 것이면 "나".
+ * 최신 한 줄이 없으면(키워드만, 모두 숨김) null → 아무것도 안 붙임
+ */
+internal fun reviewStripAuthor(items: List<PlaceReviewItem>): String? =
+    latestWrittenReview(items)?.first?.let { if (it.isMine) REVIEW_STRIP_AUTHOR_ME else it.nickname.trim().takeIf(String::isNotEmpty) }
+
+/** 숨겨지지 않았고 한 줄을 적은 가장 최신 한줄평과 그 글(줄바꿈은 빈칸으로). 없으면 null */
+private fun latestWrittenReview(items: List<PlaceReviewItem>): Pair<PlaceReviewItem, String>? =
+    items.asSequence().filter { !it.hidden }.firstNotNullOfOrNull { item ->
+        item.content?.replace("\r\n", " ")?.replace('\n', ' ')?.replace('\r', ' ')?.trim()?.takeIf { it.isNotEmpty() }?.let { item to it }
+    }
 
 // ---------------- 인증 뒤 [한줄평 남기기] ----------------
 

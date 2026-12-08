@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,7 +39,7 @@ import com.bbolbbol.app.ui.theme.QuestRewardBg
 //   ReviewStrip        한줄평 띠 (보상 칸 아래, 큰 버튼 위)
 //     ┌──────────────────────────────────────────┐
 //     │ 한줄평 12  (조용해요 5) (사진 명소 3)       │  ← 연보라 둥근 칸. 키워드 칩은 많이 고른 순 2개
-//     │ “야경이 정말 예뻐요”               보기 › │  ← 최신 한 줄은 한 줄로 말줄임. 띠 어디를 눌러도 한줄평 화면
+//     │ “야경이 정말 예뻐요” 궁궐수집가     보기 › │  ← 최신 한 줄 + 쓴 사람. 길면 글 쪽이 먼저 말줄임. 띠 어디를 눌러도 한줄평 화면
 //     └──────────────────────────────────────────┘
 //     받는 중·실패는 안내 한 줄과 "보기 ›"만 가운데에. 어느 상태든 높이가 같아서 늦게 온 응답이 아래 버튼을 밀지 않음
 //   WriteReviewLine    인증 뒤 [한줄평 남기기] (테두리 버튼 한 줄), 남긴 뒤에는 "한줄평을 남겼어요"
@@ -88,14 +89,28 @@ internal fun ReviewStrip(content: ReviewStripContent, onClick: () -> Unit) {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    content.line,
-                    modifier = Modifier.weight(1f), // 남은 폭을 다 써서 "보기 ›"를 오른쪽 끝으로 밀어 냄
-                    style = typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // 최신 한 줄과 쓴 사람이 남은 폭을 다 써서 "보기 ›"를 오른쪽 끝으로 밀어 냄
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        content.line,
+                        modifier = Modifier.weight(1f, fill = false), // 길면 글 쪽이 먼저 말줄임되고 쓴 사람은 남음
+                        style = typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (content.author != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            content.author,
+                            modifier = Modifier.widthIn(max = 96.dp), // 아주 긴 닉네임이 글을 다 밀어내지 않게
+                            style = typography.labelSmall,
+                            color = colors.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 Spacer(Modifier.width(8.dp))
                 Text("보기 ›", style = typography.labelLarge, color = colors.primary, maxLines = 1)
             }

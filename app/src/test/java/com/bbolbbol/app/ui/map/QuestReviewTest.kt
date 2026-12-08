@@ -76,15 +76,31 @@ class QuestReviewTest {
             totalCount = 12,
         )
         assertEquals(
-            ReviewStripContent(title = "한줄평", count = "12", chips = listOf("조용해요 5", "사진 명소 3"), line = "“야경이 정말 예뻐요”"),
+            ReviewStripContent(title = "한줄평", count = "12", chips = listOf("조용해요 5", "사진 명소 3"), line = "“야경이 정말 예뻐요”", author = "뽈뽈이"),
             reviewStripOf(loaded(page)),
         )
     }
 
     @Test
+    fun stripAuthorIsTheWriterOfTheChosenLine() {
+        val items = listOf(
+            reviewItem(4, isMine = true, content = "숨겨진 내 글", hidden = true), // 숨김은 건너뜀
+            reviewItem(3, content = null, tags = listOf("QUIET" to "조용해요"), nickname = "키워드만"), // 한 줄 없음은 건너뜀
+            reviewItem(2, content = "돌담길이 예뻐요", nickname = "궁궐수집가"),
+            reviewItem(1, content = "또 올게요", nickname = "종로탐험가"),
+        )
+        assertEquals("“돌담길이 예뻐요”", reviewStripLine(items))
+        assertEquals("궁궐수집가", reviewStripAuthor(items)) // 글과 쓴 사람이 같은 한줄평에서 나옴
+        assertEquals("나", reviewStripAuthor(listOf(reviewItem(1, isMine = true, content = "내 글"))))
+        assertNull(reviewStripAuthor(listOf(reviewItem(1, content = null, tags = listOf("QUIET" to "조용해요"))))) // 키워드만
+        assertNull(reviewStripAuthor(listOf(reviewItem(1, content = "숨김", hidden = true))))
+        assertNull(reviewStripAuthor(emptyList()))
+    }
+
+    @Test
     fun stripWithASingleKeywordlessReviewHasNoChips() {
         val strip = reviewStripOf(loaded(reviewPage(items = listOf(reviewItem(1, content = "조용하고 좋았어요")))))
-        assertEquals(ReviewStripContent(title = "한줄평", count = "1", chips = emptyList(), line = "“조용하고 좋았어요”"), strip)
+        assertEquals(ReviewStripContent(title = "한줄평", count = "1", chips = emptyList(), line = "“조용하고 좋았어요”", author = "뽈뽈이"), strip)
     }
 
     @Test
