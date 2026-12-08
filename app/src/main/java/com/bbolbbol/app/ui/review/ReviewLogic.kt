@@ -1,15 +1,19 @@
 package com.bbolbbol.app.ui.review
 
 import com.bbolbbol.app.data.ApiException
+import com.bbolbbol.app.data.OnboardingInfo
 import com.bbolbbol.app.data.PlaceReviewItem
 import com.bbolbbol.app.data.PlaceReviewRequest
 import com.bbolbbol.app.data.ReviewCodes
 import com.bbolbbol.app.data.ReviewReportReason
 import com.bbolbbol.app.data.ReviewTagCount
 import com.bbolbbol.app.data.ReviewTagListResponse
+import com.bbolbbol.app.data.ReviewWriter
 import com.bbolbbol.app.data.WritableVisit
 import com.bbolbbol.app.data.fieldErrorsOf
 import com.bbolbbol.app.data.parseReviewTime
+import com.bbolbbol.app.ui.userquest.publicAgeText
+import com.bbolbbol.app.ui.userquest.publicGenderText
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.TextStyle
@@ -22,7 +26,9 @@ import java.util.Locale
 //   날짜 문구      "12월 6일 방문", "12월 7일 (월) 오후 2:10", "오늘 · 가장 최근 방문", "1주 전"
 //                 오늘 날짜는 기기 시각을 직접 읽지 않고 인자(today)로 받음 → 테스트가 고정 날짜를 넣음. 화면은 reviewToday()를 넘김
 //   키워드 막대    집계 카드의 상위 3개와 막대 길이
+//   쓴 사람 정보   목록 한 줄의 "20대 · 남성 · 카페" (정보를 공개한 한줄평에만)
 //   쓰기 시트      초안(ReviewDraft), 키워드 고르기, 보내기 전 검사, 요청 만들기, 닫을 때 적던 것을 버릴지 물을지
+//   내 정보 공개   쓰기 시트의 "내 정보도 함께 보이기" 줄을 보일지와, 체크하면 남에게 보일 글("20대 · 남성 · 카페·유적지")
 //   방문 고르기    쓸 수 있는 방문이 1개면 바로 쓰기, 2개 이상이면 고르기 시트
 //   에러 문구      서버 에러 코드 → 화면 문구
 // =====================================================================================
@@ -123,12 +129,51 @@ internal fun tagBars(tagCounts: List<ReviewTagCount>): List<TagBar> {
     }
 }
 
+// ---------------- 쓴 사람 정보 ("20대 · 남성 · 카페") ----------------
+
+/** 연령대, 성별, 관심사, 방문 날짜 사이에 넣는 가운뎃점 */
+internal const val REVIEW_INFO_SEPARATOR = " · "
+
+/** 가운뎃점으로 이어 그리는 글 조각 하나. accent = 화면이 그 글자만 보라색으로 그림 (나와 겹치는 관심사) */
+internal data class InfoPiece(val text: String, val accent: Boolean = false)
+
+/**
+ * 쓴 사람이 공개한 정보 → 목록 한 줄의 글 조각: "20대", "남성", "카페". 쓴 사람이 정보를 공개한 한줄평에만 있음.
+ * 연령대·성별 문구는 파티 퀘스트의 만든 사람 카드와 같고(UserQuestLogic.kt), 비공개·미입력인 것은 빠짐.
+ * 관심사는 하나만 보임: 나와 겹치는 것(matched, 쓴 사람이 고른 순서)이 있으면 그중 첫째를 보라색으로, 없으면 쓴 사람의 첫 관심사.
+ * 이름을 모르는 관심사(카테고리 이름을 못 받았거나 목록에 없는 코드)는 건너뜀: 코드("CAFE")를 그대로 보이지 않음.
+ * writer가 없거나(공개 안 함) 보여 줄 것이 하나도 없으면 빈 목록
+ *   matched       = PlaceReviewItem.matchedInterests (나와 겹치는 카테고리 코드)
+ *   categoryNames = 카테고리 코드 → 이름 (MyPageCommon.kt의 fetchCategoryNames)
+ */
+internal fun writerLine(writer: ReviewWriter?, matched: List<String>, categoryNames: Map<String, String>): List<InfoPiece> {
+    if (writer == null) return emptyList()
+    val matchedName = matched.firstNotNullOfOrNull { categoryNames[it] }
+    val interest = matchedName ?: writer.interests.firstNotNullOfOrNull { categoryNames[it] }
+    return listOfNotNull(
+        publicAgeText(writer.ageGroup)?.let { InfoPiece(it) },
+        publicGenderText(writer.gender)?.let { InfoPiece(it) },
+        interest?.let { InfoPiece(it, accent = matchedName != null) },
+    )
+}
+
+/**
+ * 목록 한 줄에서 닉네임 아래에 적는 작은 글의 조각들: "20대 · 남성 · 카페 · 12월 9일 방문".
+ * 쓴 사람 정보(writerLine)가 있으면 그 뒤에 방문 날짜, 없으면 지금처럼 방문 날짜만. 방문 시각을 읽을 수 없으면 날짜 조각이 빠짐
+ */
+internal fun reviewInfoLine(item: PlaceReviewItem, categoryNames: Map<String, String>, today: LocalDate): List<InfoPiece> =
+    writerLine(item.writer, item.matchedInterests, categoryNames) +
+        listOfNotNull(visitDayLine(item.visitedAt, today).takeIf { it.isNotEmpty() }?.let { InfoPiece(it) })
+
 // ---------------- 쓰기·고치기 시트 ----------------
 
 // 아래 세 타입은 지도 화면 상태(MapUiState.review, ui/map/QuestReview.kt)에도 들어가서 internal이 아님 (그 상태가 공개 클래스)
 
-/** 쓰기 시트에 적는 중인 값. tags는 고른 키워드 코드 (고른 순서) */
-data class ReviewDraft(val content: String = "", val tags: List<String> = emptyList())
+/**
+ * 쓰기 시트에 적는 중인 값. tags는 고른 키워드 코드 (고른 순서).
+ * shareProfile = "내 정보도 함께 보이기"에 체크함. 새로 쓸 때는 늘 꺼진 채로 시작함 (마지막 선택을 기억하지 않음)
+ */
+data class ReviewDraft(val content: String = "", val tags: List<String> = emptyList(), val shareProfile: Boolean = false)
 
 /** 쓰기 시트가 어디로 보낼지: 새로 쓰기(방문 id)나 고치기(한줄평 id). visitedAt은 시트 위쪽에 보일 방문 시각 */
 sealed interface EditorTarget {
@@ -158,24 +203,28 @@ data class ReviewEditorState(
 internal fun editorForWrite(visit: WritableVisit): ReviewEditorState =
     ReviewEditorState(EditorTarget.Write(visit.completionId, visit.visitedAt))
 
-/** 내 한줄평을 고치는 시트: 지금 값(내용, 키워드)을 채워서 엶 */
+/**
+ * 내 한줄평을 고치는 시트: 지금 값(내용, 키워드, 내 정보 공개 여부)을 채워서 엶.
+ * 고치기는 통째로 바꾸는 API라서 공개 여부도 지금 값을 채워 둬야 손대지 않고 보냈을 때 그대로 남음 (빼고 보내면 서버가 공개를 끔)
+ */
 internal fun editorForEdit(item: PlaceReviewItem): ReviewEditorState =
     ReviewEditorState(
         target = EditorTarget.Edit(item.reviewId, item.visitedAt),
-        draft = ReviewDraft(content = item.content.orEmpty(), tags = item.tags.map { it.code }),
+        draft = ReviewDraft(content = item.content.orEmpty(), tags = item.tags.map { it.code }, shareProfile = item.shareProfile),
     )
 
 /**
  * 초안이 시트를 열었을 때의 값에서 달라졌는지. 서버가 보는 값으로 견줌:
- * 한 줄은 앞뒤 공백을 지운 글, 키워드는 고른 순서와 상관없이 같은 묶음인지 (뺐다가 다시 고른 것은 안 달라진 것)
+ * 한 줄은 앞뒤 공백을 지운 글, 키워드는 고른 순서와 상관없이 같은 묶음인지 (뺐다가 다시 고른 것은 안 달라진 것),
+ * 내 정보 공개는 체크가 처음과 다른지 (켰다가 도로 끈 것은 안 달라진 것)
  */
 internal fun draftChanged(initial: ReviewDraft, now: ReviewDraft): Boolean =
-    initial.content.trim() != now.content.trim() || initial.tags.toSet() != now.tags.toSet()
+    initial.content.trim() != now.content.trim() || initial.tags.toSet() != now.tags.toSet() || initial.shareProfile != now.shareProfile
 
 /**
  * 시트를 닫으려 할 때(끌어내림, 바깥 누름, 뒤로 가기) "작성 중인 한줄평을 버릴까요?"를 물어야 하는지.
- *   새로 쓰기: 한 줄이나 키워드를 하나라도 적었으면 물음. 비어 있으면(빈칸만 친 것 포함) 그냥 닫음
- *   고치기  : 고치기 전 값에서 달라졌을 때만 물음. 열어만 보고 닫으면 그냥 닫음
+ *   새로 쓰기: 한 줄이나 키워드를 하나라도 적었거나 "내 정보도 함께 보이기"만 켰어도 물음. 비어 있으면(빈칸만 친 것 포함) 그냥 닫음
+ *   고치기  : 고치기 전 값에서 달라졌을 때만 물음 (공개 체크를 끄거나 켠 것 포함). 열어만 보고 닫으면 그냥 닫음
  * 보내는 중에는 시트가 아예 닫히지 않으므로 묻지 않음
  */
 internal val ReviewEditorState.needsDiscardConfirm: Boolean
@@ -198,6 +247,13 @@ internal fun ReviewEditorState.toggledTag(code: String, maxTags: Int): ReviewEdi
     draft.tags.size >= maxTags -> copy(tagNotice = tagLimitMessage(maxTags))
     else -> copy(draft = draft.copy(tags = draft.tags + code), tagNotice = null, error = null)
 }
+
+/**
+ * "내 정보도 함께 보이기" 체크를 켜거나 끔. 보내는 중에는 바꾸지 않음.
+ * 지난 오류는 그대로 둠: 금칙어나 빈 한줄평 같은 오류는 체크를 바꾼다고 풀리지 않음
+ */
+internal fun ReviewEditorState.withShareProfile(checked: Boolean): ReviewEditorState =
+    if (sending) this else copy(draft = draft.copy(shareProfile = checked))
 
 internal fun tagLimitMessage(maxTags: Int): String = "키워드는 ${maxTags}개까지 고를 수 있어요"
 
@@ -226,10 +282,11 @@ internal fun reviewDraftProblem(draft: ReviewDraft, limits: ReviewTagListRespons
 /**
  * 초안 → 서버 요청. 쓰기와 고치기가 같이 씀.
  * 고치기는 보낸 값으로 통째로 바꾸는 API라서 바꾸지 않은 칸도 지금 값 그대로 담음: tags는 늘 보내고(다 뺐으면 빈 배열),
- * content는 앞뒤 공백을 지워 보내되 비었으면 뺌 (서버가 "내용 없음"으로 비움)
+ * content는 앞뒤 공백을 지워 보내되 비었으면 뺌 (서버가 "내용 없음"으로 비움).
+ * shareProfile(내 정보 공개)도 지금 체크 그대로 담음: 꺼져 있으면 JSON에서 빠지고 서버는 빠진 칸을 "공개 안 함"으로 봄
  */
 internal fun reviewRequestOf(draft: ReviewDraft): PlaceReviewRequest =
-    PlaceReviewRequest(content = draft.content.trim().ifEmpty { null }, tags = draft.tags)
+    PlaceReviewRequest(content = draft.content.trim().ifEmpty { null }, tags = draft.tags, shareProfile = draft.shareProfile)
 
 /** 서버로 보낼 쓰기·고치기 하나 */
 internal data class ReviewSubmission(val target: EditorTarget, val request: PlaceReviewRequest)
@@ -246,6 +303,60 @@ internal fun ReviewEditorState.beginSubmit(limits: ReviewTagListResponse?): Edit
     val problem = reviewDraftProblem(draft, limits)
     if (problem != null) return EditorSubmit(copy(error = problem), null)
     return EditorSubmit(copy(sending = true, error = null, tagNotice = null), ReviewSubmission(target, reviewRequestOf(draft)))
+}
+
+// ---------------- 쓰기 시트의 "내 정보도 함께 보이기" ----------------
+
+/** 쓰기 시트의 체크 줄에 적는 글 */
+internal const val SHARE_PROFILE_LABEL = "내 정보도 함께 보이기"
+
+/** 미리보기에서 관심사 이름 사이에 넣는 점: "카페·유적지" (연령대·성별과의 사이는 REVIEW_INFO_SEPARATOR) */
+private const val INTEREST_SEPARATOR = "·"
+
+/**
+ * 체크하면 남에게 보일 내 정보: "20대 · 남성 · 카페·유적지". 내 온보딩 값(mine)으로 만듦.
+ * 남의 화면에는 관심사가 하나만 보이지만(writerLine) 서버 응답에는 전부 실려 나가므로, 동의를 받는 이 글에는 공개될 관심사를 모두 적음.
+ * 온보딩에서 비공개로 고른 연령대·성별은 체크해도 공개되지 않아서 뺌.
+ * 이름을 모르는 관심사(카테고리 이름을 못 받음)는 빼지 않고 개수로 적음: "카페 외 1개", 하나도 모르면 "관심사 2개"
+ * (빼 버리면 실제로 공개되는 것보다 적게 적힌 글에 동의하게 됨).
+ * 공개될 것이 하나도 없으면(온보딩 전이거나 모두 비공개) null → 체크 줄을 숨김 (shareProfileRow)
+ *   categoryNames = 카테고리 코드 → 이름 (MyPageCommon.kt의 fetchCategoryNames)
+ */
+internal fun sharePreviewText(mine: OnboardingInfo, categoryNames: Map<String, String>): String? {
+    val names = mine.interests.mapNotNull { categoryNames[it] }
+    val unnamed = mine.interests.size - names.size
+    val interests = when {
+        mine.interests.isEmpty() -> null
+        unnamed == 0 -> names.joinToString(INTEREST_SEPARATOR)
+        names.isEmpty() -> "관심사 ${unnamed}개"
+        else -> "${names.joinToString(INTEREST_SEPARATOR)} 외 ${unnamed}개"
+    }
+    return listOfNotNull(publicAgeText(mine.ageGroup), publicGenderText(mine.gender), interests)
+        .joinToString(REVIEW_INFO_SEPARATOR)
+        .ifEmpty { null }
+}
+
+/** 쓰기 시트의 "내 정보도 함께 보이기" 줄을 어떻게 그릴지 */
+internal sealed interface ShareProfileRow {
+    /** 줄을 그리지 않음 */
+    data object Hidden : ShareProfileRow
+
+    /** 체크 줄을 그림. preview = 체크 옆에 적는 "남에게 보일 내 정보"(sharePreviewText). 아직 모르면 null → 체크만 그림 */
+    data class Shown(val preview: String?) : ShareProfileRow
+}
+
+/**
+ * 체크 줄을 보일지와 그 옆의 미리보기 글.
+ *   serverSupports = 서버가 쓴 사람 정보 공개를 앎 (목록 응답에 similarItems 칸이 있음).
+ *                    모르는 옛 서버에서는 체크해도 아무 일이 없으므로 줄을 숨김
+ *   mine           = 내 온보딩 값 (GET users/me/onboarding). 아직 못 받았거나 받지 못했으면 null → 미리보기 없이 체크만 그림
+ *                    (받기에 실패했다고 공개할 길을 막지 않음)
+ * 내 온보딩 값을 받았는데 공개될 것이 하나도 없으면 줄을 숨김
+ */
+internal fun shareProfileRow(serverSupports: Boolean, mine: OnboardingInfo?, categoryNames: Map<String, String>): ShareProfileRow = when {
+    !serverSupports -> ShareProfileRow.Hidden
+    mine == null -> ShareProfileRow.Shown(preview = null)
+    else -> sharePreviewText(mine, categoryNames)?.let { ShareProfileRow.Shown(it) } ?: ShareProfileRow.Hidden
 }
 
 // ---------------- 방문 고르기 ----------------
