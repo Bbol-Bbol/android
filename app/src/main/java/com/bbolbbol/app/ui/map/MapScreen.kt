@@ -824,7 +824,14 @@ fun MapScreen(
                     blocker = ui.detail?.let { checkInBlocker(it, coarse, fine, distance) },
                     accepted = accepted.any { it.placeId == place.placeId },
                     distance = distance,
-                    onAccept = { ui.detail?.let { QuestStore.accept(AcceptedQuest(it.placeId, it.name, it.lat, it.lng, it.radius, it.expectedPoint, it.category)) } },
+                    // 행사 장소면 종료일(availableUntil)도 같이 저장함. 종료일이 지나면 진행 중에서 빠짐 (QuestStore.dropExpired)
+                    onAccept = {
+                        ui.detail?.let {
+                            QuestStore.accept(
+                                AcceptedQuest(it.placeId, it.name, it.lat, it.lng, it.radius, it.expectedPoint, it.category, availableUntil = it.availableUntil),
+                            )
+                        }
+                    },
                     onGiveUp = { QuestStore.remove(place.placeId) },
                     onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
                     onTakePhoto = ::takePhoto,
