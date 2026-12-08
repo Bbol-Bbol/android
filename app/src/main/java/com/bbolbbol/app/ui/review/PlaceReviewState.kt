@@ -118,9 +118,13 @@ internal fun PlaceReviewUiState.withFirstPageError(e: Throwable): PlaceReviewUiS
         gone = (e as? ApiException)?.code == ReviewCodes.PLACE_NOT_FOUND,
     )
 
-/** 다음 쪽을 받기 시작함. 이미 받는 중이거나, 첫 쪽을 아직 못 받았거나, 끝까지 받았으면 null */
+/**
+ * 다음 쪽을 받기 시작함. 이미 받는 중이거나, 첫 쪽을 아직 못 받았거나, 끝까지 받았으면 null.
+ * 다음 쪽이 있다는데 cursor가 없어도 null (cursor 없이 부르면 첫 쪽이 다시 와서 끝없이 되풀이됨)
+ */
 internal fun PlaceReviewUiState.startLoadingMore(): PlaceReviewUiState? =
-    if (list.loading || !list.loaded || !list.hasNext) null else copy(list = list.copy(loading = true, error = null))
+    if (list.loading || !list.loaded || !list.hasNext || list.nextCursor == null) null
+    else copy(list = list.copy(loading = true, error = null))
 
 /** 다음 쪽을 받음: 목록 끝에 이어 붙임 (같은 한줄평이 또 오면 한 번만). 집계와 쓸 수 있는 방문은 첫 쪽의 값을 그대로 둠 */
 internal fun PlaceReviewUiState.withMorePage(page: PlaceReviewPage): PlaceReviewUiState =

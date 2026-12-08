@@ -104,6 +104,8 @@ class PlaceReviewStateTest {
         assertNull(PlaceReviewUiState().startLoadingMore()) // 첫 쪽을 받는 중
         assertNull(PlaceReviewUiState().withFirstPageError(ApiException("NETWORK", "인터넷 연결을 확인해 주세요.")).startLoadingMore())
         assertNull(PlaceReviewUiState().withFirstPage(reviewPage(items = listOf(others))).startLoadingMore()) // 다음 쪽이 없음
+        // 다음 쪽이 있다는데 cursor가 없음: cursor 없이 부르면 첫 쪽이 다시 오므로 받지 않음
+        assertNull(PlaceReviewUiState().withFirstPage(reviewPage(items = listOf(others), nextCursor = null, hasNext = true)).startLoadingMore())
     }
 
     @Test

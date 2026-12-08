@@ -42,6 +42,7 @@ import com.bbolbbol.app.ui.mypage.SettingScreen
 import com.bbolbbol.app.ui.mypage.PointHistoryScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
 import com.bbolbbol.app.ui.ranking.RankingScreen
+import com.bbolbbol.app.ui.review.reviewGraph
 import com.bbolbbol.app.ui.theme.BbolSky
 import com.bbolbbol.app.ui.userquest.UserQuestDetailRoute
 import com.bbolbbol.app.ui.userquest.UserQuestFormRoute
@@ -204,6 +205,8 @@ fun AppNavHost() {
             }
             // 같이 퀘스트 화면들 (목록, 내 퀘스트, 상세, 만들기·수정). 화면 사이의 이동은 그쪽에서 정함
             userQuestGraph(nav, openOnMap = { placeId -> openOnMap(placeId) })
+            // 장소 한줄평 화면 (ui/review/ReviewRoutes.kt)
+            reviewGraph(nav)
             composable<Route.MyPage> {
                 MyPageScreen(
                     onOpenUserQuests = { nav.navigate(UserQuestMineRoute) },
