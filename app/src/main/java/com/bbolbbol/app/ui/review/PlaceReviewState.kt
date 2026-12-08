@@ -95,7 +95,7 @@ internal fun PlaceReviewUiState.refreshingFirstPage(): PlaceReviewUiState =
  * 화면을 열 때 쓰기로 바로 가 달라는 방문(pendingWriteCompletionId)이 있으면 이때 한 번 쓰고 비움:
  *   - 받아 온 writableVisits에 그 방문이 있으면 쓰기 시트를 엶
  *   - 없으면(이미 한줄평을 쓴 방문) 열지 않고 "이 방문에는 이미 한줄평을 남겼어요"를 알림. 시트 없이 목록만 열리는 이유를 알려 주려고.
- *     활동 일지의 [한줄평](임시 진입점)은 이미 쓴 방문에서도 눌리므로 이 경우가 생김. 한 번 쓰고 비우므로 안내도 한 번만 뜸
+ *     활동 일지 줄의 [한줄평]은 이미 쓴 방문에서도 눌리므로 이 경우가 생김. 한 번 쓰고 비우므로 안내도 한 번만 뜸
  */
 internal fun PlaceReviewUiState.withFirstPage(page: PlaceReviewPage): PlaceReviewUiState {
     val base = copy(

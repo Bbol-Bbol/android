@@ -225,8 +225,8 @@ fun AppNavHost() {
             composable<Route.ActivityLog> { backStackEntry ->
                 ActivityLogScreen(
                     onBack = { nav.popBackStack() },
-                    // [임시] 활동 일지 줄의 [한줄평] → 그 장소의 한줄평 화면 (그 방문의 쓰기 시트를 바로 엶).
-                    // 지도 의뢰서에 한줄평 띠가 붙으면(18-2) 뺌. 이 화면이 맨 위일 때만 열어서 연타해도 한 번만 열림
+                    // 활동 일지 줄의 [한줄평] → 그 장소의 한줄평 화면 (그 방문의 쓰기 시트를 바로 엶).
+                    // 예전 방문에 한줄평을 남기는 가장 짧은 길. 이 화면이 맨 위일 때만 열어서 연타해도 한 번만 열림
                     onOpenReview = { placeId, placeName, completionId ->
                         if (nav.currentBackStackEntry?.id == backStackEntry.id) {
                             nav.navigate(PlaceReviewRoute(placeId, placeName, writeCompletionId = completionId))

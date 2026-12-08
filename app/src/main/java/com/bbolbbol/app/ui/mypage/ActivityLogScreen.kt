@@ -231,8 +231,9 @@ class ActivityLogViewModel : ViewModel() {
 /**
  * 활동 일지 화면.
  * onBack: 왼쪽 위 화살표. AppNavHost가 마이페이지로 돌려보냄
- * onOpenReview: [임시] 기록 한 줄의 [한줄평]을 누르면 그 장소의 한줄평 화면을 엶 (장소 id, 장소 이름, 도착 인증 id).
- *               null이면 [한줄평]을 안 그림. 지도 의뢰서에 한줄평 띠와 인증 직후 버튼이 붙으면(18-2) 이 진입점은 뺌
+ * onOpenReview: 기록 한 줄의 [한줄평]을 누르면 그 장소의 한줄평 화면을 엶 (장소 id, 장소 이름, 도착 인증 id).
+ *               null이면 [한줄평]을 안 그림. 예전 방문에 한줄평을 남기는 가장 짧은 길
+ *               (지도 의뢰서의 [한줄평 남기기]는 방금 인증한 방문에만 뜸)
  */
 @Composable
 fun ActivityLogScreen(
@@ -324,7 +325,7 @@ private fun LazyListScope.completionLogItems(
     ui: ActivityLogUiState,
     vm: ActivityLogViewModel,
     onShare: (CompletionLogItem) -> Unit,
-    onOpenReview: ((placeId: Long, placeName: String, completionId: Long) -> Unit)?, // [임시] 한줄평 진입점. null이면 안 그림
+    onOpenReview: ((placeId: Long, placeName: String, completionId: Long) -> Unit)?, // 줄의 [한줄평]. null이면 안 그림
 ) {
     val revisitIds = ui.revisitIds // 한 번만 계산해서 모든 줄이 같이 씀
     ui.dayGroups.forEachIndexed { index, day ->
@@ -341,7 +342,8 @@ private fun LazyListScope.completionLogItems(
                     onPhotoClick = vm::openPhoto,
                     onShare = { onShare(c) },
                 )
-                // [임시] 한줄평 진입점: 이 방문(도착 인증)의 장소 한줄평 화면을 엶. 아직 한줄평을 안 쓴 방문이면 쓰기 시트가 바로 열림.
+                // [한줄평]: 이 방문(도착 인증)의 장소 한줄평 화면을 엶. 아직 한줄평을 안 쓴 방문이면 쓰기 시트가 바로 열리고,
+                // 이미 쓴 방문이면 목록과 "이 방문에는 이미 한줄평을 남겼어요" 안내가 보임.
                 // 줄 오른쪽 아래에 따로 둠 (줄 안에 넣으면 이름·점수 칸이 좁아짐). 위 6dp는 공유 버튼과 누르는 영역이 겹치지 않게
                 if (onOpenReview != null) {
                     TextLink(
