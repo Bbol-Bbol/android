@@ -71,6 +71,36 @@ private val Ink = Color(0xFF2A2550)
 /** 젤리 핑크. 마스코트 발바닥 젤리(Paw.kt의 PawMascot)에서 씀. 같은 패키지에서만 쓰게 internal */
 internal val Jelly = Color(0xFFFF9DB5)
 
+/** 퀘스트 의뢰서(ui/map/QuestScroll.kt)의 종이. 크림색보다 깔끔하게 흰색 (시안 v10에서도 흰색 유지) */
+val QuestPaper = Color(0xFFFFFFFF)
+
+/** 퀘스트 의뢰서 종이 양옆 테두리. 아주 연한 보라 */
+val QuestPaperEdge = Color(0xFFE6E1F7)
+
+/** 의뢰서 위아래 손잡이 막대(ScrollRod)의 연보라. 흰 테두리·흰 발바닥과 대비되게 조금 진하게 (시안 v10) */
+val QuestRod = Color(0xFFC9BEF7)
+
+/** "퀘스트 의뢰서" 제목 양옆의 연분홍 발바닥 (시안 v10) */
+val QuestTitlePaw = Color(0xFFF4A3B8)
+
+/** 의뢰서 목표 칸(GoalRow) 바탕. 흰 종이 위에서 칸이 보이게 연한 보라 (시안 v10) */
+val QuestGoalBg = Color(0xFFF1EEFF)
+
+/** 목표 칸의 아직 안 끝낸 점선 동그라미 */
+val QuestGoalDash = Color(0xFFA99BE8)
+
+/** 의뢰서 보상 칸(RewardBox) 바탕 분홍 (시안 v10. 예전에는 QuestRewardBg 연보라) */
+val QuestRewardPink = Color(0xFFFBE8EE)
+
+/** 보상 칸 점수 글씨. 분홍 바탕 위에서 잘 읽히게 진한 자주 */
+val QuestRewardInk = Color(0xFF4A1F2E)
+
+/** 의뢰서 아래 버튼 줄([카드로 공유], [파티 퀘스트 만들기]) 바탕. 흰 종이와 구분되게 아주 연한 보라 (예전에는 보상 칸 바탕도 이 색) */
+val QuestRewardBg = Color(0xFFF4F2FF)
+
+/** 퀘스트 의뢰서의 CLEAR 도장 분홍. 젤리 핑크(Jelly)보다 진하게 해서 흰 종이 위에서도 잘 보이게 */
+val QuestStamp = Color(0xFFF06A93)
+
 /** Material 색 역할에 뽈뽈 색을 연결한 색표. Theme.kt의 BbolTheme에서만 씀 */
 internal val BbolColors = lightColorScheme(
     primary = Color(0xFF6753E0), // 흰 글자와 하늘색 바탕 위 보라 글자 모두 대비 4.5:1 이상
