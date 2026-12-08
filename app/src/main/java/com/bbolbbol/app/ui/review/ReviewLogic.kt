@@ -359,6 +359,14 @@ internal fun shareProfileRow(serverSupports: Boolean, mine: OnboardingInfo?, cat
     else -> sharePreviewText(mine, categoryNames)?.let { ShareProfileRow.Shown(it) } ?: ShareProfileRow.Hidden
 }
 
+/**
+ * 새로 쓰는 시트에서 체크 줄이 숨겨졌으면(내 온보딩을 받아 보니 공개할 정보가 없음, 옛 서버) 체크를 끔.
+ * 받는 중에 체크만 보고 켰다가 줄이 사라지면, 미리보기를 못 본 채 공개에 동의한 셈이 되고(나중에 연령대를 공개하면 그대로 보임)
+ * 아무것도 안 보이는 시트를 닫을 때 "버릴까요?"를 묻게 되므로. 고치기는 그대로 둠: 통째로 바꾸는 API라 지금 값을 지켜야 함
+ */
+internal fun ReviewEditorState.fitShareRow(row: ShareProfileRow): ReviewEditorState =
+    if (target is EditorTarget.Write && row == ShareProfileRow.Hidden && draft.shareProfile) copy(draft = draft.copy(shareProfile = false)) else this
+
 // ---------------- 방문 고르기 ----------------
 
 /** [한줄평 쓰기]를 눌렀을 때 어디로 갈지 */

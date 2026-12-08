@@ -69,7 +69,7 @@ class ReviewApiTest {
 
     // 공개한 내 한줄평: 남에게 보이는 대로 writer가 오고, 내 것이라 겹친 관심사는 빈 배열
     private val mySharedReview =
-        """{"reviewId":55,"nickname":"북촌산책러","profileColor":null,"profileImageUrl":null,"content":"또 올게요","tags":[],"photoUrl":null,"visitedAt":"2026-12-07T10:00:00","createdAt":"2026-12-07T10:05:00","updatedAt":"2026-12-07T10:05:00","isMine":true,"hidden":false,"shareProfile":true,"writer":{"ageGroup":"TWENTIES","gender":"MALE","interests":["CAFE","HISTORIC"]},"matchedInterests":[]}"""
+        """{"reviewId":55,"nickname":"북촌산책러","profileColor":null,"profileImageUrl":null,"content":"또 올게요","tags":[],"photoUrl":null,"visitedAt":"2026-12-07T10:00:00","createdAt":"2026-12-07T10:05:00","updatedAt":"2026-12-07T10:05:00","isMine":true,"hidden":false,"shareProfile":true,"writer":{"ageGroup":"TWENTIES","gender":"MALE","interests":["CAFE","HERITAGE"]},"matchedInterests":[]}"""
 
     private val sharedPageData =
         """{"canWrite":false,"writableVisits":[],"totalCount":3,"tagCounts":[],"items":[$sharedReview,$privateReview,$mySharedReview],"nextCursor":null,"hasNext":false,"similarItems":[$sharedReview]}"""
@@ -195,7 +195,7 @@ class ReviewApiTest {
         val mine = page.items[2]
         assertTrue(mine.isMine)
         assertTrue(mine.shareProfile)
-        assertEquals(ReviewWriter("TWENTIES", "MALE", listOf("CAFE", "HISTORIC")), mine.writer)
+        assertEquals(ReviewWriter("TWENTIES", "MALE", listOf("CAFE", "HERITAGE")), mine.writer)
         assertEquals(emptyList<String>(), mine.matchedInterests)
 
         // "나와 취향이 비슷한 사람": 아래 목록에도 있는 한줄평이 같은 모양으로 한 번 더 옴

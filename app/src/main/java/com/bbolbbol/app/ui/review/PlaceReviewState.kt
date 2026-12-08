@@ -215,7 +215,7 @@ internal fun similarRowKey(reviewId: Long): String = "similar-$reviewId"
  * 받지 못한 쪽(null)은 지금 값을 그대로 둠: 받아 둔 미리보기가 다시 받다가 실패했다고 사라지지 않음
  */
 internal fun PlaceReviewUiState.withShareInfo(mine: OnboardingInfo?, categoryNames: Map<String, String>?): PlaceReviewUiState =
-    copy(myProfile = mine ?: myProfile, categoryNames = categoryNames ?: this.categoryNames)
+    copy(myProfile = mine ?: myProfile, categoryNames = categoryNames ?: this.categoryNames).let { it.copy(editor = it.editor?.fitShareRow(it.shareRow)) }
 
 // ---------------- 쓰기, 고치기 ----------------
 
@@ -284,7 +284,7 @@ internal data class Outcome(val state: PlaceReviewUiState, val reload: Boolean)
  * 보내는 중이거나 한도를 못 받았으면 안 보내고, 보내기 전 검사에 걸리면 이유를 적고, 통과하면 초안 전체를 담은 요청을 보냄
  */
 internal fun PlaceReviewUiState.beginSubmit(): Started<ReviewSubmission> {
-    val step = editor?.beginSubmit(tagList) ?: return Started(this, null)
+    val step = editor?.fitShareRow(shareRow)?.beginSubmit(tagList) ?: return Started(this, null)
     return Started(copy(editor = step.editor), step.send)
 }
 

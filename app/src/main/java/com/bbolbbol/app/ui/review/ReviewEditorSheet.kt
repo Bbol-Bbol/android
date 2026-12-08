@@ -58,6 +58,7 @@ import com.bbolbbol.app.data.reviewCall
 import com.bbolbbol.app.ui.mypage.fetchCategoryNames
 import com.bbolbbol.app.ui.theme.PillChip
 import com.bbolbbol.app.ui.userquest.QuestTextField
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import java.time.LocalDate
@@ -253,9 +254,9 @@ private fun DiscardDraftDialog(onDiscard: () -> Unit, onKeep: () -> Unit) {
 
 /**
  * 체크 줄의 높이. 미리보기 글이 있든 없든(늦게 오든) 같아서, 미리보기가 나타나며 [남기기]가 밀려 잘못 눌리는 일이 없음.
- * 미리보기가 두 줄로 접혀도(좁은 화면에서 관심사 3개) 이 안에 들어감: 작은 글자 두 줄 32dp
+ * 라벨 한 줄(20dp) 아래 미리보기가 두 줄로 접혀도(작은 글자 두 줄 32dp) 이 안에 들어감
  */
-private val SHARE_ROW_HEIGHT = 48.dp
+private val SHARE_ROW_HEIGHT = 56.dp
 
 /**
  * "☐ 내 정보도 함께 보이기  20대 · 남성 · 카페·유적지". 줄 어디를 눌러도 체크가 바뀜 (체크 상자만 누르게 하면 너무 작음).
@@ -279,17 +280,19 @@ private fun ShareProfileCheck(checked: Boolean, preview: String?, enabled: Boole
         // onCheckedChange = null: 상자는 그림만 그리고 누르는 것은 줄 전체가 받음 (화면 낭독도 줄을 체크 상자 하나로 읽음)
         Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
         Spacer(Modifier.width(8.dp))
-        Text(SHARE_PROFILE_LABEL, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-        if (preview != null) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                preview,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        // 글은 라벨 아래 줄에 전체 폭으로 둠: 라벨 옆 남는 폭(360dp 화면에서 약 120dp)에 두면 관심사 3개가 글자 크기를 키웠을 때 잘려
+        // 동의 글이 실제 공개 범위보다 짧아짐. 이 배치면 같은 글이 기본 크기에서 한 줄, 크게 해도 두 줄 안에 들어감
+        Column(Modifier.weight(1f)) {
+            Text(SHARE_PROFILE_LABEL, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (preview != null) {
+                Text(
+                    preview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -304,7 +307,17 @@ internal data class ShareInfo(val mine: OnboardingInfo?, val categoryNames: Map<
  *   withCategoryNames = 카테고리 이름도 받을지. 이미 받아 둔 화면은 false (이름은 바뀌지 않음)
  */
 internal suspend fun fetchShareInfo(withCategoryNames: Boolean): ShareInfo = coroutineScope {
-    val names = if (withCategoryNames) async { fetchCategoryNames().getOrNull() } else null
+    // fetchCategoryNames는 응답 본문이 깨졌을 때의 예외를 그대로 올리므로(apiCall) 여기서 막음: 미리보기 재료라 못 받아도 그만이고,
+    // 새면 coroutineScope가 viewModelScope까지 올려 앱이 죽음
+    val names = if (withCategoryNames) async {
+        try {
+            fetchCategoryNames().getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    } else null
     val mine = async { reviewCall { Network.api.onboarding() }.getOrNull() }
     ShareInfo(mine.await(), names?.await())
 }

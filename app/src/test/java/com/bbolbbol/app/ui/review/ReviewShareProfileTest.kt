@@ -35,7 +35,7 @@ class ReviewShareProfileTest {
 
     @Test
     fun theWriterLineShowsAgeGenderAndTheWritersFirstInterest() {
-        val line = writerLine(ReviewWriter("TWENTIES", "MALE", listOf("CAFE", "HISTORIC")), matched = emptyList(), categoryNames = names)
+        val line = writerLine(ReviewWriter("TWENTIES", "MALE", listOf("CAFE", "HERITAGE")), matched = emptyList(), categoryNames = names)
         assertEquals("20대 · 남성 · 카페", line.joined())
         assertEquals(listOf(InfoPiece("20대"), InfoPiece("남성"), InfoPiece("카페")), line)
         // 나와 겹치는 관심사가 아니면 보라색으로 그리지 않음
@@ -105,7 +105,7 @@ class ReviewShareProfileTest {
         // 공개하지 않은 한줄평: 지금처럼 방문 날짜만
         assertEquals("12월 6일 방문", reviewInfoLine(reviewItem(57, visitedAt = "2026-12-06T17:20:00"), names, today).joined())
         // 공개한 내 한줄평: 남에게 보이는 대로. 겹친 관심사가 없으니 보라색 없음
-        val mine = reviewItem(55, isMine = true, visitedAt = "2025-12-31T09:00:00", writer = ReviewWriter("TWENTIES", "MALE", listOf("CAFE", "HISTORIC")))
+        val mine = reviewItem(55, isMine = true, visitedAt = "2025-12-31T09:00:00", writer = ReviewWriter("TWENTIES", "MALE", listOf("CAFE", "HERITAGE")))
         assertEquals("20대 · 남성 · 카페 · 2025년 12월 31일 방문", reviewInfoLine(mine, names, today).joined())
         assertEquals(emptyList<String>(), reviewInfoLine(mine, names, today).accented())
         // 방문 시각을 읽을 수 없으면 날짜 조각만 빠지고 가운뎃점이 남지 않음
@@ -321,7 +321,7 @@ class ReviewShareProfileTest {
 
     private val cafeFan = reviewItem(57, writer = ReviewWriter("THIRTIES", null, listOf("PARK", "CAFE")), matched = listOf("CAFE"))
     private val parkFan = reviewItem(52, writer = ReviewWriter("TWENTIES", "FEMALE", listOf("PARK")), matched = listOf("PARK"))
-    private val historyFan = reviewItem(40, writer = ReviewWriter(null, "MALE", listOf("HISTORIC")), matched = listOf("HISTORIC"))
+    private val historyFan = reviewItem(40, writer = ReviewWriter(null, "MALE", listOf("HERITAGE")), matched = listOf("HERITAGE"))
     private val shopper = reviewItem(31, writer = ReviewWriter("FORTIES", "MALE", listOf("SHOPPING")), matched = listOf("SHOPPING"))
     private val stranger = reviewItem(60)
 

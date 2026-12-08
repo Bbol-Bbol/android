@@ -11,6 +11,8 @@ import com.bbolbbol.app.ui.map.editShareProfile
 import com.bbolbbol.app.ui.map.loadingFor
 import com.bbolbbol.app.ui.map.startWrite
 import com.bbolbbol.app.ui.map.withPage
+import com.bbolbbol.app.ui.map.withShareInfo
+import com.bbolbbol.app.ui.map.beginSubmit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -85,5 +87,48 @@ class ReviewShareProfileEdgeTest {
         assertFalse(ui.shareSupported)
         assertEquals(ShareProfileRow.Hidden, ui.shareRow)
         assertFalse(ui.showSimilar)
+    }
+
+    // ---- 리뷰 반영: 새로 쓰기에서 체크 줄이 숨겨지면 체크를 끔 (받는 중에 켰다가 공개할 정보가 없다고 밝혀진 경우)
+
+    private val nothingToShare = myOnboarding(ageGroup = "UNDISCLOSED", gender = "UNDISCLOSED", interests = emptyList())
+
+    @Test
+    fun aCheckMadeWhileLoadingIsDroppedWhenThereTurnsOutToBeNothingToShare() {
+        val loaded = PlaceReviewUiState(tagList = reviewTagList())
+            .withFirstPage(reviewPage(writableVisits = listOf(visit), similarItems = emptyList()))
+        val checked = loaded.startWrite().editShareProfile(true).editContent("좋아요")
+        assertEquals(ShareProfileRow.Shown(preview = null), checked.shareRow) // 아직 내 정보를 모름: 체크만 보임
+        val arrived = checked.withShareInfo(nothingToShare, names)
+        assertEquals(ShareProfileRow.Hidden, arrived.shareRow)
+        assertFalse(arrived.editor!!.draft.shareProfile)
+        assertFalse(arrived.beginSubmit().send!!.request.shareProfile)
+        // 글이 없었다면 닫을 때 묻지도 않음
+        assertFalse(checked.editContent("").withShareInfo(nothingToShare, names).editor!!.needsDiscardConfirm)
+    }
+
+    @Test
+    fun anEditKeepsItsSharedChoiceEvenWhenTheRowIsHidden() {
+        // 고치기는 통째로 바꾸는 API라 지금 값을 그대로 보냄 (줄이 숨겨져도 공개를 끄지 않음)
+        val mine = reviewItem(55, isMine = true, writer = ReviewWriter(null, null, emptyList())).copy(shareProfile = true, content = "또 올게요")
+        val editing = PlaceReviewUiState(tagList = reviewTagList())
+            .withFirstPage(reviewPage(items = listOf(mine), similarItems = emptyList()))
+            .startEdit(mine)
+            .withShareInfo(nothingToShare, names)
+        assertEquals(ShareProfileRow.Hidden, editing.shareRow)
+        assertTrue(editing.editor!!.draft.shareProfile)
+        assertTrue(editing.beginSubmit().send!!.request.shareProfile)
+    }
+
+    @Test
+    fun theMapSheetDropsACheckMadeWhileLoadingWhenThereIsNothingToShare() {
+        val place = 7L
+        val checkIn = CompletionResponse(completionId = 31, placeId = place, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50)
+        val page = reviewPage(writableVisits = listOf(WritableVisit(31, "2026-12-09T14:20:00")), similarItems = emptyList())
+        val checked = QuestReviewUi().loadingFor(place).withPage(place, page).copy(tagList = reviewTagList())
+            .startWrite(checkIn).editShareProfile(true)
+        val arrived = checked.withShareInfo(nothingToShare, names)
+        assertFalse(arrived.editor!!.draft.shareProfile)
+        assertFalse(arrived.editor!!.needsDiscardConfirm)
     }
 }

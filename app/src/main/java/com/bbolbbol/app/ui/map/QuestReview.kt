@@ -17,6 +17,7 @@ import com.bbolbbol.app.ui.review.ReviewEditorState
 import com.bbolbbol.app.ui.review.ShareProfileRow
 import com.bbolbbol.app.ui.review.beginSubmit
 import com.bbolbbol.app.ui.review.fetchShareInfo
+import com.bbolbbol.app.ui.review.fitShareRow
 import com.bbolbbol.app.ui.review.reviewErrorMessage
 import com.bbolbbol.app.ui.review.shareProfileRow
 import com.bbolbbol.app.ui.review.toggledTag
@@ -281,7 +282,7 @@ internal val QuestReviewUi.shareRow: ShareProfileRow
 
 /** 미리보기 재료(내 온보딩 값, 카테고리 이름)를 받음. 받지 못한 쪽(null)은 지금 값을 그대로 둠 */
 internal fun QuestReviewUi.withShareInfo(mine: OnboardingInfo?, categoryNames: Map<String, String>?): QuestReviewUi =
-    copy(myProfile = mine ?: myProfile, categoryNames = categoryNames ?: this.categoryNames)
+    copy(myProfile = mine ?: myProfile, categoryNames = categoryNames ?: this.categoryNames).let { it.copy(editor = it.editor?.fitShareRow(it.shareRow)) }
 
 /** 쓰기 시트를 닫음. 보내는 중에는 닫지 않음 */
 internal fun QuestReviewUi.closeEditor(): QuestReviewUi = if (editor?.sending == true) this else copy(editor = null)
@@ -296,7 +297,7 @@ internal data class WriteStarted(val state: QuestReviewUi, val send: WriteSend?)
 internal fun QuestReviewUi.beginSubmit(): WriteStarted {
     val current = editor ?: return WriteStarted(this, null)
     val target = current.target as? EditorTarget.Write ?: return WriteStarted(this, null) // 의뢰서에서는 새로 쓰기만 엶 (startWrite)
-    val step = current.beginSubmit(tagList)
+    val step = current.fitShareRow(shareRow).beginSubmit(tagList)
     return WriteStarted(copy(editor = step.editor), step.send?.let { WriteSend(target.completionId, it.request) })
 }
 

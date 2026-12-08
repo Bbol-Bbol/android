@@ -26,10 +26,10 @@ internal fun reviewTagList(maxTags: Int = 3, maxContentLength: Int = 100) = Revi
 )
 
 /** 카테고리 코드 → 이름 (GET place-categories로 받는 표의 일부) */
-internal val reviewCategoryNames = mapOf("CAFE" to "카페", "HISTORIC" to "유적지", "PARK" to "공원", "SHOPPING" to "쇼핑센터")
+internal val reviewCategoryNames = mapOf("CAFE" to "카페", "HERITAGE" to "유적지", "PARK" to "공원", "SHOPPING" to "쇼핑센터")
 
 /** 내 온보딩 값 (GET users/me/onboarding) */
-internal fun myOnboarding(ageGroup: String? = "TWENTIES", gender: String? = "MALE", interests: List<String> = listOf("CAFE", "HISTORIC")) =
+internal fun myOnboarding(ageGroup: String? = "TWENTIES", gender: String? = "MALE", interests: List<String> = listOf("CAFE", "HERITAGE")) =
     OnboardingInfo(ageGroup = ageGroup, gender = gender, interests = interests, onboardingCompleted = true)
 
 /**
