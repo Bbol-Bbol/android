@@ -11,17 +11,20 @@ import com.bbolbbol.app.data.ReviewNetwork
 import com.bbolbbol.app.data.ReviewTagCount
 import com.bbolbbol.app.data.ReviewTagListResponse
 import com.bbolbbol.app.data.reviewCall
-import com.bbolbbol.app.data.reviewCallIgnoringData
+import com.bbolbbol.app.ui.mypage.PickedPhoto
 import com.bbolbbol.app.ui.review.EditorTarget
 import com.bbolbbol.app.ui.review.ReviewEditorState
+import com.bbolbbol.app.ui.review.ReviewSubmission
 import com.bbolbbol.app.ui.review.ShareProfileRow
 import com.bbolbbol.app.ui.review.beginSubmit
 import com.bbolbbol.app.ui.review.fetchShareInfo
 import com.bbolbbol.app.ui.review.fitShareRow
 import com.bbolbbol.app.ui.review.reviewErrorMessage
+import com.bbolbbol.app.ui.review.sendReview
 import com.bbolbbol.app.ui.review.shareProfileRow
 import com.bbolbbol.app.ui.review.toggledTag
 import com.bbolbbol.app.ui.review.withContent
+import com.bbolbbol.app.ui.review.withPhoto
 import com.bbolbbol.app.ui.review.withShareProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -60,6 +63,7 @@ private const val REVIEW_STRIP_CHIPS = 2
  *                   인증 직후 다시 받는 동안(옛 값이라 방금 한 인증이 빠져 있음), 한줄평을 남긴 뒤 새로 받기 전(남긴 방문이 아직 들어 있음),
  *                   그리고 그 다시 받기에 실패했으면 false
  *   writtenFor    = 이 시트에서 한줄평을 남긴 방문(completionId). 다시 받는 동안에도 [한줄평 남기기]가 도로 나오지 않게 함
+ *   photoFailed   = 그 한줄평은 남았는데 같이 고른 사진을 올리지 못함 → "한줄평을 남겼어요" 대신 그 사실을 알림
  *   editor        = [한줄평 남기기]로 연 쓰기 시트 (ui/review/ReviewEditorSheet.kt). null이면 닫힘
  *   tagList       = 쓰기 시트의 키워드 목록과 한도 (GET review-tags). 장소와 상관없어서 한 번 받으면 시트를 닫아도 그대로 둠
  *   shareSupported = 서버가 쓴 사람 정보 공개를 앎 (가장 최근에 받은 띠 응답에 similarItems 칸이 있었음).
@@ -73,6 +77,7 @@ data class QuestReviewUi(
     val failed: Boolean = false,
     val writableKnown: Boolean = false,
     val writtenFor: Long? = null,
+    val photoFailed: Boolean = false,
     val editor: ReviewEditorState? = null,
     val tagList: ReviewTagListResponse? = null,
     val tagListLoading: Boolean = false,
@@ -270,6 +275,9 @@ internal fun QuestReviewUi.toggleTag(code: String): QuestReviewUi {
     return copy(editor = editor?.toggledTag(code, limits.maxTags))
 }
 
+/** 쓰기 시트에서 사진을 고르거나(photo) 뺌(null) */
+internal fun QuestReviewUi.editPhoto(photo: PickedPhoto?): QuestReviewUi = copy(editor = editor?.withPhoto(photo))
+
 /** 쓰기 시트의 "내 정보도 함께 보이기" 체크를 켜거나 끔 */
 internal fun QuestReviewUi.editShareProfile(checked: Boolean): QuestReviewUi = copy(editor = editor?.withShareProfile(checked))
 
@@ -287,8 +295,8 @@ internal fun QuestReviewUi.withShareInfo(mine: OnboardingInfo?, categoryNames: M
 /** 쓰기 시트를 닫음. 보내는 중에는 닫지 않음 */
 internal fun QuestReviewUi.closeEditor(): QuestReviewUi = if (editor?.sending == true) this else copy(editor = null)
 
-/** 서버로 보낼 쓰기 하나: 어느 방문에(completionId) 무엇을(request) */
-internal data class WriteSend(val completionId: Long, val request: PlaceReviewRequest)
+/** 서버로 보낼 쓰기 하나: 어느 방문에(completionId) 무엇을(request). photo = 한줄평을 보낸 다음 올릴 사진 (안 골랐으면 null) */
+internal data class WriteSend(val completionId: Long, val request: PlaceReviewRequest, val photo: PickedPhoto? = null)
 
 /** [남기기]를 누른 결과: 새 상태와, 서버로 보낼 것(send). send가 null이면 보내지 않음 */
 internal data class WriteStarted(val state: QuestReviewUi, val send: WriteSend?)
@@ -298,7 +306,7 @@ internal fun QuestReviewUi.beginSubmit(): WriteStarted {
     val current = editor ?: return WriteStarted(this, null)
     val target = current.target as? EditorTarget.Write ?: return WriteStarted(this, null) // 의뢰서에서는 새로 쓰기만 엶 (startWrite)
     val step = current.fitShareRow(shareRow).beginSubmit(tagList)
-    return WriteStarted(copy(editor = step.editor), step.send?.let { WriteSend(target.completionId, it.request) })
+    return WriteStarted(copy(editor = step.editor), step.send?.let { WriteSend(target.completionId, it.request, it.photo) })
 }
 
 /** 지금 떠 있는 시트가 그 방문(completionId)에 쓰는 시트인지. 응답이 오기 전에 장소 시트를 닫았으면 false */
@@ -307,10 +315,11 @@ private fun QuestReviewUi.isWritingFor(completionId: Long): Boolean =
 
 /**
  * 쓰기가 서버에서 잘 끝남: 시트를 닫고 그 방문에 남겼다고 적어 둠 → 버튼 자리에 "한줄평을 남겼어요".
- * 받아 둔 "한줄평을 안 쓴 방문"에는 그 방문이 아직 들어 있어서, 띠를 다시 받을 때까지 믿지 않음 (writableKnown = false)
+ * 받아 둔 "한줄평을 안 쓴 방문"에는 그 방문이 아직 들어 있어서, 띠를 다시 받을 때까지 믿지 않음 (writableKnown = false).
+ *   photoDone = 같이 고른 사진까지 올라감 (sendReview). false면 한줄평만 남은 것이라 버튼 자리에 그 사실을 알림
  */
-internal fun QuestReviewUi.afterWriteSuccess(completionId: Long): QuestReviewUi =
-    if (!isWritingFor(completionId)) this else copy(editor = null, writtenFor = completionId, writableKnown = false)
+internal fun QuestReviewUi.afterWriteSuccess(completionId: Long, photoDone: Boolean = true): QuestReviewUi =
+    if (!isWritingFor(completionId)) this else copy(editor = null, writtenFor = completionId, writableKnown = false, photoFailed = !photoDone)
 
 /**
  * 쓰기가 실패함: 시트를 둔 채 이유를 적음 (고쳐서 다시 보낼 수 있음. 문구는 ui/review/ReviewLogic.kt의 reviewErrorMessage).
@@ -388,6 +397,7 @@ internal class QuestReviewController(
     fun editContent(text: String) = updateReview { it.editContent(text) }
     fun toggleTag(code: String) = updateReview { it.toggleTag(code) }
     fun setShareProfile(checked: Boolean) = updateReview { it.editShareProfile(checked) }
+    fun setPhoto(photo: PickedPhoto?) = updateReview { it.editPhoto(photo) }
     fun closeEditor() = updateReview { it.closeEditor() }
 
     /**
@@ -419,8 +429,8 @@ internal class QuestReviewController(
     }
 
     /**
-     * 쓰기 시트의 [남기기]. 보내기 전 검사에 걸리거나 이미 보내는 중이면 보내지 않음.
-     * 응답 본문은 쓰지 않고 HTTP 성공만 봄 (ReviewApi.kt의 reviewCallIgnoringData). 남겼으면 띠를 다시 받음
+     * 쓰기 시트와 축하 창(QuestReviewQuickPick.kt)의 [남기기]. 보내기 전 검사에 걸리거나 이미 보내는 중이면 보내지 않음.
+     * 한줄평을 보내고 사진을 골랐으면 이어서 올림 (ui/review/ReviewEditorSheet.kt의 sendReview). 남겼으면 띠를 다시 받음
      */
     fun submit() {
         val started = ui.value.review.beginSubmit()
@@ -428,16 +438,19 @@ internal class QuestReviewController(
         val send = started.send ?: return
         val completionId = send.completionId
         scope.launch {
-            val result = reviewCallIgnoringData { ReviewNetwork.api.write(completionId, send.request) }
+            val result = sendReview(ReviewSubmission(EditorTarget.Write(completionId, visitedAt = ""), send.request, send.photo))
             updateReview { review ->
                 result.fold(
-                    onSuccess = { review.afterWriteSuccess(completionId) },
+                    onSuccess = { photoDone -> review.afterWriteSuccess(completionId, photoDone) },
                     onFailure = { e -> review.afterWriteFailure(completionId, e) },
                 )
             }
             // 남겼으면(이미 남긴 방문이었던 것도) 띠의 한줄평 수와 최신 한 줄, "한줄평을 안 쓴 방문"을 새로 받음
             val now = ui.value.review
-            if (now.writtenFor == completionId) now.placeId?.let(::reload)
+            if (now.writtenFor == completionId) {
+                ui.update { it.copy(celebrate = false) } // 축하 창의 빠른 키워드로 남긴 것이면 축하 창도 닫음
+                now.placeId?.let(::reload)
+            }
         }
     }
 }

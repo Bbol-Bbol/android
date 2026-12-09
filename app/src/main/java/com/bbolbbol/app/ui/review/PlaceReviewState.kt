@@ -9,6 +9,7 @@ import com.bbolbbol.app.data.ReviewTagCount
 import com.bbolbbol.app.data.ReviewTagListResponse
 import com.bbolbbol.app.data.WritableVisit
 import com.bbolbbol.app.ui.mypage.Paged
+import com.bbolbbol.app.ui.mypage.PickedPhoto
 
 // =====================================================================================
 // 장소 한줄평 화면의 상태와, 상태를 바꾸는 규칙 (화면 없이 테스트함: PlaceReviewStateTest).
@@ -269,6 +270,10 @@ internal fun PlaceReviewUiState.toggleTag(code: String): PlaceReviewUiState {
 internal fun PlaceReviewUiState.editShareProfile(checked: Boolean): PlaceReviewUiState =
     copy(editor = editor?.withShareProfile(checked))
 
+/** 쓰기 시트에서 사진을 고르거나(photo) 뺌(null) */
+internal fun PlaceReviewUiState.editPhoto(photo: PickedPhoto?): PlaceReviewUiState =
+    copy(editor = editor?.withPhoto(photo))
+
 /** 쓰기 시트를 닫음. 보내는 중에는 닫지 않음 */
 internal fun PlaceReviewUiState.closeEditor(): PlaceReviewUiState =
     if (editor?.sending == true) this else copy(editor = null)
@@ -291,9 +296,16 @@ internal fun PlaceReviewUiState.beginSubmit(): Started<ReviewSubmission> {
 internal const val WRITTEN_NOTICE = "한줄평을 남겼어요"
 internal const val EDITED_NOTICE = "한줄평을 고쳤어요"
 
-/** 쓰기·고치기가 서버에서 잘 끝남: 시트를 닫고 알린 뒤 목록을 첫 쪽부터 다시 받음 */
-internal fun PlaceReviewUiState.afterSubmitSuccess(): Outcome {
-    val notice = if (editor?.target is EditorTarget.Edit) EDITED_NOTICE else WRITTEN_NOTICE
+/**
+ * 쓰기·고치기가 서버에서 잘 끝남: 시트를 닫고 알린 뒤 목록을 첫 쪽부터 다시 받음.
+ *   photoDone = 사진까지 됨 (sendReview). 한줄평은 남았는데 사진만 못 올렸으면(못 뗐으면) false → 그 사실을 알림. 사진은 [수정]에서 다시 붙임
+ */
+internal fun PlaceReviewUiState.afterSubmitSuccess(photoDone: Boolean = true): Outcome {
+    val notice = when {
+        !photoDone -> PHOTO_FAILED_NOTICE
+        editor?.target is EditorTarget.Edit -> EDITED_NOTICE
+        else -> WRITTEN_NOTICE
+    }
     return Outcome(copy(editor = null, notice = notice), reload = true)
 }
 

@@ -6,13 +6,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -72,28 +77,37 @@ fun Confetti(modifier: Modifier = Modifier) {
     }
 }
 
-/** 축하 창: 폭죽 + 제목과 내용. [좋아요]나 아무 곳을 누르면 닫힘 */
+/**
+ * 축하 창: 폭죽 + 제목과 내용. [좋아요]나 아무 곳을 누르면 닫힘.
+ *   extra = 내용 아래에 더 넣을 것 (퀘스트 달성 창의 한줄평 키워드 고르기, ui/review/ReviewWrite.kt의 QuickReviewPick).
+ *           있으면 [좋아요] 대신 extra가 자기 버튼을 그리고, 고르다가 실수로 닫히지 않게 카드 안을 눌러서는 닫히지 않음 (카드 밖은 닫힘).
+ *           칩이 여러 줄이라 카드를 넓히고 마스코트를 줄이며, 작은 화면에서는 카드 안이 스크롤됨
+ */
 @Composable
-fun Celebration(title: String, lines: List<String>, onDismiss: () -> Unit) {
+fun Celebration(title: String, lines: List<String>, onDismiss: () -> Unit, extra: (@Composable ColumnScope.() -> Unit)? = null) {
     // usePlatformDefaultWidth = false: 폭죽이 화면 전체에 터지게 창을 화면만큼 키움
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
-            Surface(shape = MaterialTheme.shapes.large, modifier = Modifier.padding(40.dp)) {
+            val cardModifier = if (extra == null) Modifier.padding(40.dp) else Modifier
+                .padding(horizontal = 24.dp, vertical = 40.dp)
+                .pointerInput(Unit) { detectTapGestures() } // 카드 안 빈 곳을 눌러도 닫히지 않게 누름을 여기서 받음
+            Surface(shape = MaterialTheme.shapes.large, modifier = cardModifier) {
                 Column(
-                    Modifier.padding(24.dp),
+                    (if (extra == null) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // 마스코트가 흰색이라 하늘색 동그라미 위에 그림
-                    Box(Modifier.size(112.dp).background(BbolSky, CircleShape), contentAlignment = Alignment.Center) {
-                        PawMascot(Modifier.size(80.dp))
+                    val mascot = if (extra == null) 112.dp else 80.dp
+                    Box(Modifier.size(mascot).background(BbolSky, CircleShape), contentAlignment = Alignment.Center) {
+                        PawMascot(Modifier.size(mascot * 5 / 7))
                     }
                     Text(title, style = MaterialTheme.typography.titleLarge)
                     lines.forEach { Text(it, textAlign = TextAlign.Center) }
-                    Button(onClick = onDismiss, Modifier.padding(top = 8.dp)) { Text("좋아요") }
+                    if (extra == null) Button(onClick = onDismiss, Modifier.padding(top = 8.dp)) { Text("좋아요") } else extra()
                 }
             }
             Confetti(Modifier.fillMaxSize())

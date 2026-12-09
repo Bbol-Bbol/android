@@ -498,7 +498,7 @@ private fun QuestPaperContent(
                         }
                         // 방금 인증했으면 [한줄평 남기기] 한 줄, 남긴 뒤에는 "한줄평을 남겼어요" (QuestReviewStrip.kt). 그 밖에는 아무것도 그리지 않음
                         // 누르면 화면을 옮기지 않고 지도 화면 위에 쓰기 시트가 뜸 (옮기면 돌아올 때 두루마리 펼침과 CLEAR 도장이 다시 재생됨)
-                        WriteReviewLine(writeReviewRow(done, ui.review), onWrite = onWriteReview)
+                        WriteReviewLine(writeReviewRow(done, ui.review), ui.review.photoFailed, onWrite = onWriteReview)
                         // ---- 아래 버튼 줄 ----
                         // 인증 후: [카드로 공유 | 파티 퀘스트 만들기]를 보상 칸처럼 반반 나란히 (둘 다 40dp 한 줄)
                         //   두 버튼 모두 연보라 바탕(QuestRewardBg), 테두리 없이 양끝이 둥근 모양(CircleShape)
