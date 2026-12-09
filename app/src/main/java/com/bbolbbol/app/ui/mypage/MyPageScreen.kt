@@ -1,5 +1,6 @@
 package com.bbolbbol.app.ui.mypage
 
+import android.Manifest
 import android.content.ContentResolver
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -46,6 +47,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Network
+import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.ProfileColorRequest
 import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
@@ -53,6 +55,10 @@ import com.bbolbbol.app.ui.course.CourseProgress
 import com.bbolbbol.app.ui.course.PALACE_TOUR
 import com.bbolbbol.app.ui.course.acceptCourseNext
 import com.bbolbbol.app.ui.course.loadCourseProgress
+import com.bbolbbol.app.ui.home.GeoPoint
+import com.bbolbbol.app.ui.home.needsRecommendRefresh
+import com.bbolbbol.app.ui.map.granted
+import com.bbolbbol.app.ui.map.rememberMyLocation
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
 import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
@@ -86,6 +92,7 @@ import java.time.YearMonth
 //   4) 카테고리 카드: 같은 기간의 카테고리 도넛 + 오른쪽에 세로 범례 ("이번 주 카테고리" / "12월 카테고리" / "2026년 카테고리")
 // 20단계에 더한 카드 (와이어프레임에 없음):
 //   1-2) 연작 퀘스트 카드 (내 파티 퀘스트 줄 아래, 기간 탭 위): 궁궐 순례 도장 다섯 칸 + [다음 목적지 길잡이] (MyPageCourseCard.kt)
+//   5) 주변 도감 카드 (맨 아래): 내 위치에서 2km 안의 장소 중 가 본 곳을 카테고리별로 "카페 3/12" (MyPageCollection.kt)
 //
 // 쓰는 API (ApiService.kt에 정의, api-docs 기준):
 //   GET /users/me               닉네임, 프로필 바탕색(profileColor), 프로필 사진 주소(profileImageUrl)
@@ -96,6 +103,7 @@ import java.time.YearMonth
 //   GET /place-categories       카테고리 코드 → 이름 (도넛 범례 글자. MyPageCommon.kt의 fetchCategoryNames)
 //   GET /users/me/completions?from=2026-11-05&to=2026-11-05  도장을 누른 그날의 방문 기록 → 바텀시트 (사진, 장소, 시간)
 //   GET /places?category=HERITAGE&...  다섯 궁을 덮는 원으로 한 번 → 연작 퀘스트 카드의 진행률 (ui/course/CourseLoader.kt)
+//   GET /places?lat=&lng=&radius=2000&size=200  내 위치 주변 장소 → 주변 도감 카드 (장소마다 오는 visitedBefore로 셈)
 //
 // 프로필 동그라미: 사진이 있으면 사진, 없으면 고른 바탕색 동그라미 안의 발바닥(PawAvatar, 발바닥 모양은 그대로).
 // 누르면 "프로필 꾸미기" 바텀시트(바탕색 8개, 앨범에서 사진 고르기, 사진 지우기). 고르면 미리보기만 바뀌고 [확인]을 눌러야 저장
@@ -105,6 +113,7 @@ import java.time.YearMonth
 //   MyPageCalendar.kt          기간 카드 (발바닥 달력, 주간 한 줄, 연간 히트맵)  → PeriodActivityCard
 //   MyPageCategoryDonut.kt     카테고리 도넛 카드                          → CategoryCard
 //   MyPageCourseCard.kt        연작 퀘스트 카드 (궁궐 순례 도장 다섯 칸)         → CourseCard
+//   MyPageCollection.kt        주변 도감 카드 (카테고리별 가 본 곳 / 전체)        → CollectionCard
 //   MyPageDayActivitySheet.kt  도장을 누르면 올라오는 하루 바텀시트 내용        → DayActivitySheet
 //   ProfileEditSheet.kt        프로필 동그라미와 "프로필 꾸미기" 바텀시트 내용   → EditableProfileAvatar, ProfileEditSheet
 // =====================================================================================
@@ -209,6 +218,11 @@ data class MyPageUiState(
     val courseProgress: CourseProgress? = null, // 받은 진행률. 아직 못 받았으면 null
     val courseLoading: Boolean = false,
     val courseFailed: Boolean = false, // 요청이 실패함 → 카드에 "불러오지 못했어요" (서버에서 못 찾은 장소의 "준비 중"과 다름)
+
+    // 5) 주변 도감 카드 (MyPageCollection.kt). 내 위치를 알게 되면 GET /places(2km, 200곳)를 받아 카테고리별로 가 본 곳을 셈
+    val collection: CollectionStats? = null, // 받은 도감. 아직 못 받았으면(위치를 모름, 받는 중, 실패) null
+    val collectionLoading: Boolean = false,
+    val collectionFailed: Boolean = false,
 )
 
 class MyPageViewModel : ViewModel() {
@@ -232,6 +246,8 @@ class MyPageViewModel : ViewModel() {
 
     fun refresh() {
         val editsAtStart = profileEdits
+        // 주변 도감의 기준 위치를 비움 → 이 뒤에 처음 오는 내 위치로 도감을 새로 받음 (locationUpdated)
+        collectionAt = null
         refreshJob?.cancel() // 이전 요청 취소. 안의 async 3개도 같이 취소됨
         // 기간 통계는 따로 불러옴 (보고 있던 탭과 기간 그대로. 하위 화면에서 돌아와도 유지됨)
         loadPeriod(_ui.value.period, _ui.value.anchor)
@@ -265,6 +281,8 @@ class MyPageViewModel : ViewModel() {
                     profileImageUrl = if (m != null && profileEdits == editsAtStart) m.profileImageUrl else s.profileImageUrl,
                     totalPoint = point.getOrNull()?.totalPoint ?: s.totalPoint,
                     categoryNames = names.getOrNull() ?: s.categoryNames,
+                    // 도감을 먼저 받고 카테고리 이름을 나중에 받았으면, 줄 이름(과 이름 순 정렬)을 새 이름으로 다시 만듦
+                    collection = collectionPlaces?.let { collectionStats(it, names.getOrNull() ?: s.categoryNames) } ?: s.collection,
                 )
             }
         }
@@ -389,6 +407,42 @@ class MyPageViewModel : ViewModel() {
         }
     }
 
+    // ---------------- 5) 주변 도감 카드 ----------------
+
+    /** 도감을 마지막으로 받은 기준 위치. 여기서 500m 넘게 멀어지면 다시 받음. 마이 탭에 들어올 때 비움 (refresh) */
+    private var collectionAt: GeoPoint? = null
+
+    /** 마지막으로 받은 주변 장소. 카테고리 이름을 늦게 받았을 때 도감을 다시 만드는 데 씀 (refresh). 못 받았으면 null */
+    private var collectionPlaces: List<Place>? = null
+
+    /** 지금 진행 중인 도감 불러오기. 새로 받기 시작하면 이전 것을 취소함 */
+    private var collectionJob: Job? = null
+
+    /**
+     * 마이페이지가 받는 내 위치가 바뀔 때마다 부름 (처음에는 기기가 기억하는 마지막 위치, 그 뒤로는 화면이 보이는 동안 5초마다).
+     * 처음 알게 됐을 때와 도감을 받은 곳에서 500m 넘게 떨어졌을 때만 받음 (홈 추천과 같은 규칙: ui/home/의 needsRecommendRefresh).
+     * 5초마다 오는 위치로 매번 서버를 부르지 않으려는 것.
+     * 받는 동안에는 전에 받은 도감을 그대로 보여 주고, 실패하면 비우고 카드에 "불러오지 못했어요" (다음에 마이 탭에 들어오면 다시 받음)
+     */
+    fun locationUpdated(lat: Double, lng: Double) {
+        val now = GeoPoint(lat, lng)
+        if (!needsRecommendRefresh(collectionAt, now)) return
+        collectionAt = now
+        collectionJob?.cancel()
+        _ui.update { it.copy(collectionLoading = true, collectionFailed = false) }
+        collectionJob = viewModelScope.launch {
+            val result = apiCall { Network.api.places(lat, lng, COLLECTION_RADIUS_M, size = COLLECTION_SIZE) }
+            collectionPlaces = result.getOrNull()?.places
+            _ui.update { s ->
+                s.copy(
+                    collectionLoading = false,
+                    collectionFailed = result.isFailure,
+                    collection = result.getOrNull()?.let { collectionStats(it.places, s.categoryNames) },
+                )
+            }
+        }
+    }
+
     // ---------------- 2), 3), 4) 기간 탭과 기간 통계 ----------------
 
     /** 지금 진행 중인 기간 통계 불러오기. 탭이나 < > 를 빠르게 누르면 이전 요청을 취소해서 늦게 온 응답이 새 기간을 덮어쓰지 않게 함 */
@@ -500,9 +554,22 @@ fun MyPageScreen(
     // 이 화면이 그려질 때마다(탭 이동, 하위 화면에서 돌아옴) 새로 불러옴
     LaunchedEffect(Unit) { vm.refresh() }
 
+    val context = LocalContext.current
+    // 주변 도감 카드가 쓰는 내 위치 (홈과 같은 rememberMyLocation: 이미 허용된 위치만 쓰고, 여기서는 권한을 요청하지 않음).
+    // 위치가 올 때마다(5초) 알려 주지만, 도감은 처음 알게 됐을 때와 500m 넘게 움직였을 때만 다시 받음 (vm.locationUpdated)
+    val myLocation = rememberMyLocation()
+    LaunchedEffect(myLocation.location) { myLocation.location?.let { vm.locationUpdated(it.latitude, it.longitude) } }
+    // 위치를 몰라 도감을 못 받을 때의 안내 (권한 없음 / GPS 꺼짐 / 시간 초과 / 찾는 중).
+    // 권한은 여기서도 바로 확인함: myLocation.coarse는 화면이 다 넘어온 뒤(resume)에야 채워져서, 그 전 잠깐 "위치를 허용하면"이 잘못 보임
+    val collectionNotice = collectionLocationNotice(
+        locationKnown = myLocation.location != null,
+        coarse = myLocation.coarse || context.granted(Manifest.permission.ACCESS_COARSE_LOCATION),
+        gpsOn = myLocation.gpsOn,
+        timedOut = myLocation.timedOut,
+    )
+
     // 프로필 사진 고르기: 안드로이드 사진 선택기 (이미지만). 사진 선택기는 권한을 묻지 않음.
     // 고르지 않고 돌아오면 uri가 null이라 아무것도 안 함
-    val context = LocalContext.current
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.pickProfilePhoto(context.contentResolver, uri)
     }
@@ -556,6 +623,8 @@ fun MyPageScreen(
             )
             // 같은 기간의 카테고리 도넛
             CategoryCard(ui)
+            // 주변 도감: 내 위치에서 2km 안의 장소 중 가 본 곳을 카테고리별로 (MyPageCollection.kt)
+            CollectionCard(ui.collection, ui.collectionLoading, ui.collectionFailed, collectionNotice)
         }
 
         // 불러오기 실패 알림 (ui.theme의 FloatingErrorBanner, 알약 모양. 글자 크기는 지도 화면 알림과 같음).
