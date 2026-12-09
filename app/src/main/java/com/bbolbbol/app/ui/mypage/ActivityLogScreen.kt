@@ -412,7 +412,7 @@ private const val FULL_DECODE_PX = 2048
  * - 오른쪽 위 X, 휴대폰 뒤로가기, 사진 바깥 누르기 → onDismiss (ViewModel.closePhoto)
  */
 @Composable
-private fun PhotoViewerDialog(url: String, onDismiss: () -> Unit) {
+internal fun PhotoViewerDialog(url: String, onDismiss: () -> Unit) { // 한줄평 화면(ui/review/)의 사진도 이 창으로 크게 봄
     Dialog(
         onDismissRequest = onDismiss, // 뒤로가기 / 바깥 누르기
         properties = DialogProperties(usePlatformDefaultWidth = false), // 기본 다이얼로그 폭 제한을 풀어서 화면 전체를 씀

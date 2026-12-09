@@ -1,6 +1,7 @@
 package com.bbolbbol.app.ui.review
 
 import com.bbolbbol.app.data.ApiException
+import com.bbolbbol.app.data.OnboardingInfo
 import com.bbolbbol.app.data.PlaceReviewItem
 import com.bbolbbol.app.data.PlaceReviewPage
 import com.bbolbbol.app.data.ReviewCodes
@@ -8,6 +9,7 @@ import com.bbolbbol.app.data.ReviewTagCount
 import com.bbolbbol.app.data.ReviewTagListResponse
 import com.bbolbbol.app.data.WritableVisit
 import com.bbolbbol.app.ui.mypage.Paged
+import com.bbolbbol.app.ui.mypage.PickedPhoto
 
 // =====================================================================================
 // 장소 한줄평 화면의 상태와, 상태를 바꾸는 규칙 (화면 없이 테스트함: PlaceReviewStateTest).
@@ -15,6 +17,7 @@ import com.bbolbbol.app.ui.mypage.Paged
 //
 //   목록      첫 쪽(withFirstPage)은 통째로 바꾸고, 다음 쪽(withMorePage)은 이어 붙임.
 //             쓰기·고치기·지우기 뒤에는 응답을 목록에 끼우지 않고 첫 쪽부터 다시 받음 (응답에 닉네임·isMine이 없음)
+//   비슷한 사람  첫 쪽이 준 "나와 취향이 비슷한 사람"의 한줄평 3개까지를 목록 위 칸에 따로 보임. 다음 쪽을 받아도 그대로
 //   쓰기      [한줄평 쓰기] → 방문 1개면 바로 쓰기 시트, 2개 이상이면 방문 고르기 → 쓰기 시트 → 보내기
 //   고치기    내 한줄평의 [수정] → 지금 값을 채운 쓰기 시트 → 보내기
 //   지우기    [삭제] → 확인 창 → 보내기
@@ -46,12 +49,21 @@ internal data class PlaceReviewUiState(
     // 보이는 목록을 둔 채 첫 쪽부터 다시 받는 중 (쓰기·고치기·지우기 뒤, 목록이 어긋났을 때).
     // 그동안 "한줄평을 안 쓴 방문"은 옛 값이라(방금 쓴 방문이 남아 있음) 쓰기를 시작하지 않음
     val refreshing: Boolean = false,
-    // 아래 다섯은 첫 쪽 응답의 값
+    // 아래 일곱은 첫 쪽 응답의 값
     val canWrite: Boolean = false,
     val writableVisits: List<WritableVisit> = emptyList(), // 한줄평을 안 쓴 내 방문 (최신순)
     val totalCount: Long = 0, // 장소 전체의 한줄평 수 (숨긴 것 제외)
     val tagCounts: List<ReviewTagCount> = emptyList(), // 키워드별 한줄평 수 (많은 순)
     val writtenVisits: List<String> = emptyList(), // 첫 쪽 안에 있는 내 한줄평들의 방문 시각 (방문 고르기의 "이미 쓴 방문" 안내)
+    // "나와 취향이 비슷한 사람" 칸의 한줄평 (비슷한 순, 3개까지). 같은 한줄평이 아래 목록(list)에도 있을 수 있음
+    val similarItems: List<PlaceReviewItem> = emptyList(),
+    // 서버가 쓴 사람 정보 공개를 앎 (첫 쪽 응답에 similarItems 칸이 있었음). 모르는 옛 서버면 쓰기 시트의 체크 줄을 숨김.
+    // 서버가 어떤 것인지는 쪽마다 달라지지 않으므로 첫 쪽 받기에 실패해도 지우지 않음
+    val shareSupported: Boolean = false,
+    // 카테고리 코드 → 이름 (GET place-categories). 쓴 사람의 관심사 글자와 쓰기 시트의 미리보기에 씀. 못 받았으면 빈 맵
+    val categoryNames: Map<String, String> = emptyMap(),
+    // 내 온보딩 값 (GET users/me/onboarding). 쓰기 시트의 "내 정보도 함께 보이기" 미리보기에 씀. 아직 못 받았거나 받지 못했으면 null
+    val myProfile: OnboardingInfo? = null,
     // 키워드 목록과 한도 (GET review-tags). 쓰기 시트가 이걸로 칩을 그림. 못 받았으면 시트에서 다시 받음
     val tagList: ReviewTagListResponse? = null,
     val tagListLoading: Boolean = false,
@@ -71,13 +83,28 @@ internal data class PlaceReviewUiState(
     /** "한줄평을 안 쓴 방문이 N번 있어요" 배너를 보일지 */
     val showWriteBanner: Boolean
         get() = list.loaded && canWrite && writableVisits.isNotEmpty()
+
+    /** "나와 취향이 비슷한 사람" 칸을 보일지: 서버가 준 것이 있을 때만 (옛 서버이거나 겹치는 사람이 없으면 숨김) */
+    val showSimilar: Boolean
+        get() = list.loaded && similarItems.isNotEmpty()
+
+    /** 쓰기 시트의 "내 정보도 함께 보이기" 줄을 보일지와 미리보기 글 (ReviewLogic.kt의 shareProfileRow) */
+    val shareRow: ShareProfileRow
+        get() = shareProfileRow(shareSupported, myProfile, categoryNames)
 }
 
 // ---------------- 목록 ----------------
 
 /** 첫 쪽에서 온 값들을 비움 (첫 쪽 받기에 실패했을 때: 옛 배너와 집계가 남지 않게) */
 private fun PlaceReviewUiState.withoutFirstPage(): PlaceReviewUiState =
-    copy(canWrite = false, writableVisits = emptyList(), totalCount = 0, tagCounts = emptyList(), writtenVisits = emptyList())
+    copy(
+        canWrite = false,
+        writableVisits = emptyList(),
+        totalCount = 0,
+        tagCounts = emptyList(),
+        writtenVisits = emptyList(),
+        similarItems = emptyList(),
+    )
 
 /** 첫 쪽을 처음부터 받기 시작 (화면을 열 때, [다시 시도]). 화면은 가운데 동그라미만 보임 */
 internal fun PlaceReviewUiState.loadingFirstPage(): PlaceReviewUiState =
@@ -91,7 +118,7 @@ internal fun PlaceReviewUiState.refreshingFirstPage(): PlaceReviewUiState =
     copy(list = list.copy(loading = true, error = null), gone = false, refreshing = true)
 
 /**
- * 첫 쪽을 받음: 목록과 집계, 쓸 수 있는 방문을 통째로 바꿈.
+ * 첫 쪽을 받음: 목록과 집계, 쓸 수 있는 방문, "나와 취향이 비슷한 사람" 칸을 통째로 바꿈.
  * 화면을 열 때 쓰기로 바로 가 달라는 방문(pendingWriteCompletionId)이 있으면 이때 한 번 쓰고 비움:
  *   - 받아 온 writableVisits에 그 방문이 있으면 쓰기 시트를 엶
  *   - 없으면(이미 한줄평을 쓴 방문) 열지 않고 "이 방문에는 이미 한줄평을 남겼어요"를 알림. 시트 없이 목록만 열리는 이유를 알려 주려고.
@@ -107,6 +134,8 @@ internal fun PlaceReviewUiState.withFirstPage(page: PlaceReviewPage): PlaceRevie
         totalCount = page.totalCount,
         tagCounts = page.tagCounts,
         writtenVisits = page.items.filter { it.isMine }.map { it.visitedAt },
+        similarItems = similarReviewsOf(page),
+        shareSupported = page.similarItems != null,
         pendingWriteCompletionId = null,
     )
     val requested = pendingWriteCompletionId ?: return base
@@ -137,7 +166,10 @@ internal fun PlaceReviewUiState.startLoadingMore(): PlaceReviewUiState? =
     if (list.loading || !list.loaded || !list.hasNext || list.nextCursor == null) null
     else copy(list = list.copy(loading = true, error = null))
 
-/** 다음 쪽을 받음: 목록 끝에 이어 붙임 (같은 한줄평이 또 오면 한 번만). 집계와 쓸 수 있는 방문은 첫 쪽의 값을 그대로 둠 */
+/**
+ * 다음 쪽을 받음: 목록 끝에 이어 붙임 (같은 한줄평이 또 오면 한 번만).
+ * 집계와 쓸 수 있는 방문, "나와 취향이 비슷한 사람" 칸은 첫 쪽의 값을 그대로 둠 (다음 쪽의 similarItems는 늘 빈 목록이라 쓰지 않음)
+ */
 internal fun PlaceReviewUiState.withMorePage(page: PlaceReviewPage): PlaceReviewUiState =
     copy(
         list = list.copy(
@@ -152,6 +184,39 @@ internal fun PlaceReviewUiState.withMorePage(page: PlaceReviewPage): PlaceReview
 /** 다음 쪽을 못 받음: 받은 목록은 그대로 두고 목록 끝에 이유를 보임 */
 internal fun PlaceReviewUiState.withMorePageError(e: Throwable): PlaceReviewUiState =
     copy(list = list.copy(loading = false, error = reviewErrorMessage(e)))
+
+// ---------------- 나와 취향이 비슷한 사람, 목록 줄의 key ----------------
+
+/** "나와 취향이 비슷한 사람" 칸에 보일 한줄평 수 */
+internal const val SIMILAR_REVIEW_LIMIT = 3
+
+/**
+ * 첫 쪽 응답 → "나와 취향이 비슷한 사람" 칸의 한줄평. 서버가 준 순서(비슷한 순) 그대로 3개까지 (더 와도 3개, 같은 한줄평은 한 번만).
+ * 그 칸이 없는 옛 서버(null)이거나 관심사가 겹치는 사람이 없으면(빈 목록) 빈 목록 → 칸을 그리지 않음
+ */
+internal fun similarReviewsOf(page: PlaceReviewPage): List<PlaceReviewItem> =
+    page.similarItems.orEmpty().distinctBy { it.reviewId }.take(SIMILAR_REVIEW_LIMIT)
+
+/** 목록(LazyColumn)에서 "나와 취향이 비슷한 사람" 칸 제목 줄의 key */
+internal const val SIMILAR_TITLE_KEY = "similar-title"
+
+/** 아래 최신순 목록에서 한줄평 한 줄의 key: 한줄평 id (다음 쪽이 오거나 목록을 다시 받아도 같은 줄로 알아봄) */
+internal fun reviewRowKey(reviewId: Long): Any = reviewId
+
+/**
+ * 위 "나와 취향이 비슷한 사람" 칸에서 한줄평 한 줄의 key: "similar-57".
+ * 같은 한줄평이 아래 목록에도 나오므로 id만 key로 쓰면 한 목록에 같은 key가 둘이 되어 앱이 죽음 (LazyColumn은 key가 겹치면 예외를 던짐)
+ */
+internal fun similarRowKey(reviewId: Long): String = "similar-$reviewId"
+
+// ---------------- 쓴 사람 정보에 쓰는 값 ----------------
+
+/**
+ * 내 온보딩 값(쓰기 시트의 미리보기)과 카테고리 이름(관심사 글자)을 받음.
+ * 받지 못한 쪽(null)은 지금 값을 그대로 둠: 받아 둔 미리보기가 다시 받다가 실패했다고 사라지지 않음
+ */
+internal fun PlaceReviewUiState.withShareInfo(mine: OnboardingInfo?, categoryNames: Map<String, String>?): PlaceReviewUiState =
+    copy(myProfile = mine ?: myProfile, categoryNames = categoryNames ?: this.categoryNames).let { it.copy(editor = it.editor?.fitShareRow(it.shareRow)) }
 
 // ---------------- 쓰기, 고치기 ----------------
 
@@ -187,7 +252,7 @@ internal fun PlaceReviewUiState.writeForPickedVisit(): PlaceReviewUiState {
 
 internal fun PlaceReviewUiState.closePicker(): PlaceReviewUiState = copy(picker = null)
 
-/** 내 한줄평의 [수정]: 지금 값을 채운 쓰기 시트를 엶. 남의 한줄평이면 아무것도 안 함 */
+/** 내 한줄평의 [수정]: 지금 값(내용, 키워드, 내 정보 공개 여부)을 채운 쓰기 시트를 엶. 남의 한줄평이면 아무것도 안 함 */
 internal fun PlaceReviewUiState.startEdit(item: PlaceReviewItem): PlaceReviewUiState =
     if (overlayOpen || !item.isMine) this else copy(editor = editorForEdit(item))
 
@@ -200,6 +265,14 @@ internal fun PlaceReviewUiState.toggleTag(code: String): PlaceReviewUiState {
     val limits = tagList ?: return this
     return copy(editor = editor?.toggledTag(code, limits.maxTags))
 }
+
+/** 쓰기 시트의 "내 정보도 함께 보이기" 체크를 켜거나 끔 */
+internal fun PlaceReviewUiState.editShareProfile(checked: Boolean): PlaceReviewUiState =
+    copy(editor = editor?.withShareProfile(checked))
+
+/** 쓰기 시트에서 사진을 고르거나(photo) 뺌(null) */
+internal fun PlaceReviewUiState.editPhoto(photo: PickedPhoto?): PlaceReviewUiState =
+    copy(editor = editor?.withPhoto(photo))
 
 /** 쓰기 시트를 닫음. 보내는 중에는 닫지 않음 */
 internal fun PlaceReviewUiState.closeEditor(): PlaceReviewUiState =
@@ -216,16 +289,23 @@ internal data class Outcome(val state: PlaceReviewUiState, val reload: Boolean)
  * 보내는 중이거나 한도를 못 받았으면 안 보내고, 보내기 전 검사에 걸리면 이유를 적고, 통과하면 초안 전체를 담은 요청을 보냄
  */
 internal fun PlaceReviewUiState.beginSubmit(): Started<ReviewSubmission> {
-    val step = editor?.beginSubmit(tagList) ?: return Started(this, null)
+    val step = editor?.fitShareRow(shareRow)?.beginSubmit(tagList) ?: return Started(this, null)
     return Started(copy(editor = step.editor), step.send)
 }
 
 internal const val WRITTEN_NOTICE = "한줄평을 남겼어요"
 internal const val EDITED_NOTICE = "한줄평을 고쳤어요"
 
-/** 쓰기·고치기가 서버에서 잘 끝남: 시트를 닫고 알린 뒤 목록을 첫 쪽부터 다시 받음 */
-internal fun PlaceReviewUiState.afterSubmitSuccess(): Outcome {
-    val notice = if (editor?.target is EditorTarget.Edit) EDITED_NOTICE else WRITTEN_NOTICE
+/**
+ * 쓰기·고치기가 서버에서 잘 끝남: 시트를 닫고 알린 뒤 목록을 첫 쪽부터 다시 받음.
+ *   photoDone = 사진까지 됨 (sendReview). 한줄평은 남았는데 사진만 못 올렸으면(못 뗐으면) false → 그 사실을 알림. 사진은 [수정]에서 다시 붙임
+ */
+internal fun PlaceReviewUiState.afterSubmitSuccess(photoDone: Boolean = true): Outcome {
+    val notice = when {
+        !photoDone -> PHOTO_FAILED_NOTICE
+        editor?.target is EditorTarget.Edit -> EDITED_NOTICE
+        else -> WRITTEN_NOTICE
+    }
     return Outcome(copy(editor = null, notice = notice), reload = true)
 }
 
