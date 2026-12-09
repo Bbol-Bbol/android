@@ -1,8 +1,10 @@
 package com.bbolbbol.app.ui.map
 
 import com.bbolbbol.app.data.ApiException
+import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.PhotoUploadResponse
+import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.data.PointHistoryItem
 import com.bbolbbol.app.ui.mission.DEFAULT_MISSION
@@ -273,6 +275,22 @@ class QuestScrollMissionTest {
     }
 
     @Test
+    fun aCheckInTurnsBothTheSearchedPinAndTheOpenedFarPinGray() {
+        val near = Place(placeId = 1, name = "가까운 곳", lat = 37.5, lng = 126.9, isHot = false, isCompleted = false)
+        val far = Place(placeId = 9, name = "먼 곳", lat = 37.6, lng = 127.0, isHot = false, isCompleted = false)
+        // 목록·길잡이로 연 먼 장소는 검색 결과(places)에 없고 selected가 핀이 됨
+        val farOpened = MapUiState(places = listOf(near), selected = far).markedCompleted(9)
+        assertTrue(farOpened.selected!!.isCompleted)
+        assertFalse(farOpened.places.single().isCompleted)
+        // 검색 결과에 있는 장소는 둘 다 바뀜
+        val nearOpened = MapUiState(places = listOf(near), selected = near).markedCompleted(1)
+        assertTrue(nearOpened.places.single().isCompleted)
+        assertTrue(nearOpened.selected!!.isCompleted)
+        // 시트를 닫았으면(selected 없음) 검색 결과만
+        assertNull(MapUiState(places = listOf(near)).markedCompleted(1).selected)
+    }
+
+    @Test
     fun reopeningAPlaceWhosePhotoIsUploadedKeepsTheMissionStampFromThePointHistory() {
         // 오늘 인증하고 임무 사진까지 올린 장소를 닫았다 다시 엶: 활동 일지에는 임무 결과가 없어서 포인트 내역으로 찾음
         val histories = listOf(
@@ -281,9 +299,22 @@ class QuestScrollMissionTest {
             PointHistoryItem(historyId = 1, type = "PHOTO_BONUS", point = 50, completionId = 40, placeId = 8, placeName = "이공커피", category = "CAFE", createdAt = "2026-12-10T00:33:25"),
         )
         val earlier = earlierBonus(histories, 41)
-        assertEquals(EarlierBonus(photo = 50, mission = 30), earlier)
+        assertEquals(EarlierBonus(photo = 50, mission = 30, passed = true), earlier)
         assertEquals(EarlierBonus(photo = 50, mission = 0), earlierBonus(histories, 40)) // 임무는 못 하고 사진 보너스만
         assertEquals(EarlierBonus(photo = 0, mission = 0), earlierBonus(histories, 99))
+
+        // 서버 19는 활동 일지 줄에 임무 결과를 줌: 그 값을 먼저 쓰고, 사진 보너스는 포인트 내역에서
+        val log = CompletionLogItem(completionId = 41, placeId = 7, photoUrl = "/p.jpg", missionCode = "STUDY_CAFE_SEAT", missionPassed = true, missionBonusPoint = 30)
+        assertEquals(EarlierBonus(photo = 50, mission = 30, passed = true), earlierBonus(log, histories))
+        assertEquals(EarlierBonus(photo = 0, mission = 30, passed = true), earlierBonus(log, null)) // 포인트 내역을 못 받음
+        // 통과했는데 1시간이 지나 0점: 도장은 찍고 칸은 "시간 지남"
+        val late = earlierBonus(log.copy(missionBonusPoint = 0), null)
+        assertTrue(missionStamped(null, null, late))
+        assertEquals(MissionReward.Expired, missionReward(MissionUi(current = cafeMission, earlier = late), null, null, completedToday = true, now = now, photoAlready = true))
+        // 불통과로 올림: 도장 없음
+        assertFalse(missionStamped(null, null, earlierBonus(log.copy(missionPassed = false, missionBonusPoint = 0), null)))
+        // 옛 서버(활동 일지에 임무 칸 없음): 포인트 내역의 MISSION_BONUS로만 앎
+        assertEquals(earlier, earlierBonus(CompletionLogItem(completionId = 41, placeId = 7, photoUrl = "/p.jpg"), histories))
 
         val reopened = MissionUi(current = cafeMission, earlier = earlier)
         // 도장과 "사진 임무 +80점"이 그대로 보임

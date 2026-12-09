@@ -416,13 +416,12 @@ class MapViewModel : ViewModel() {
                     mission = it.mission.copy(deadline = missionDeadlineAfter(target?.completedAt)),
                 )
             }
-            // 그 인증으로 받은 사진·임무 보너스를 포인트 내역에서 찾음 → 다시 열어도 "임무 완료" 도장과 보상 칸 점수가 그대로 보임.
-            // 못 받으면 도장 없이 둠 (보상 칸은 지금처럼)
+            // 그 인증의 임무 결과(활동 일지, 서버 19)와 받은 사진 보너스(포인트 내역)를 찾음 → 다시 열어도 "임무 완료" 도장과 보상 칸 점수가 그대로 보임.
+            // 포인트 내역을 못 받으면 활동 일지만으로 정함. 옛 서버에서 둘 다 없으면 도장 없이 둠
             if (todays != null && uploaded) {
-                apiCall { Network.api.pointHistories(size = 50) }.onSuccess { page ->
-                    val earlier = earlierBonus(page.histories, todays.completionId)
-                    _ui.update { if (it.detail?.placeId == detail.placeId) it.copy(mission = it.mission.copy(earlier = earlier)) else it }
-                }
+                val histories = apiCall { Network.api.pointHistories(size = 50) }.getOrNull()?.histories
+                val earlier = earlierBonus(todays, histories)
+                _ui.update { if (it.detail?.placeId == detail.placeId) it.copy(mission = it.mission.copy(earlier = earlier)) else it }
             }
         }
     }
@@ -537,9 +536,7 @@ class MapViewModel : ViewModel() {
             }
             _ui.update { ui ->
                 // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
-                val marked = if (result.isFailure) ui else ui.copy(
-                    places = ui.places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
-                )
+                val marked = if (result.isFailure) ui else ui.markedCompleted(placeId)
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
                 if (ui.selected?.placeId != placeId) return@update marked
                 marked.copy(
@@ -1652,6 +1649,16 @@ internal const val QUEST_GONE_MESSAGE = "기간이 끝났거나 없어진 장소
  */
 internal fun questPlaceGone(e: Throwable?, placeId: Long, acceptedIds: Collection<Long>): Boolean =
     (e as? ApiException)?.code == "PLACE404" && placeId in acceptedIds
+
+/**
+ * 도착 인증에 성공한 장소의 핀을 회색(오늘 인증 완료)으로 바꿈.
+ * 검색 결과(places)뿐 아니라 상세를 연 장소(selected)도 바꿈: 목록·길잡이·파티 [지도에서 보기]로 연 먼 장소는 검색 결과에 없어서
+ * selected가 그대로 핀이 됨 (withSelected, ui/guide/QuestGuide.kt)
+ */
+internal fun MapUiState.markedCompleted(placeId: Long): MapUiState = copy(
+    places = places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
+    selected = selected?.let { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
+)
 
 /** 다시 시도해도 사진을 올릴 수 없는 거절인지 (마감이 지났거나 이미 올림) */
 internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.code) {

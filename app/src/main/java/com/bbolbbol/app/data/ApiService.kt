@@ -198,6 +198,10 @@ data class CompletionLogItem(
     val earnedPoint: Int = 0, // 이 방문으로 받은 점수 합계 = 기본 점수 + 사진 보너스 + 임무 보너스
     val photoUrl: String? = null, // 사진을 아직 안 올렸으면 null
     val completedAt: String = "", // 인증 시각. ISO-8601 (예: 2026-11-29T18:05:00). formatDateTime()으로 화면용 변환
+    // 19단계 장소 임무 (서버 19부터). 임무를 모르는 옛 서버는 칸이 없어서 null
+    val missionCode: String? = null, // 사진과 함께 보낸 임무 코드. 임무 없이 올렸거나 사진이 없으면 null
+    val missionPassed: Boolean? = null, // 휴대폰 판정 결과. missionCode가 null이면 null
+    val missionBonusPoint: Int? = null, // 이 방문에서 받은 임무 보너스(0 또는 30). earnedPoint에 이미 들어 있음
 )
 
 /**
