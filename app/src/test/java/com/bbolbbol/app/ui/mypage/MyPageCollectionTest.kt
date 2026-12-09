@@ -109,6 +109,20 @@ class MyPageCollectionTest {
         assertEquals(gpsOff, collectionLocationNotice(locationKnown = false, coarse = true, gpsOn = false, timedOut = true))
     }
 
+    // 도감 줄 대신 보이는 안내: 위치를 모르면 지난번 실패보다 위치 안내가 먼저, 받았는데 비었으면 "장소가 없어요"
+    @Test
+    fun messageWhenThereAreNoRows() {
+        val notice = collectionLocationNotice(locationKnown = false, coarse = false, gpsOn = true, timedOut = false)
+        assertEquals(notice, collectionMessage(stats = null, failed = true, notice = notice))
+        assertEquals(notice, collectionMessage(stats = null, failed = false, notice = notice))
+        assertTrue(collectionMessage(stats = null, failed = true, notice = null).contains("불러오지 못했어요"))
+        assertTrue(collectionMessage(stats = null, failed = false, notice = null).contains("불러오는 중"))
+        // 받은 도감이 비었으면(주변에 장소 없음) 위치 안내나 실패보다 그 말이 먼저
+        val empty = collectionStats(emptyList(), names)
+        assertTrue(collectionMessage(empty, failed = false, notice = null).contains("장소가 아직 없어요"))
+        assertTrue(collectionMessage(empty, failed = true, notice = notice).contains("장소가 아직 없어요"))
+    }
+
     // 가로 막대: 가 본 곳이 없으면 비어 있고, 한 곳이라도 있으면 보일 만큼은 채움
     @Test
     fun barFraction() {

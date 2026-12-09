@@ -32,7 +32,7 @@ class QuestCourseStripTest {
     fun checkInMovesTheStripOn() {
         val gyeongbok = palaces().first()
         val before = MapUiState(places = palaces(), selected = gyeongbok, course = strip())
-        assertEquals("궁궐 순례 0/5 · 지금 여기가 다음 목적지", before.course.strip(1)!!.text)
+        assertEquals("궁궐 순례 0/5 · 여기가 다음 목적지", before.course.strip(1)!!.text)
         val after = before.afterCheckIn(1)
         assertEquals("궁궐 순례 1/5 · 다음: 창덕궁 ›", after.course.strip(1)!!.text)
         assertTrue(after.selected!!.isCompleted)

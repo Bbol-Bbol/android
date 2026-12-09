@@ -51,6 +51,7 @@ class CourseProgressTest {
         assertEquals(listOf("경복궁", "창덕궁", "창경궁", "덕수궁", "경희궁"), stops.map { it.name })
         assertEquals("HERITAGE", PALACE_TOUR.category)
         assertEquals("궁", PALACE_TOUR.badge)
+        assertEquals("궁궐 지킴이", PALACE_TOUR.completionTitle) // 완주 칭호
         assertEquals(listOf(PALACE_TOUR), QUEST_COURSES)
     }
 
@@ -234,7 +235,7 @@ class CourseProgressTest {
     @Test
     fun stripSaysHereIsNext() {
         val strip = courseStrip(PALACE_TOUR, progress(visited = setOf(1, 2)), placeId = 3)!!
-        assertEquals("궁궐 순례 2/5 · 지금 여기가 다음 목적지", strip.text)
+        assertEquals("궁궐 순례 2/5 · 여기가 다음 목적지", strip.text)
         assertFalse(strip.clickable)
     }
 
@@ -267,7 +268,7 @@ class CourseProgressTest {
         val loading = CourseUi(PALACE_TOUR).strip(1)!!
         assertEquals("궁궐 순례 · 진행 상황을 확인하는 중…", loading.text)
         assertFalse(loading.clickable)
-        assertEquals("궁궐 순례 0/5 · 지금 여기가 다음 목적지", CourseUi(PALACE_TOUR, progress()).strip(1)!!.text)
+        assertEquals("궁궐 순례 0/5 · 여기가 다음 목적지", CourseUi(PALACE_TOUR, progress()).strip(1)!!.text)
     }
 
     // 받은 진행률을 띠 상태로: 연 장소가 찾은 장소가 아니면 띠 없음, 받는 사이에 인증했으면 인증한 것으로 맞춤
@@ -284,7 +285,7 @@ class CourseProgressTest {
     @Test
     fun stripMovesOnAfterCheckIn() {
         val before = CourseUi(PALACE_TOUR, progress(visited = setOf(2)))
-        assertEquals("궁궐 순례 1/5 · 지금 여기가 다음 목적지", before.strip(1)!!.text)
+        assertEquals("궁궐 순례 1/5 · 여기가 다음 목적지", before.strip(1)!!.text)
         assertEquals("궁궐 순례 2/5 · 다음: 창경궁 ›", before.afterVisit(1).strip(1)!!.text)
         // 받는 중이거나 띠가 없으면 그대로
         assertEquals(CourseUi(PALACE_TOUR), CourseUi(PALACE_TOUR).afterVisit(1))

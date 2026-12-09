@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.dropUnlessResumed
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.ui.course.CourseItem
@@ -105,11 +107,12 @@ internal fun CourseCard(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            // 진행 한 줄: "1/5 · 다음: 창덕궁" / "5/5 · 완주했어요!" / 받는 중 / 실패
-            OneLineText(
+            // 진행 한 줄: "1/5 · 다음: 창덕궁" / "5/5 · 완주했어요!" / 받는 중 / 실패.
+            // 한 줄로 자르지 않음: 좁은 화면이나 큰 글자 설정에서 실패 안내가 "…"으로 잘리지 않고 다음 줄로 넘어가게
+            Text(
                 when {
                     shown != null -> courseCardText(shown)
-                    failed -> "불러오지 못했어요. 잠시 뒤 마이 탭에 다시 들어와 주세요."
+                    failed -> "불러오지 못했어요. 마이 탭에 다시 들어와 주세요"
                     else -> "진행 상황을 불러오는 중…" // 받는 중이거나 아직 받기 전
                 },
                 style = MaterialTheme.typography.bodyMedium,
@@ -192,7 +195,15 @@ private fun CourseStamp(name: String, state: StampState, onClick: (() -> Unit)?,
                             style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
                         )
                     }
-                    Text("준비 중", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
+                    // 원 안에 들어갈 때까지 글자를 줄임 (큰 글자 설정에서도 점선 원 밖으로 넘치지 않게)
+                    Text(
+                        "준비 중",
+                        modifier = Modifier.padding(horizontal = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 5.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
+                    )
                 }
             }
         }

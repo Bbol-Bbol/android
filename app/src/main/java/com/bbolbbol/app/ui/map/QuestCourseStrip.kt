@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bbolbbol.app.ui.course.CourseStrip
@@ -35,7 +36,7 @@ import com.bbolbbol.app.ui.course.CourseStrip
 //     │ (궁) 궁궐 순례 2/5 · 다음: 창경궁 ›          │  ← 옅은 보라(primaryContainer) 둥근 띠
 //     └──────────────────────────────────────────┘
 //     "다음: ○○ ›"일 때만 눌림 → 그 장소를 진행 중인 퀘스트로 수락하고 길잡이를 엶 (MapScreen.kt의 onCourseNext).
-//     "지금 여기가 다음 목적지", 완주, 받는 중에는 눌리지 않음
+//     "여기가 다음 목적지", 완주, 받는 중에는 눌리지 않음
 //   칩 줄 바로 아래에 두지 않은 까닭: 그 자리는 CLEAR·임무 완료 도장(위에서 72~162dp)에 가림
 // ======================================================================
 
@@ -73,13 +74,15 @@ internal fun CourseStripRow(strip: CourseStrip, onClick: () -> Unit) {
                 Text(strip.badge, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colors.onPrimary, maxLines = 1)
             }
             Spacer(Modifier.width(8.dp))
-            // 종이 안의 기본 글씨는 가운데 정렬이라 왼쪽 정렬을 따로 줌. 좁은 화면에서는 한 줄에 들어갈 때까지만 글자를 줄임
+            // 종이 안의 기본 글씨는 가운데 정렬이라 왼쪽 정렬을 따로 줌. 좁은 화면에서는 한 줄에 들어갈 때까지만 글자를 줄이고,
+            // 가장 작게 줄여도 안 들어가면(큰 글자 설정) 글자가 중간에서 잘리지 않고 끝이 "…"으로 줄어듦
             Text(
                 strip.text,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleSmall,
                 textAlign = TextAlign.Start,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
             )
         }

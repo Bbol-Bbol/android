@@ -36,7 +36,7 @@ import com.bbolbbol.app.ui.theme.categoryColor
 // - 데이터: GET /places?lat=&lng=&radius=2000&size=200 (카테고리 전부). 장소마다 오는 visitedBefore(한 번이라도 인증)로 셈
 // - 기간 한정 행사(EVENT)는 넣지 않음: 기간이 끝나면 사라지는 곳이라 "모으는" 도감의 분모가 될 수 없음
 // - 서버는 가까운 순으로 200곳까지만 줌 → 200곳이 왔으면 "가까운 200곳 기준"이라고 적음
-// - 위치: 권한을 새로 요청하지 않고 이미 허용된 위치만 씀 (ui/map/의 rememberMyLocation). 위치를 모르면 그 까닭을 안내함
+// - 위치: 권한을 새로 요청하지 않고 이미 허용된 위치만 씀 (ui/map/의 rememberMyLocation, 균형 정확도로 30초마다). 위치를 모르면 그 까닭을 안내함
 // - 쓰는 값: MyPageUiState.collection / collectionLoading / collectionFailed (MyPageViewModel.locationUpdated)
 // 서버에 도감 API는 없음 (명세에 없는 앱 화면 기능). 구별 도감은 서버 API가 필요해서 하지 않음
 // =====================================================================================
@@ -46,6 +46,9 @@ const val COLLECTION_RADIUS_M = 2000
 
 /** 도감이 한 번에 받는 장소 수 (서버 최대). 이만큼 왔으면 더 있을 수 있어서 "가까운 200곳 기준"이라고 적음 */
 const val COLLECTION_SIZE = 200
+
+/** 도감이 내 위치를 받는 주기(ms). 2km 범위만 알면 돼서 홈·지도(5초)보다 길게 */
+const val COLLECTION_LOCATION_INTERVAL_MS = 30_000L
 
 /** 도감에 줄로 보여 주는 카테고리 수. 넘는 카테고리는 "그 밖 N곳"으로 묶음 */
 const val COLLECTION_MAX_ROWS = 6
@@ -103,6 +106,20 @@ fun collectionLocationNotice(locationKnown: Boolean, coarse: Boolean, gpsOn: Boo
     else -> "내 위치를 찾는 중이에요…"
 }
 
+/**
+ * 도감 줄 대신 보여 줄 안내 (도감에 장소가 하나도 없거나 아직 못 받았을 때).
+ *   받았는데 비었음 → 주변에 장소가 없음
+ *   위치를 모름(notice) → 그 까닭. 지난번 요청의 실패(failed)보다 먼저 봄: 위치를 모르면 다시 받을 수도 없어서, 지금 할 일(허용, GPS 켜기)을 알려 줌
+ *   요청이 실패함 → 불러오지 못함
+ *   그 밖(위치는 알고 응답을 기다림) → 불러오는 중
+ */
+internal fun collectionMessage(stats: CollectionStats?, failed: Boolean, notice: String?): String = when {
+    stats != null -> "${COLLECTION_RADIUS_M / 1000}km 안에 모을 장소가 아직 없어요"
+    notice != null -> notice
+    failed -> "불러오지 못했어요. 잠시 뒤 마이 탭에 다시 들어와 주세요."
+    else -> "주변 장소를 불러오는 중…"
+}
+
 /** 가로 막대 높이 */
 private val COLLECTION_BAR_HEIGHT = 8.dp
 
@@ -118,11 +135,11 @@ private val COLLECTION_COUNT_WIDTH = 52.dp
 /**
  * 주변 도감 카드.
  *   stats   = 받은 도감. 아직 못 받았으면 null
- *   loading / failed = 받는 중 / 요청이 실패함
+ *   failed  = 요청이 실패함
  *   notice  = 내 위치를 몰라 받지 못할 때의 안내 (collectionLocationNotice). 도감을 받았으면 쓰지 않음
  */
 @Composable
-internal fun CollectionCard(stats: CollectionStats?, loading: Boolean, failed: Boolean, notice: String?) {
+internal fun CollectionCard(stats: CollectionStats?, failed: Boolean, notice: String?) {
     val colors = MaterialTheme.colorScheme
     MyPageCard {
         Column(Modifier.fillMaxWidth().padding(horizontal = CARD_H_PADDING, vertical = CARD_V_PADDING)) {
@@ -160,10 +177,8 @@ internal fun CollectionCard(stats: CollectionStats?, loading: Boolean, failed: B
                         }
                     }
                 }
-                stats != null -> CollectionMessage("${COLLECTION_RADIUS_M / 1000}km 안에 모을 장소가 아직 없어요")
-                failed -> CollectionMessage("불러오지 못했어요. 잠시 뒤 마이 탭에 다시 들어와 주세요.")
-                notice != null -> CollectionMessage(notice)
-                else -> CollectionMessage("주변 장소를 불러오는 중…") // 위치는 알고 응답을 기다리는 중 (loading)
+                // 그 밖에는 안내 한두 줄: 주변에 장소 없음 / 위치를 모름 / 실패 / 불러오는 중 (collectionMessage)
+                else -> CollectionMessage(collectionMessage(stats, failed, notice))
             }
         }
     }

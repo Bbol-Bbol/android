@@ -1844,16 +1844,23 @@ internal data class MyLocationState(
 }
 
 /**
- * 화면이 보이는 동안 5초마다 받는 내 위치 (여기서는 권한을 요청하지 않음). 대략적인 위치만 허용돼도 받음.
+ * 화면이 보이는 동안 주기적으로(기본 5초마다) 받는 내 위치 (여기서는 권한을 요청하지 않음). 대략적인 위치만 허용돼도 받음.
  * 화면이 다시 보일 때마다(resume)와 retryKey가 바뀔 때 권한·기기 위치를 다시 확인하고 처음부터 다시 받음.
  * 홈 화면이 내 주변 추천과 진행 중인 퀘스트 도착 판정(precise)에 씀. 지도 화면은 권한 안내까지 해야 해서 따로 받음 (MapScreen)
+ *   priority   = 위치 정확도 (Priority.PRIORITY_...). 기본은 GPS까지 쓰는 고정밀: 도착 판정에 필요함
+ *   intervalMs = 위치를 받는 주기(ms). 기본 5초
+ * 마이페이지의 주변 도감은 2km 범위만 알면 돼서 배터리를 덜 쓰는 값(균형 정확도, 30초)으로 부름 (ui/mypage/MyPageScreen.kt)
  */
 @SuppressLint("MissingPermission") // 권한이 있을 때만 요청함
 @Composable
-internal fun rememberMyLocation(retryKey: Int = 0): MyLocationState {
+internal fun rememberMyLocation(
+    retryKey: Int = 0,
+    priority: Int = Priority.PRIORITY_HIGH_ACCURACY,
+    intervalMs: Long = 5000,
+): MyLocationState {
     val context = LocalContext.current
     var state by remember { mutableStateOf(MyLocationState()) }
-    LifecycleResumeEffect(retryKey) {
+    LifecycleResumeEffect(retryKey, priority, intervalMs) {
         val coarse = context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)
         state = state.copy(
             coarse = coarse,
@@ -1873,7 +1880,7 @@ internal fun rememberMyLocation(retryKey: Int = 0): MyLocationState {
             client.lastLocation.addOnSuccessListener { last ->
                 if (last != null && state.location == null) state = state.copy(location = last, timedOut = false)
             }
-            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000).build()
+            val request = LocationRequest.Builder(priority, intervalMs).build()
             client.requestLocationUpdates(request, callback, Looper.getMainLooper())
             handler.postDelayed({ if (state.location == null) state = state.copy(timedOut = true) }, LOCATION_TIMEOUT_MS)
         }

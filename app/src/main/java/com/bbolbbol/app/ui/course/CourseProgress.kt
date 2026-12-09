@@ -121,7 +121,7 @@ data class CourseStrip(val badge: String, val text: String, val clickable: Boole
 /**
  * 장소 placeId의 의뢰서에 붙일 띠. 그 장소가 코스에서 찾은 장소가 아니면 null.
  *   완주            "궁궐 순례 완주! 5/5"
- *   여기가 다음 목적지 "궁궐 순례 2/5 · 지금 여기가 다음 목적지"
+ *   여기가 다음 목적지 "궁궐 순례 2/5 · 여기가 다음 목적지"
  *   그 밖           "궁궐 순례 2/5 · 다음: 창경궁 ›" (누르면 창경궁 길잡이)
  *   못 찾은 곳만 남음  "궁궐 순례 4/5 · 나머지는 준비 중"
  */
@@ -132,7 +132,7 @@ fun courseStrip(course: QuestCourse, progress: CourseProgress, placeId: Long): C
     return when {
         progress.complete -> CourseStrip(course.badge, "${course.title} 완주! ${progress.done}/${progress.total}", clickable = false)
         next == null -> CourseStrip(course.badge, "$count · 나머지는 준비 중", clickable = false)
-        progress.nextPlace?.placeId == placeId -> CourseStrip(course.badge, "$count · 지금 여기가 다음 목적지", clickable = false)
+        progress.nextPlace?.placeId == placeId -> CourseStrip(course.badge, "$count · 여기가 다음 목적지", clickable = false)
         else -> CourseStrip(course.badge, "$count · 다음: ${next.name} ›", clickable = true)
     }
 }

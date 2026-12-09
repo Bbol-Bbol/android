@@ -62,6 +62,7 @@ import com.bbolbbol.app.ui.map.rememberMyLocation
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
 import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
+import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -215,7 +216,9 @@ data class MyPageUiState(
     val categoryNames: Map<String, String> = emptyMap(), // 카테고리 코드 → 이름 (GET /place-categories). 못 받았으면 비어 있고 코드 그대로 보여줌
 
     // 1-2) 연작 퀘스트 카드 (ui/course/, MyPageCourseCard.kt). 마이 탭에 들어올 때마다 GET /places 한 번으로 다섯 궁의 진행률을 받음
-    val courseProgress: CourseProgress? = null, // 받은 진행률. 아직 못 받았으면 null
+    // 받은 진행률. null = 모름(아직 못 받았거나 요청이 실패함: 실패면 courseFailed = true), null이 아니면 받은 값.
+    // 다시 받는 동안(courseLoading)에는 전에 받은 값을 그대로 두고, 그 요청이 실패하면 null로 비움 → "0/5로 받음"과 "모름"이 섞이지 않음
+    val courseProgress: CourseProgress? = null,
     val courseLoading: Boolean = false,
     val courseFailed: Boolean = false, // 요청이 실패함 → 카드에 "불러오지 못했어요" (서버에서 못 찾은 장소의 "준비 중"과 다름)
 
@@ -252,7 +255,8 @@ class MyPageViewModel : ViewModel() {
         // 기간 통계는 따로 불러옴 (보고 있던 탭과 기간 그대로. 하위 화면에서 돌아와도 유지됨)
         loadPeriod(_ui.value.period, _ui.value.anchor)
         loadCourse() // 연작 퀘스트 카드의 진행률도 따로 (실패해도 위쪽 에러 알림을 띄우지 않고 카드 안에서 알림)
-        _ui.update { it.copy(loading = true, error = null) }
+        // collectionFailed도 지움: 지난번 도감 실패가 새로 들어온 화면에 남아, 위치를 찾는 중인데 "불러오지 못했어요"로 보이지 않게
+        _ui.update { it.copy(loading = true, error = null, collectionFailed = false) }
         refreshJob = viewModelScope.launch {
             val meCall = async { apiCall { Network.api.me() } }
             val pointCall = async { apiCall { Network.api.pointSummary() } }
@@ -419,9 +423,9 @@ class MyPageViewModel : ViewModel() {
     private var collectionJob: Job? = null
 
     /**
-     * 마이페이지가 받는 내 위치가 바뀔 때마다 부름 (처음에는 기기가 기억하는 마지막 위치, 그 뒤로는 화면이 보이는 동안 5초마다).
+     * 마이페이지가 받는 내 위치가 바뀔 때마다 부름 (처음에는 기기가 기억하는 마지막 위치, 그 뒤로는 화면이 보이는 동안 30초마다).
      * 처음 알게 됐을 때와 도감을 받은 곳에서 500m 넘게 떨어졌을 때만 받음 (홈 추천과 같은 규칙: ui/home/의 needsRecommendRefresh).
-     * 5초마다 오는 위치로 매번 서버를 부르지 않으려는 것.
+     * 주기적으로 오는 위치로 매번 서버를 부르지 않으려는 것.
      * 받는 동안에는 전에 받은 도감을 그대로 보여 주고, 실패하면 비우고 카드에 "불러오지 못했어요" (다음에 마이 탭에 들어오면 다시 받음)
      */
     fun locationUpdated(lat: Double, lng: Double) {
@@ -556,8 +560,9 @@ fun MyPageScreen(
 
     val context = LocalContext.current
     // 주변 도감 카드가 쓰는 내 위치 (홈과 같은 rememberMyLocation: 이미 허용된 위치만 쓰고, 여기서는 권한을 요청하지 않음).
-    // 위치가 올 때마다(5초) 알려 주지만, 도감은 처음 알게 됐을 때와 500m 넘게 움직였을 때만 다시 받음 (vm.locationUpdated)
-    val myLocation = rememberMyLocation()
+    // 도감은 2km 범위만 알면 되고 도착 판정을 하지 않으므로, 홈·지도(고정밀, 5초)보다 배터리를 덜 쓰게 균형 정확도로 30초마다 받음.
+    // 위치가 올 때마다 알려 주지만, 도감은 처음 알게 됐을 때와 500m 넘게 움직였을 때만 다시 받음 (vm.locationUpdated)
+    val myLocation = rememberMyLocation(priority = Priority.PRIORITY_BALANCED_POWER_ACCURACY, intervalMs = COLLECTION_LOCATION_INTERVAL_MS)
     LaunchedEffect(myLocation.location) { myLocation.location?.let { vm.locationUpdated(it.latitude, it.longitude) } }
     // 위치를 몰라 도감을 못 받을 때의 안내 (권한 없음 / GPS 꺼짐 / 시간 초과 / 찾는 중).
     // 권한은 여기서도 바로 확인함: myLocation.coarse는 화면이 다 넘어온 뒤(resume)에야 채워져서, 그 전 잠깐 "위치를 허용하면"이 잘못 보임
@@ -624,7 +629,7 @@ fun MyPageScreen(
             // 같은 기간의 카테고리 도넛
             CategoryCard(ui)
             // 주변 도감: 내 위치에서 2km 안의 장소 중 가 본 곳을 카테고리별로 (MyPageCollection.kt)
-            CollectionCard(ui.collection, ui.collectionLoading, ui.collectionFailed, collectionNotice)
+            CollectionCard(ui.collection, ui.collectionFailed, collectionNotice)
         }
 
         // 불러오기 실패 알림 (ui.theme의 FloatingErrorBanner, 알약 모양. 글자 크기는 지도 화면 알림과 같음).

@@ -21,8 +21,15 @@ data class CourseStop(val name: String, val lat: Double, val lng: Double)
  *   title    = 화면에 쓰는 이름 ("궁궐 순례")
  *   category = 코스 장소의 카테고리 코드. 장소를 찾을 때 이 카테고리만 받음 (GET /places?category=)
  *   stops    = 순서대로 돌 장소
+ *   completionTitle = 완주하면 받는 칭호 이름 ("궁궐 지킴이"). 칭호 화면이 씀 (코스 정의에 같이 둬서 코스를 늘릴 때 한곳만 고침)
  */
-data class QuestCourse(val code: String, val title: String, val category: String, val stops: List<CourseStop>) {
+data class QuestCourse(
+    val code: String,
+    val title: String,
+    val category: String,
+    val stops: List<CourseStop>,
+    val completionTitle: String,
+) {
     /** 띠·카드 앞의 동그란 배지에 쓰는 한 글자 ("궁") */
     val badge: String get() = title.take(1)
 }
@@ -43,6 +50,7 @@ val PALACE_TOUR = QuestCourse(
         CourseStop("덕수궁", 37.5655638710672, 126.974894754989),
         CourseStop("경희궁", 37.5707881525953, 126.968649079046),
     ),
+    completionTitle = "궁궐 지킴이",
 )
 
 /** 앱이 아는 코스 전부. 지금은 하나지만 여러 개를 받게 목록으로 둠 */
