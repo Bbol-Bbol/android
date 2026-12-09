@@ -33,6 +33,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -61,6 +62,8 @@ import com.bbolbbol.app.ui.map.granted
 import com.bbolbbol.app.ui.map.rememberMyLocation
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
+import com.bbolbbol.app.ui.title.earnedTitles
+import com.bbolbbol.app.ui.title.loadAllCompletions
 import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +95,7 @@ import java.time.YearMonth
 //        바텀시트 제목 줄 오른쪽 끝 "전체 보기 >" → 활동 일지
 //   4) 카테고리 카드: 같은 기간의 카테고리 도넛 + 오른쪽에 세로 범례 ("이번 주 카테고리" / "12월 카테고리" / "2026년 카테고리")
 // 20단계에 더한 카드 (와이어프레임에 없음):
+//   1-0) 내 칭호 카드 (프로필 바로 아래, 내 파티 퀘스트 줄 위): 배지 네 칸 + "다음 칭호까지: 카페 2곳 더" (MyPageTitleCard.kt)
 //   1-2) 연작 퀘스트 카드 (내 파티 퀘스트 줄 아래, 기간 탭 위): 궁궐 순례 도장 다섯 칸 + [다음 목적지 길잡이] (MyPageCourseCard.kt)
 //   5) 주변 도감 카드 (맨 아래): 내 위치에서 2km 안의 장소 중 가 본 곳을 카테고리별로 "카페 3/12" (MyPageCollection.kt)
 //
@@ -103,6 +107,7 @@ import java.time.YearMonth
 //        completionCount / placeCount → 인증 N회 · 장소 N곳, categories → 도넛
 //   GET /place-categories       카테고리 코드 → 이름 (도넛 범례 글자. MyPageCommon.kt의 fetchCategoryNames)
 //   GET /users/me/completions?from=2026-11-05&to=2026-11-05  도장을 누른 그날의 방문 기록 → 바텀시트 (사진, 장소, 시간)
+//   GET /users/me/completions?size=50&cursor=  활동 일지 전체를 이어 받음 → 내 칭호 카드 (ui/title/TitleLoader.kt)
 //   GET /places?category=HERITAGE&...  다섯 궁을 덮는 원으로 한 번 → 연작 퀘스트 카드의 진행률 (ui/course/CourseLoader.kt)
 //   GET /places?lat=&lng=&radius=2000&size=200  내 위치 주변 장소 → 주변 도감 카드 (장소마다 오는 visitedBefore로 셈)
 //
@@ -113,6 +118,7 @@ import java.time.YearMonth
 // 파일 나눔 (화면 하나 = UiState + ViewModel + Screen 은 이 파일에 그대로, 그림 부품만 따로):
 //   MyPageCalendar.kt          기간 카드 (발바닥 달력, 주간 한 줄, 연간 히트맵)  → PeriodActivityCard
 //   MyPageCategoryDonut.kt     카테고리 도넛 카드                          → CategoryCard
+//   MyPageTitleCard.kt         내 칭호 카드 (배지 네 칸, 다음 칭호 한 줄)        → TitleCard
 //   MyPageCourseCard.kt        연작 퀘스트 카드 (궁궐 순례 도장 다섯 칸)         → CourseCard
 //   MyPageCollection.kt        주변 도감 카드 (카테고리별 가 본 곳 / 전체)        → CollectionCard
 //   MyPageDayActivitySheet.kt  도장을 누르면 올라오는 하루 바텀시트 내용        → DayActivitySheet
@@ -215,6 +221,13 @@ data class MyPageUiState(
     // 4) 카테고리 카드 범례 글자
     val categoryNames: Map<String, String> = emptyMap(), // 카테고리 코드 → 이름 (GET /place-categories). 못 받았으면 비어 있고 코드 그대로 보여줌
 
+    // 1-0) 내 칭호 카드 (ui/title/, MyPageTitleCard.kt). 마이 탭에 들어올 때마다 활동 일지 전체를 받아 칭호를 셈
+    // 받은 활동 일지. null = 모름(아직 못 받았거나 요청이 실패함: 실패면 titleFailed = true).
+    // 다시 받는 동안에는 전에 받은 값을 그대로 두고(깜빡임 방지), 그 요청이 실패하면 null로 비움 (연작 퀘스트 진행률과 같은 규칙).
+    // 궁궐 지킴이 칭호는 아래 courseProgress로 셈 (같은 값을 연작 퀘스트 카드와 같이 씀)
+    val titleLog: List<CompletionLogItem>? = null,
+    val titleFailed: Boolean = false, // 요청이 실패함 → 카드에 "불러오지 못했어요"
+
     // 1-2) 연작 퀘스트 카드 (ui/course/, MyPageCourseCard.kt). 마이 탭에 들어올 때마다 GET /places 한 번으로 다섯 궁의 진행률을 받음
     // 받은 진행률. null = 모름(아직 못 받았거나 요청이 실패함: 실패면 courseFailed = true), null이 아니면 받은 값.
     // 다시 받는 동안(courseLoading)에는 전에 받은 값을 그대로 두고, 그 요청이 실패하면 null로 비움 → "0/5로 받음"과 "모름"이 섞이지 않음
@@ -255,6 +268,7 @@ class MyPageViewModel : ViewModel() {
         // 기간 통계는 따로 불러옴 (보고 있던 탭과 기간 그대로. 하위 화면에서 돌아와도 유지됨)
         loadPeriod(_ui.value.period, _ui.value.anchor)
         loadCourse() // 연작 퀘스트 카드의 진행률도 따로 (실패해도 위쪽 에러 알림을 띄우지 않고 카드 안에서 알림)
+        loadTitles() // 내 칭호 카드가 쓸 활동 일지 전체도 따로 (실패하면 카드 안에서 알림)
         // collectionFailed도 지움: 지난번 도감 실패가 새로 들어온 화면에 남아, 위치를 찾는 중인데 "불러오지 못했어요"로 보이지 않게
         _ui.update { it.copy(loading = true, error = null, collectionFailed = false) }
         refreshJob = viewModelScope.launch {
@@ -389,6 +403,25 @@ class MyPageViewModel : ViewModel() {
             }
             draftSession++
             _ui.update { it.profileSaveDone() }
+        }
+    }
+
+    // ---------------- 1-0) 내 칭호 카드 ----------------
+
+    /** 지금 진행 중인 활동 일지 전체 불러오기. refresh()가 겹치면 이전 것을 취소함 */
+    private var titleJob: Job? = null
+
+    /**
+     * 칭호를 셀 활동 일지 전체를 받음 (ui/title/TitleLoader.kt: 50줄씩 커서로 이어 받음, 캐시 없음).
+     * 마이 탭에 들어올 때마다 새로 받아서, 방금 지도에서 한 인증이나 올린 임무 사진이 바로 반영됨.
+     * 받는 동안에는 전에 받은 일지를 그대로 보여 주고(깜빡임 방지), 실패하면 비우고 카드에 "불러오지 못했어요"
+     */
+    private fun loadTitles() {
+        titleJob?.cancel()
+        _ui.update { it.copy(titleFailed = false) }
+        titleJob = viewModelScope.launch {
+            val result = loadAllCompletions()
+            _ui.update { it.copy(titleFailed = result.isFailure, titleLog = result.getOrNull()) }
         }
     }
 
@@ -573,6 +606,10 @@ fun MyPageScreen(
         timedOut = myLocation.timedOut,
     )
 
+    // 내 칭호: 활동 일지 전체와 연작 퀘스트 진행률로 셈 (ui/title/의 earnedTitles). 둘 중 하나가 새로 올 때만 다시 셈.
+    // 아직 못 받은 쪽의 칭호는 "모름"으로 들어 있어서 배지 네 칸은 처음부터 그려짐
+    val titles = remember(ui.titleLog, ui.courseProgress) { earnedTitles(ui.titleLog, ui.courseProgress) }
+
     // 프로필 사진 고르기: 안드로이드 사진 선택기 (이미지만). 사진 선택기는 권한을 묻지 않음.
     // 고르지 않고 돌아오면 uri가 null이라 아무것도 안 함
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -595,6 +632,8 @@ fun MyPageScreen(
                 onOpenPointHistory = onOpenPointHistory, // 포인트 줄을 누르면 포인트 내역으로
                 onEditProfile = vm::openProfileSheet, // 프로필 동그라미 → 프로필 꾸미기 바텀시트
             )
+            // 내 칭호 카드: 배지 네 칸과 "다음 칭호까지" 한 줄 (MyPageTitleCard.kt). 배지를 누르면 받는 조건
+            TitleCard(titles, loaded = ui.titleLog != null, failed = ui.titleFailed)
             // 내 같이 퀘스트 줄 (ui/userquest/UserQuestMyPageEntry.kt). 누르면 내가 만들었거나 참여한 같이 퀘스트로
             UserQuestMyPageEntry(onClick = onOpenUserQuests)
             // 연작 퀘스트 카드: 궁궐 순례 도장 다섯 칸 (MyPageCourseCard.kt). 칸을 누르면 그 궁의 의뢰서, 버튼은 다음 목적지 길잡이
