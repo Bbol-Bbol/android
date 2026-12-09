@@ -3,6 +3,7 @@ package com.bbolbbol.app.ui.mission
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.time.LocalDate
 
@@ -143,6 +144,21 @@ class MissionJudgeTest {
         }
         assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = slow, timeoutMs = 50))
         assertEquals(5_000L, JUDGE_TIMEOUT_MS)
+    }
+
+    @Test
+    fun aModelThatCannotBeLoadedMeansTheJudgeCouldNotTell() = runBlocking {
+        // 네이티브 라이브러리나 클래스를 못 불러오면 Exception이 아니라 LinkageError가 남 → 앱이 죽지 않고 판정 못 함
+        assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { throw UnsatisfiedLinkError("라이브러리 없음") }))
+        assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { throw NoClassDefFoundError("클래스 없음") }))
+        // 전용 모델만 못 불러왔으면 기본 모델의 판정 그대로
+        val unloadable: suspend () -> List<MissionLabel> = { throw UnsatisfiedLinkError("라이브러리 없음") }
+        assertEquals(MissionVerdict.PASSED, judgeWith(drink, default = { labels("Cup" to 0.8) }, custom = unloadable))
+        // 그 밖의 Error는 삼키지 않음
+        assertThrows(StackOverflowError::class.java) {
+            runBlocking { judgeWith(drink, default = { throw StackOverflowError() }) }
+        }
+        Unit
     }
 
     @Test

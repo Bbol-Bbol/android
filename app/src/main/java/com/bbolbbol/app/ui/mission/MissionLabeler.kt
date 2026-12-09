@@ -81,16 +81,23 @@ internal suspend fun judgeWith(
     }
 } ?: MissionVerdict.UNKNOWN
 
-/** 모델이 실패하면 null. 취소(시간 초과, 시트를 닫음)는 그대로 위로 올림 */
+/**
+ * 모델이 실패하면 null. 취소(시간 초과, 시트를 닫음)는 그대로 위로 올림.
+ * LinkageError = 모델의 네이티브 라이브러리나 클래스를 못 불러옴 (UnsatisfiedLinkError, NoClassDefFoundError 등).
+ * Exception이 아니라서 따로 잡음. 안 잡으면 판정을 부른 쪽(viewModelScope)에서 앱이 죽음. 그 밖의 Error(메모리 부족 등)는 그대로 둠.
+ * 기본 모델의 클라이언트를 처음 만드는 일과 사진을 InputImage로 바꾸는 일도 model() 안에서 일어나서 같은 길로 옴
+ */
 private suspend fun labelsOrNull(model: suspend () -> List<MissionLabel>): List<MissionLabel>? = try {
     model()
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
     null
+} catch (e: LinkageError) {
+    null
 }
 
-/** ML Kit 기본 모델. 클라이언트는 처음 판정할 때 한 번 만들어 앱이 떠 있는 동안 다시 씀 */
+/** ML Kit 기본 모델. 클라이언트는 처음 판정할 때(label 안에서) 한 번 만들어 앱이 떠 있는 동안 다시 씀 */
 private object DefaultLabelModel : LabelModel {
     private val client by lazy {
         ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(LABEL_MIN_CONFIDENCE).build())
@@ -100,8 +107,9 @@ private object DefaultLabelModel : LabelModel {
         client.process(image).await().map { MissionLabel(it.text, it.confidence) }
 }
 
-/** ML Kit의 Task를 기다림. 실패하면 그 예외를 던짐 */
+/** ML Kit의 Task를 기다림. 실패하면 그 예외를 던지고, Task가 취소되면 기다리던 쪽도 바로 취소함 (제한 시간까지 기다리지 않음) */
 private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation ->
     addOnSuccessListener { continuation.resume(it) }
     addOnFailureListener { continuation.resumeWithException(it) }
+    addOnCanceledListener { continuation.cancel() }
 }
