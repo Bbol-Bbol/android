@@ -1,0 +1,107 @@
+package com.bbolbbol.app.ui.mission
+
+import android.graphics.Bitmap
+import com.google.android.gms.tasks.Task
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+// ======================================================================
+// 사진에 이름표를 붙이는 모델을 불러서 임무를 판정함. 판정 규칙은 MissionJudge.kt
+//
+//   기본 모델   ML Kit 이미지 인식의 번들판(앱에 들어 있음. 처음 쓸 때 내려받지 않음). 이름표 447개, 영어
+//   전용 모델   뽈뽈 전용 모델. 팀이 찍은 사진으로 학습해서 기본 모델이 모르는 것(테이크아웃 잔, 책)을 보완함.
+//               아직 없어서 기본 모델만 부름. 넣을 때는 MissionLabeler의 customModel과 아래 CUSTOM_MISSION_CLASSES를 채움
+// ======================================================================
+
+/** 판정을 이 시간 안에 못 끝내면 "판정 못 함"으로 봄 */
+internal const val JUDGE_TIMEOUT_MS = 5_000L
+
+/** 기본 모델에서 받을 이름표의 최소 확신도. 통과 기준(MissionJudge.kt)보다 낮게 받아서, 통과는 못 해도 "무엇인가는 봤다"를 구분함 */
+private const val LABEL_MIN_CONFIDENCE = 0.3f
+
+/**
+ * 뽈뽈 전용 모델의 분류와 임무를 잇는 표. 임무 코드 → 그 임무로 인정하는 분류 이름.
+ * 전용 모델이 아직 없어서 비어 있음. 모델을 넣을 때 예를 들어 "CAFE_DRINK" to setOf("음료"), "LIBRARY_BOOK" to setOf("책")을 적으면
+ * 그 임무는 전용 모델로도 판정하고(둘 중 하나라도 통과면 통과), 기본 이름표가 없던 임무(도서관의 책)는 판정하는 임무가 됨 (PlaceMission.judged)
+ */
+internal val CUSTOM_MISSION_CLASSES: Map<String, Set<String>> = emptyMap()
+
+/** 사진 한 장에 이름표를 붙이는 모델 하나. 실패하면 예외를 던짐 */
+internal fun interface LabelModel {
+    suspend fun label(image: InputImage): List<MissionLabel>
+}
+
+/**
+ * 찍은 사진으로 임무를 판정함.
+ *   defaultModel = 기본 모델, customModel = 뽈뽈 전용 모델(없으면 null)
+ */
+internal class MissionLabeler(
+    private val defaultModel: LabelModel = DefaultLabelModel,
+    private val customModel: LabelModel? = null,
+) {
+    /**
+     * bitmap = 올리려고 줄여 둔 비트맵을 그대로 씀 (원본 해상도로 다시 읽으면 메모리를 많이 씀). 못 읽었으면 null → 판정 못 함
+     * rotation = 사진을 바로 세우려면 돌려야 하는 각도 (0, 90, 180, 270)
+     * 전용 모델은 이 임무에 이어진 분류가 있을 때만 부름
+     */
+    suspend fun judge(bitmap: Bitmap?, rotation: Int, mission: PlaceMission): MissionVerdict {
+        if (bitmap == null) return MissionVerdict.UNKNOWN
+        val image by lazy { InputImage.fromBitmap(bitmap, rotation) }
+        return judgeWith(
+            mission,
+            default = { defaultModel.label(image) },
+            custom = customModel?.takeIf { mission.code in CUSTOM_MISSION_CLASSES }?.let { model -> { model.label(image) } },
+        )
+    }
+}
+
+/**
+ * 모델을 불러 임무를 판정함. 모델과 떼어 놓아서 단위 테스트로 확인함 (MissionJudgeTest).
+ *   default, custom = 사진에 이름표를 붙이는 일. 실패하면 예외를 던짐
+ * 기본 모델이 실패하면 이름표가 없는 것으로, 전용 모델이 실패하면 전용 모델이 없는 것으로 봄.
+ * timeoutMs 안에 끝나지 않으면 판정 못 함 (두 모델은 같이 돌림)
+ */
+internal suspend fun judgeWith(
+    mission: PlaceMission,
+    default: suspend () -> List<MissionLabel>,
+    custom: (suspend () -> List<MissionLabel>)? = null,
+    timeoutMs: Long = JUDGE_TIMEOUT_MS,
+): MissionVerdict = withTimeoutOrNull(timeoutMs) {
+    coroutineScope {
+        val customLabels = custom?.let { async { labelsOrNull(it) } }
+        judge(labelsOrNull(default).orEmpty(), mission, customLabels?.await())
+    }
+} ?: MissionVerdict.UNKNOWN
+
+/** 모델이 실패하면 null. 취소(시간 초과, 시트를 닫음)는 그대로 위로 올림 */
+private suspend fun labelsOrNull(model: suspend () -> List<MissionLabel>): List<MissionLabel>? = try {
+    model()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    null
+}
+
+/** ML Kit 기본 모델. 클라이언트는 처음 판정할 때 한 번 만들어 앱이 떠 있는 동안 다시 씀 */
+private object DefaultLabelModel : LabelModel {
+    private val client by lazy {
+        ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(LABEL_MIN_CONFIDENCE).build())
+    }
+
+    override suspend fun label(image: InputImage): List<MissionLabel> =
+        client.process(image).await().map { MissionLabel(it.text, it.confidence) }
+}
+
+/** ML Kit의 Task를 기다림. 실패하면 그 예외를 던짐 */
+private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation ->
+    addOnSuccessListener { continuation.resume(it) }
+    addOnFailureListener { continuation.resumeWithException(it) }
+}
