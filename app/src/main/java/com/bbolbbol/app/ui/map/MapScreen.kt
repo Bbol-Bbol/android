@@ -187,8 +187,15 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 // 지도는 어딘가를 띄워야 해서 남겨 둠. 추천은 이 위치를 쓰지 않음 (내 위치나 지금 보고 있는 지도 한가운데 기준)
 private val JONGNO: LatLng = LatLng.from(37.5796, 126.9770)
 
-// ponytail: 검색 반경 고정(서버 최대 5000). 지도를 많이 축소해서 쓰게 되면 화면에 보이는 범위로 계산하기
+// 처음 들어올 때, 내 위치·고른 장소로 지도를 옮길 때 찾는 반경(m). 아직 화면 크기를 모를 수 있어서 고정.
+// [이 지역 재검색]은 이 값 대신 지금 화면에 보이는 범위로 반경을 계산함 (searchRadiusFor)
 private const val SEARCH_RADIUS_M = 2000
+
+// [이 지역 재검색]으로 받을 최대 장소 수(서버 최대 200). 서버는 가까운 순으로 주므로 화면 가운데부터 채워짐
+private const val VIEWPORT_SEARCH_SIZE = 200
+
+// 지도를 너무 축소해서 화면 범위로 찾을 수 없을 때 안내. 지도를 다시 움직이면 사라짐
+internal const val ZOOM_IN_NOTICE = "지도를 조금 더 확대한 뒤 다시 검색해 주세요."
 
 /** 마지막으로 검색한 자리에서 지도 가운데를 이만큼(m) 넘게 옮기면 [이 지역 재검색]을 보여줌 */
 private const val RESEARCH_MOVE_M = 200.0
@@ -201,6 +208,7 @@ data class MapUiState(
     val loading: Boolean = false,
     // [이 지역 재검색]을 보여줌. 지도를 손으로 옮겨서 검색한 자리를 벗어나면 true, 그 자리에서 다시 검색에 성공하면 false
     val showResearch: Boolean = false,
+    val researchNotice: String? = null, // [이 지역 재검색]을 눌렀지만 찾지 않은 이유(너무 축소함). 지도를 움직이면 비움
     val error: String? = null,
     val selected: Place? = null, // 마커를 눌러 고른 장소. null이 아니면 바텀시트를 띄움
     val detail: PlaceDetail? = null, // selected의 상세. 불러오는 중이거나 실패했으면 null
@@ -252,6 +260,8 @@ class MapViewModel : ViewModel() {
     var lastLocation: Location? = null // 마지막으로 받은 내 위치
     var cameraPlaced = false // 지도를 내 위치나 고른 장소로 한 번이라도 옮겼는지. 옮긴 뒤로는 보던 자리를 그대로 둠
     private var searchedAt: GeoPoint? = null // 마지막으로 장소를 검색한 자리. [이 지역 재검색]을 보여줄지 정할 때 씀
+    // 마지막으로 검색한 뒤 처음 본 확대 정도. 확대·축소만 해도 [이 지역 재검색]을 보여주려고 씀 (null = 검색 뒤 아직 지도 이동 없음)
+    private var searchedZoom: Int? = null
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -265,24 +275,43 @@ class MapViewModel : ViewModel() {
 
     /**
      * (lat, lng) 주변 장소를 불러옴. 처음 들어올 때, 내 위치·고른 장소로 지도를 옮길 때, [이 지역 재검색]을 누를 때 부름.
-     * 성공하면 [이 지역 재검색]을 숨기고, 실패하면 다시 누를 수 있게 그대로 둠
+     * 성공하면 [이 지역 재검색]을 숨기고, 실패하면 다시 누를 수 있게 그대로 둠.
+     *
+     * area를 넘기면([이 지역 재검색]) 그 화면 범위를 덮는 반경으로 찾고, 화면 안 장소만 남김.
+     * 너무 축소해서 반경이 서버 최대를 넘으면 찾지 않고 확대해 달라고 안내함.
+     * zoom: 검색할 때의 확대 정도. 모르면 null이고, 검색 뒤 처음 끝난 지도 이동의 확대 정도를 씀
      */
-    fun loadPlaces(lat: Double, lng: Double) {
+    internal fun loadPlaces(lat: Double, lng: Double, area: VisibleArea? = null, zoom: Int? = null) {
+        val center = GeoPoint(lat, lng)
+        val radius = if (area == null) SEARCH_RADIUS_M else searchRadiusFor(center, area) ?: run {
+            _ui.update { it.copy(researchNotice = ZOOM_IN_NOTICE) }
+            return
+        }
         loadJob?.cancel() // 먼저 보낸 요청이 늦게 도착해서 새 결과를 덮어쓰지 않게
-        searchedAt = GeoPoint(lat, lng)
-        _ui.update { it.copy(loading = true, error = null) }
+        searchedAt = center
+        searchedZoom = zoom
+        _ui.update { it.copy(loading = true, error = null, researchNotice = null) }
         loadJob = viewModelScope.launch {
-            apiCall { Network.api.places(lat, lng, SEARCH_RADIUS_M) }
-                .onSuccess { data -> _ui.update { it.copy(places = data.places, showResearch = false) } }
+            apiCall { Network.api.places(lat, lng, radius, size = if (area == null) null else VIEWPORT_SEARCH_SIZE) }
+                .onSuccess { data ->
+                    // 원은 화면 사각형보다 넓으므로 화면 밖(원의 가장자리) 장소는 뺌
+                    val places = if (area == null) data.places else data.places.filter { area.contains(GeoPoint(it.lat, it.lng)) }
+                    _ui.update { it.copy(places = places, showResearch = false) }
+                }
                 .onFailure { e -> _ui.update { it.copy(error = e.message) } }
             _ui.update { it.copy(loading = false) }
         }
     }
 
-    /** 지도 이동이 끝날 때마다 부름. 검색한 자리에서 충분히 벗어났으면 [이 지역 재검색]을 보여줌 */
-    fun cameraMoved(lat: Double, lng: Double) {
+    /**
+     * 지도 이동이 끝날 때마다 부름. 검색한 자리에서 충분히 벗어났거나, 검색한 뒤로 확대·축소했으면 [이 지역 재검색]을 보여줌.
+     * 검색할 때의 확대 정도를 모르면(처음 들어올 때, 내 위치로 옮길 때) 검색 뒤 처음 끝난 이동의 확대 정도를 기준으로 삼음
+     */
+    fun cameraMoved(lat: Double, lng: Double, zoom: Int) {
+        _ui.update { if (it.researchNotice == null) it else it.copy(researchNotice = null) }
         val searched = searchedAt ?: return
-        if (needsResearch(searched, GeoPoint(lat, lng))) _ui.update { it.copy(showResearch = true) }
+        val zoomChanged = searchedZoom?.let { it != zoom } ?: run { searchedZoom = zoom; false }
+        if (zoomChanged || needsResearch(searched, GeoPoint(lat, lng))) _ui.update { it.copy(showResearch = true) }
     }
 
     /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
@@ -701,7 +730,7 @@ fun MapScreen(
                 // 검색한 자리를 벗어났는지도 여기서 봄 ([이 지역 재검색])
                 readyMap.setOnCameraMoveEndListener { _, position, _ ->
                     vm.lastCamera = position
-                    vm.cameraMoved(position.position.latitude, position.position.longitude)
+                    vm.cameraMoved(position.position.latitude, position.position.longitude, position.zoomLevel)
                 }
                 // 장소 마커를 누르면 상세를 띄움. 마커에 붙여 둔 tag(Place)로 어떤 장소인지 앎
                 readyMap.setOnLabelClickListener { _, _, label ->
@@ -720,11 +749,14 @@ fun MapScreen(
         ) {
             // 카테고리 버튼: [전체] [유적지] [카페] ... 고른 카테고리의 마커만 지도에 보여줌
             if (ui.categories.isNotEmpty()) CategoryChips(ui.categories, ui.category, vm::selectCategory)
-            // 지도를 옮겨서 검색한 자리를 벗어났을 때만 보임. 다시 검색해서 결과가 오면 사라짐
+            // 지도를 옮기거나 확대·축소해서 검색한 범위를 벗어났을 때만 보임. 다시 검색해서 결과가 오면 사라짐
             if (ui.showResearch) ElevatedButton(
                 onClick = {
-                    // 지금 보고 있는 지도 한가운데를 기준으로 다시 검색
-                    map?.cameraPosition?.position?.let { vm.loadPlaces(it.latitude, it.longitude) }
+                    // 지금 보고 있는 지도 한가운데를 기준으로, 화면에 보이는 범위 안에서만 다시 검색
+                    map?.let { m ->
+                        val camera = m.cameraPosition ?: return@let
+                        vm.loadPlaces(camera.position.latitude, camera.position.longitude, visibleArea(m), camera.zoomLevel)
+                    }
                 },
                 enabled = map != null && !ui.loading,
             ) {
@@ -734,7 +766,7 @@ fun MapScreen(
             }
             // 지도 오류나 장소 불러오기 실패 알림. 모양은 theme의 공통 알림(FloatingErrorBanner)을 씀
             // 바깥 여백 12dp는 감싸는 Column의 padding(12.dp)이 이미 주므로 여기서는 modifier를 넘기지 않음
-            (mapError?.let { "지도를 불러오지 못했어요. ($it)" } ?: ui.error)?.let { message ->
+            (mapError?.let { "지도를 불러오지 못했어요. ($it)" } ?: ui.error ?: ui.researchNotice)?.let { message ->
                 FloatingErrorBanner(message)
             }
             locationNotice(coarse, fine, gpsOn)?.let { message ->
@@ -1425,6 +1457,18 @@ private fun Location.distanceTo(point: LatLng): Float =
     FloatArray(1).also { Location.distanceBetween(latitude, longitude, point.latitude, point.longitude, it) }[0]
 
 /** 내 위치에 파란 점을 표시. 이미 있으면 옮기기만 함 */
+/**
+ * 지금 지도 화면에 보이는 범위(네 모서리의 위경도). 지도 크기를 아직 모르거나 좌표를 못 구하면 null이고,
+ * 그때 [이 지역 재검색]은 고정 반경(SEARCH_RADIUS_M)으로 찾음
+ */
+private fun visibleArea(map: KakaoMap): VisibleArea? {
+    val vp = map.viewport ?: return null
+    if (vp.width() <= 0 || vp.height() <= 0) return null
+    val corners = listOf(vp.left to vp.top, vp.right to vp.top, vp.left to vp.bottom, vp.right to vp.bottom)
+        .map { (x, y) -> map.fromScreenPoint(x, y)?.let { GeoPoint(it.latitude, it.longitude) } ?: return null }
+    return VisibleArea.of(corners)
+}
+
 private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
     val manager = map.labelManager ?: return
     // 장소 마커와 다른 레이어에 둬야 재검색할 때 같이 지워지지 않음.
