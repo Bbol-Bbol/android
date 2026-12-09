@@ -42,6 +42,8 @@ import com.bbolbbol.app.ui.mypage.SettingScreen
 import com.bbolbbol.app.ui.mypage.PointHistoryScreen
 import com.bbolbbol.app.ui.onboarding.OnboardingScreen
 import com.bbolbbol.app.ui.ranking.RankingScreen
+import com.bbolbbol.app.ui.review.PlaceReviewRoute
+import com.bbolbbol.app.ui.review.reviewGraph
 import com.bbolbbol.app.ui.theme.BbolSky
 import com.bbolbbol.app.ui.userquest.UserQuestDetailRoute
 import com.bbolbbol.app.ui.userquest.UserQuestFormRoute
@@ -197,6 +199,8 @@ fun AppNavHost() {
                     openHow = placeOpenHow,
                     onPlaceOpened = { placeToOpen = null },
                     onCreateUserQuest = { placeId -> nav.navigate(UserQuestFormRoute(placeId = placeId)) },
+                    // 의뢰서의 한줄평 띠 → 그 장소의 한줄평 화면 (ui/review/)
+                    onOpenReviews = { placeId, placeName -> nav.navigate(PlaceReviewRoute(placeId, placeName)) },
                 )
             }
             composable<Route.Ranking> {
@@ -204,6 +208,8 @@ fun AppNavHost() {
             }
             // 같이 퀘스트 화면들 (목록, 내 퀘스트, 상세, 만들기·수정). 화면 사이의 이동은 그쪽에서 정함
             userQuestGraph(nav, openOnMap = { placeId -> openOnMap(placeId) })
+            // 장소 한줄평 화면 (ui/review/ReviewRoutes.kt)
+            reviewGraph(nav)
             composable<Route.MyPage> {
                 MyPageScreen(
                     onOpenUserQuests = { nav.navigate(UserQuestMineRoute) },
@@ -218,8 +224,17 @@ fun AppNavHost() {
             composable<Route.PointHistory> {
                 PointHistoryScreen(onBack = { nav.popBackStack() })
             }
-            composable<Route.ActivityLog> {
-                ActivityLogScreen(onBack = { nav.popBackStack() })
+            composable<Route.ActivityLog> { backStackEntry ->
+                ActivityLogScreen(
+                    onBack = { nav.popBackStack() },
+                    // 활동 일지 줄의 [한줄평] → 그 장소의 한줄평 화면 (그 방문의 쓰기 시트를 바로 엶).
+                    // 예전 방문에 한줄평을 남기는 가장 짧은 길. 이 화면이 맨 위일 때만 열어서 연타해도 한 번만 열림
+                    onOpenReview = { placeId, placeName, completionId ->
+                        if (nav.currentBackStackEntry?.id == backStackEntry.id) {
+                            nav.navigate(PlaceReviewRoute(placeId, placeName, writeCompletionId = completionId))
+                        }
+                    },
+                )
             }
         }
     }
