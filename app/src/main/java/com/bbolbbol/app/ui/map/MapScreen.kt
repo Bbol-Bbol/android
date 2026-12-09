@@ -211,6 +211,12 @@ data class MapUiState(
     val showResearch: Boolean = false,
     val researchNotice: String? = null, // [이 지역 재검색]을 눌렀지만 찾지 않은 이유(너무 축소함). 지도를 움직이면 비움
     val error: String? = null,
+    // 장소 목록(GET /places)을 못 받았을 때의 문구(apiCall이 정해 줌: "인터넷 연결을 확인해 주세요." 등).
+    // null이 아니면 [다시 시도]가 있는 안내 카드(MapNoticeCard)를 띄움.
+    // 상세 열기 실패 같은 다른 오류는 그대로 error(위쪽 빨간 알림)에 둠
+    val placesError: String? = null,
+    // 장소 검색에 한 번이라도 성공했는지. 첫 응답이 오기 전에 "퀘스트가 없어요"가 잠깐 보이지 않게 함
+    val searched: Boolean = false,
     val selected: Place? = null, // 마커를 눌러 고른 장소. null이 아니면 바텀시트를 띄움
     val detail: PlaceDetail? = null, // selected의 상세. 불러오는 중이거나 실패했으면 null
     val detailError: String? = null,
@@ -273,9 +279,25 @@ class MapViewModel : ViewModel() {
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
+        loadCategories()
+    }
+
+    /**
+     * 지도 위 카테고리 버튼 목록(GET /place-categories)을 받음. 못 받으면 버튼 줄 없이 전체를 보여줌.
+     * 앱을 켤 때 부르고, 그때 서버가 안 돼서 못 받았으면 장소 검색이 성공할 때(서버가 다시 됨) 한 번 더 부름 (loadPlaces)
+     */
+    private fun loadCategories() {
         viewModelScope.launch {
             apiCall { Network.api.placeCategories() }.onSuccess { data -> _ui.update { it.copy(categories = data.categories) } }
         }
+    }
+
+    // 마지막으로 보낸 장소 검색(자리·화면 범위·확대 정도 그대로). 안내 카드의 [다시 시도]가 같은 조건으로 다시 보낼 때 씀
+    private var lastSearch: (() -> Unit)? = null
+
+    /** 안내 카드의 [다시 시도]를 누르면 부름. 마지막으로 보낸 검색을 같은 조건으로 다시 보냄 */
+    fun retryPlaces() {
+        lastSearch?.invoke()
     }
 
     /** 지도 위 카테고리 버튼을 누르면 부름. null = 전체 */
@@ -298,15 +320,20 @@ class MapViewModel : ViewModel() {
         loadJob?.cancel() // 먼저 보낸 요청이 늦게 도착해서 새 결과를 덮어쓰지 않게
         searchedAt = center
         searchedZoom = zoom
-        _ui.update { it.copy(loading = true, error = null, researchNotice = null) }
+        lastSearch = { loadPlaces(lat, lng, area, zoom) } // 실패하면 [다시 시도]가 같은 조건으로 다시 보냄
+        // 다시 찾기 시작하면 앞의 실패 안내 카드(placesError)는 지움
+        _ui.update { it.copy(loading = true, error = null, researchNotice = null, placesError = null) }
         loadJob = viewModelScope.launch {
             apiCall { Network.api.places(lat, lng, radius, size = if (area == null) null else VIEWPORT_SEARCH_SIZE) }
                 .onSuccess { data ->
                     // 원은 화면 사각형보다 넓으므로 화면 밖(원의 가장자리) 장소는 뺌
                     val places = if (area == null) data.places else data.places.filter { area.contains(GeoPoint(it.lat, it.lng)) }
-                    _ui.update { it.copy(places = places, showResearch = false) }
+                    _ui.update { it.copy(places = places, showResearch = false, searched = true) }
+                    // 처음에 서버가 안 돼서 카테고리를 못 받았으면, 서버가 돌아온 지금 다시 받음 ([다시 시도]·[이 지역 재검색] 모두)
+                    if (_ui.value.categories.isEmpty()) loadCategories()
                 }
-                .onFailure { e -> _ui.update { it.copy(error = e.message) } }
+                // 실패 문구는 apiCall이 정해 줌. 위쪽 빨간 알림 대신 [다시 시도]가 있는 안내 카드로 보여줌 (mapNotice)
+                .onFailure { e -> _ui.update { it.copy(placesError = e.message ?: "잠시 후 다시 시도해 주세요.") } }
             _ui.update { it.copy(loading = false) }
         }
     }
@@ -787,6 +814,17 @@ fun MapScreen(
             // 바깥 여백 12dp는 감싸는 Column의 padding(12.dp)이 이미 주므로 여기서는 modifier를 넘기지 않음
             (mapError?.let { "지도를 불러오지 못했어요. ($it)" } ?: ui.error ?: ui.researchNotice)?.let { message ->
                 FloatingErrorBanner(message)
+            }
+            // 결과 없음·불러오기 실패 안내: 발자국이 표지판 발치에서 멈춘 그림 + 문구 + 버튼 (MapNoticeCard).
+            // 언제 띄울지는 mapNotice가 정함 (불러오는 중·확대 안내·시트·길잡이가 떠 있으면 안 띄움)
+            mapNotice(ui)?.let { notice ->
+                MapNoticeCard(
+                    notice = notice,
+                    categoryName = ui.categories.firstOrNull { it.code == ui.category }?.name,
+                    message = ui.placesError,
+                    onClearCategory = { vm.selectCategory(null) }, // [카테고리 해제] → [전체]
+                    onRetry = vm::retryPlaces, // [다시 시도] → 마지막으로 보낸 검색을 다시 보냄
+                )
             }
             locationNotice(coarse, fine, gpsOn)?.let { message ->
                 Surface(shape = MaterialTheme.shapes.small, shadowElevation = 2.dp) {
