@@ -49,6 +49,10 @@ import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.ProfileColorRequest
 import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.course.CourseProgress
+import com.bbolbbol.app.ui.course.PALACE_TOUR
+import com.bbolbbol.app.ui.course.acceptCourseNext
+import com.bbolbbol.app.ui.course.loadCourseProgress
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
 import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
@@ -80,6 +84,8 @@ import java.time.YearMonth
 //        도장(300점 이상 진한 보라 / 미만 연보라)을 누르면 바텀시트(MapScreen.kt와 같은 ModalBottomSheet)에 그날 활동(사진, 장소, 시간)
 //        바텀시트 제목 줄 오른쪽 끝 "전체 보기 >" → 활동 일지
 //   4) 카테고리 카드: 같은 기간의 카테고리 도넛 + 오른쪽에 세로 범례 ("이번 주 카테고리" / "12월 카테고리" / "2026년 카테고리")
+// 20단계에 더한 카드 (와이어프레임에 없음):
+//   1-2) 연작 퀘스트 카드 (내 파티 퀘스트 줄 아래, 기간 탭 위): 궁궐 순례 도장 다섯 칸 + [다음 목적지 길잡이] (MyPageCourseCard.kt)
 //
 // 쓰는 API (ApiService.kt에 정의, api-docs 기준):
 //   GET /users/me               닉네임, 프로필 바탕색(profileColor), 프로필 사진 주소(profileImageUrl)
@@ -89,6 +95,7 @@ import java.time.YearMonth
 //        completionCount / placeCount → 인증 N회 · 장소 N곳, categories → 도넛
 //   GET /place-categories       카테고리 코드 → 이름 (도넛 범례 글자. MyPageCommon.kt의 fetchCategoryNames)
 //   GET /users/me/completions?from=2026-11-05&to=2026-11-05  도장을 누른 그날의 방문 기록 → 바텀시트 (사진, 장소, 시간)
+//   GET /places?category=HERITAGE&...  다섯 궁을 덮는 원으로 한 번 → 연작 퀘스트 카드의 진행률 (ui/course/CourseLoader.kt)
 //
 // 프로필 동그라미: 사진이 있으면 사진, 없으면 고른 바탕색 동그라미 안의 발바닥(PawAvatar, 발바닥 모양은 그대로).
 // 누르면 "프로필 꾸미기" 바텀시트(바탕색 8개, 앨범에서 사진 고르기, 사진 지우기). 고르면 미리보기만 바뀌고 [확인]을 눌러야 저장
@@ -97,6 +104,7 @@ import java.time.YearMonth
 // 파일 나눔 (화면 하나 = UiState + ViewModel + Screen 은 이 파일에 그대로, 그림 부품만 따로):
 //   MyPageCalendar.kt          기간 카드 (발바닥 달력, 주간 한 줄, 연간 히트맵)  → PeriodActivityCard
 //   MyPageCategoryDonut.kt     카테고리 도넛 카드                          → CategoryCard
+//   MyPageCourseCard.kt        연작 퀘스트 카드 (궁궐 순례 도장 다섯 칸)         → CourseCard
 //   MyPageDayActivitySheet.kt  도장을 누르면 올라오는 하루 바텀시트 내용        → DayActivitySheet
 //   ProfileEditSheet.kt        프로필 동그라미와 "프로필 꾸미기" 바텀시트 내용   → EditableProfileAvatar, ProfileEditSheet
 // =====================================================================================
@@ -196,6 +204,11 @@ data class MyPageUiState(
 
     // 4) 카테고리 카드 범례 글자
     val categoryNames: Map<String, String> = emptyMap(), // 카테고리 코드 → 이름 (GET /place-categories). 못 받았으면 비어 있고 코드 그대로 보여줌
+
+    // 1-2) 연작 퀘스트 카드 (ui/course/, MyPageCourseCard.kt). 마이 탭에 들어올 때마다 GET /places 한 번으로 다섯 궁의 진행률을 받음
+    val courseProgress: CourseProgress? = null, // 받은 진행률. 아직 못 받았으면 null
+    val courseLoading: Boolean = false,
+    val courseFailed: Boolean = false, // 요청이 실패함 → 카드에 "불러오지 못했어요" (서버에서 못 찾은 장소의 "준비 중"과 다름)
 )
 
 class MyPageViewModel : ViewModel() {
@@ -222,6 +235,7 @@ class MyPageViewModel : ViewModel() {
         refreshJob?.cancel() // 이전 요청 취소. 안의 async 3개도 같이 취소됨
         // 기간 통계는 따로 불러옴 (보고 있던 탭과 기간 그대로. 하위 화면에서 돌아와도 유지됨)
         loadPeriod(_ui.value.period, _ui.value.anchor)
+        loadCourse() // 연작 퀘스트 카드의 진행률도 따로 (실패해도 위쪽 에러 알림을 띄우지 않고 카드 안에서 알림)
         _ui.update { it.copy(loading = true, error = null) }
         refreshJob = viewModelScope.launch {
             val meCall = async { apiCall { Network.api.me() } }
@@ -356,6 +370,25 @@ class MyPageViewModel : ViewModel() {
         }
     }
 
+    // ---------------- 1-2) 연작 퀘스트 카드 ----------------
+
+    /** 지금 진행 중인 연작 퀘스트 진행률 불러오기. refresh()가 겹치면 이전 것을 취소함 */
+    private var courseJob: Job? = null
+
+    /**
+     * 연작 퀘스트(궁궐 순례)의 진행률을 받음 (ui/course/CourseLoader.kt: GET /places 한 번, 캐시 없음).
+     * 마이 탭에 들어올 때마다 새로 받아서, 방금 지도에서 인증한 궁이나 다른 기기에서 인증한 궁이 바로 반영됨.
+     * 받는 동안에는 전에 받은 진행률을 그대로 보여 주고(깜빡임 방지), 실패하면 비우고 카드에 "불러오지 못했어요"
+     */
+    private fun loadCourse() {
+        courseJob?.cancel()
+        _ui.update { it.copy(courseLoading = true, courseFailed = false) }
+        courseJob = viewModelScope.launch {
+            val result = loadCourseProgress(PALACE_TOUR)
+            _ui.update { it.copy(courseLoading = false, courseFailed = result.isFailure, courseProgress = result.getOrNull()) }
+        }
+    }
+
     // ---------------- 2), 3), 4) 기간 탭과 기간 통계 ----------------
 
     /** 지금 진행 중인 기간 통계 불러오기. 탭이나 < > 를 빠르게 누르면 이전 요청을 취소해서 늦게 온 응답이 새 기간을 덮어쓰지 않게 함 */
@@ -448,6 +481,8 @@ class MyPageViewModel : ViewModel() {
  *   onOpenPointHistory: 닉네임 아래 포인트 줄("1,300점 >") → 포인트 내역 (PointHistoryScreen)
  *   onOpenActivityLog : 하루 바텀시트 제목 줄의 "전체 보기 >" → 활동 일지
  *   onOpenUserQuests  : 프로필 머리 아래 "내 같이 퀘스트" 줄 → 내 같이 퀘스트 (ui/userquest/)
+ *   onPlaceClick      : 연작 퀘스트 카드의 도장 칸 → 지도 탭에서 그 장소의 의뢰서
+ *   onPlaceGuide      : 연작 퀘스트 카드의 [다음 목적지 길잡이] → 지도 탭에서 그 장소의 길잡이 (먼저 진행 중인 퀘스트로 수락해 둠)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -456,6 +491,8 @@ fun MyPageScreen(
     onOpenPointHistory: () -> Unit,
     onOpenActivityLog: () -> Unit,
     onOpenUserQuests: () -> Unit = {},
+    onPlaceClick: (placeId: Long) -> Unit = {},
+    onPlaceGuide: (placeId: Long) -> Unit = {},
     vm: MyPageViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -488,6 +525,19 @@ fun MyPageScreen(
             )
             // 내 같이 퀘스트 줄 (ui/userquest/UserQuestMyPageEntry.kt). 누르면 내가 만들었거나 참여한 같이 퀘스트로
             UserQuestMyPageEntry(onClick = onOpenUserQuests)
+            // 연작 퀘스트 카드: 궁궐 순례 도장 다섯 칸 (MyPageCourseCard.kt). 칸을 누르면 그 궁의 의뢰서, 버튼은 다음 목적지 길잡이
+            CourseCard(
+                course = PALACE_TOUR,
+                progress = ui.courseProgress,
+                loading = ui.courseLoading,
+                failed = ui.courseFailed,
+                onPlaceClick = onPlaceClick,
+                // 수락이 먼저: 지도 탭은 진행 중인 퀘스트일 때만 길잡이로 엶 (아니면 상세 시트로 엶. ui/guide/의 resolvePlaceOpen)
+                onGuideNext = { next ->
+                    acceptCourseNext(next)
+                    onPlaceGuide(next.placeId)
+                },
+            )
             // 기간 탭: 주간 | 월간 | 연간. 랭킹·포인트 내역 화면과 같은 알약 탭 (ui/theme/PillTabs.kt).
             // strong = false → 글자 길이만큼만 차지하고 고른 칸은 연보라
             PillTabs(

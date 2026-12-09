@@ -2,6 +2,8 @@ package com.bbolbbol.app.ui.course
 
 import com.bbolbbol.app.data.ApiService
 import com.bbolbbol.app.data.Network
+import com.bbolbbol.app.data.Place
+import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.apiCall
 
 /**
@@ -17,4 +19,13 @@ suspend fun loadCourseProgress(course: QuestCourse, api: ApiService = Network.ap
     val search = courseSearch(course)
     return apiCall { api.places(search.lat, search.lng, search.radius, size = COURSE_SEARCH_SIZE, category = course.category) }
         .map { courseProgress(course, it.places) }
+}
+
+/**
+ * 코스의 다음 목적지를 진행 중인 퀘스트로 수락함 (의뢰서 띠의 "다음: ○○ ›", 마이페이지 카드의 [다음 목적지 길잡이]).
+ * 이미 수락한 곳이면 수락할 때 저장한 값을 그대로 둠.
+ * 길잡이를 열기 전에 먼저 불러야 함: 길잡이는 진행 중인 퀘스트에만 열리고, 진행 중이 아니면 상세 시트로 열리거나 바로 닫힘 (ui/guide/QuestGuide.kt)
+ */
+fun acceptCourseNext(next: Place) {
+    if (QuestStore.accepted.value.none { it.placeId == next.placeId }) QuestStore.accept(acceptedQuestOf(next))
 }

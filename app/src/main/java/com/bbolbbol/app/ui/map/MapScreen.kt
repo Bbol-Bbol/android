@@ -120,7 +120,7 @@ import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.course.CourseUi
-import com.bbolbbol.app.ui.course.acceptedQuestOf
+import com.bbolbbol.app.ui.course.acceptCourseNext
 import com.bbolbbol.app.ui.course.courseCandidate
 import com.bbolbbol.app.ui.course.courseUiOf
 import com.bbolbbol.app.ui.course.loadCourseProgress
@@ -1255,7 +1255,7 @@ fun MapScreen(
                     // openGuide가 이 의뢰서를 스스로 닫음
                     onCourseNext = {
                         ui.course.progress?.nextPlace?.let { next ->
-                            if (QuestStore.accepted.value.none { it.placeId == next.placeId }) QuestStore.accept(acceptedQuestOf(next))
+                            acceptCourseNext(next)
                             vm.openGuide(next.placeId)
                         }
                     },
