@@ -1,9 +1,13 @@
 package com.bbolbbol.app.ui.map
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.ui.theme.BbolColors
+import com.bbolbbol.app.ui.theme.QuestDoneGray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,5 +45,30 @@ class QuestScrollTest {
         // 인증 뒤: 서버가 준 값
         val done = CompletionResponse(completionId = 9, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50)
         assertEquals(listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점")), rewardCells(first, done))
+    }
+
+    @Test
+    fun theDoneTodayChipShowsForAPlaceCompletedTodayOrJustCheckedIn() {
+        // 아직 인증 전: 칩 없음
+        assertFalse(doneTodayChip(first, null))
+        // 오늘 인증해 둔 장소를 다시 엶
+        assertTrue(doneTodayChip(first.copy(isCompleted = true), null))
+        // 이 시트에서 방금 도착 인증에 성공함 (장소 상세가 아직 옛 값이어도 칩이 보임)
+        val done = CompletionResponse(completionId = 9, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50)
+        assertTrue(doneTodayChip(first, done))
+        assertTrue(doneTodayChip(first.copy(isCompleted = true), done))
+    }
+
+    @Test
+    fun theDoneTodayChipTextIsReadableOnTheGrayOfTheCompletedPin() {
+        // WCAG 대비 = (밝은 쪽 + 0.05) / (어두운 쪽 + 0.05). 보통 글자는 4.5:1 이상이어야 읽기 좋음
+        fun contrast(a: Color, b: Color): Float {
+            val (dark, light) = listOf(a.luminance(), b.luminance()).sorted()
+            return (light + 0.05f) / (dark + 0.05f)
+        }
+        // 칩 글자색 = 기본 글자색(onSurface, 진한 남보라)
+        assertTrue(contrast(QuestDoneGray, BbolColors.onSurface) >= 4.5f)
+        // 흰 글씨는 이 회색 위에서 3:1도 안 돼서 쓰지 않음
+        assertTrue(contrast(QuestDoneGray, Color.White) < 3f)
     }
 }

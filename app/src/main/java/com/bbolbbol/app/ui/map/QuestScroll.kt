@@ -101,6 +101,7 @@ import com.bbolbbol.app.ui.mission.photoDoneText
 import com.bbolbbol.app.ui.mission.rememberSeoulNow
 import com.bbolbbol.app.ui.mission.text
 import com.bbolbbol.app.ui.theme.PawIcon
+import com.bbolbbol.app.ui.theme.QuestDoneGray
 import com.bbolbbol.app.ui.theme.QuestGoalBg
 import com.bbolbbol.app.ui.theme.QuestGoalDash
 import com.bbolbbol.app.ui.theme.QuestPaper
@@ -127,6 +128,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 //           / 목표 2줄(연보라 칸, 점선 동그라미) / 보상 칸 2개(분홍) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
 //   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지, 맨 아래에 "행사 정보 보기"와 출처가 더 붙음 (QuestEvent.kt)
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
+//   오늘 인증을 마친 곳은 분류 칩 줄 끝에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
 //   사진까지 올려 다 끝나면 보상 칸 두 개가 "받은 점수" 한 칸이 됨 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 두고 키움)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
@@ -463,6 +465,8 @@ private fun QuestPaperContent(
                     if (detail.isHot) QuestChip(HOT_LABEL, MaterialTheme.colorScheme.tertiaryContainer)
                     detailBadgeTags(detail).forEach { QuestChip(it.text, it.kind.color()) }
                     if (accepted) QuestChip("진행 중", MaterialTheme.colorScheme.primary)
+                    // 오늘 인증을 마친 곳: 지도의 완료 핀과 같은 회색 칩. 도장을 못 보고 지나쳐도 오늘 끝낸 곳인지 칩 줄에서 바로 앎
+                    if (doneTodayChip(detail, ui.checkIn)) DoneTodayChip()
                 }
                 when {
                     error != null -> Text(error, color = MaterialTheme.colorScheme.error)
@@ -751,6 +755,25 @@ private fun ScrollRod(modifier: Modifier = Modifier) {
 @Composable
 private fun QuestChip(text: String, color: Color) = Surface(color = color, shape = CircleShape) {
     Text(text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+}
+
+/**
+ * 분류 칩 줄에 "오늘 완료" 칩을 보일지: 오늘 이미 인증한 장소이거나(detail.isCompleted), 이 시트에서 방금 도착 인증에 성공함(done).
+ * CLEAR 도장과 같은 조건이지만, 도장은 축하 창을 닫은 뒤에 찍히고 칩은 인증하자마자 보임
+ */
+internal fun doneTodayChip(detail: PlaceDetail, done: CompletionResponse?): Boolean = detail.isCompleted || done != null
+
+/**
+ * "오늘 완료" 칩: 지도의 완료 핀과 같은 회색(QuestDoneGray) 바탕 + 체크 + "오늘 완료". 크기는 다른 분류 칩(QuestChip)과 같음.
+ * 글자와 체크는 흰색 대신 기본 글자색(onSurface, 진한 남보라): 이 회색 위에서 흰 글씨는 대비가 2.1:1뿐이라 읽기 어렵고, 진한 글씨는 6.8:1
+ */
+@Composable
+private fun DoneTodayChip() = Surface(color = QuestDoneGray, contentColor = MaterialTheme.colorScheme.onSurface, shape = CircleShape) {
+    Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.Check, contentDescription = null, Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("오늘 완료", style = MaterialTheme.typography.labelLarge)
+    }
 }
 
 /**

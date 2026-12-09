@@ -102,6 +102,12 @@ val QuestRewardBg = Color(0xFFF4F2FF)
 /** 퀘스트 의뢰서의 CLEAR 도장 분홍. 젤리 핑크(Jelly)보다 진하게 해서 흰 종이 위에서도 잘 보이게 */
 val QuestStamp = Color(0xFFF06A93)
 
+/**
+ * 오늘 인증을 마친 곳의 회색. 지도의 완료 핀(ui/map/MapPin.kt)과 의뢰서의 "오늘 완료" 칩(QuestScroll.kt)이 같이 씀.
+ * 이 회색 위의 글자는 흰색(대비 2.1:1) 대신 기본 글자색 Ink(6.8:1)로 씀
+ */
+val QuestDoneGray = Color(0xFFB4B1C8)
+
 /** Material 색 역할에 뽈뽈 색을 연결한 색표. Theme.kt의 BbolTheme에서만 씀 */
 internal val BbolColors = lightColorScheme(
     primary = Color(0xFF6753E0), // 흰 글자와 하늘색 바탕 위 보라 글자 모두 대비 4.5:1 이상
