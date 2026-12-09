@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -87,6 +88,16 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.dropUnlessResumed
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.ui.mission.MISSION_PHOTO_NOTICE
+import com.bbolbbol.app.ui.mission.MissionReward
+import com.bbolbbol.app.ui.mission.MissionStamp
+import com.bbolbbol.app.ui.mission.judged
+import com.bbolbbol.app.ui.mission.missionReward
+import com.bbolbbol.app.ui.mission.missionStamped
+import com.bbolbbol.app.ui.mission.openPoint
+import com.bbolbbol.app.ui.mission.photoDoneText
+import com.bbolbbol.app.ui.mission.rememberSeoulNow
+import com.bbolbbol.app.ui.mission.text
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.QuestGoalBg
 import com.bbolbbol.app.ui.theme.QuestGoalDash
@@ -116,6 +127,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
+//
+// 장소 임무 (ui/mission/): 목표 둘째 줄이 "사진 남기기" 대신 그 장소의 오늘 임무 문장("음료 한 잔 찍기")이 되고,
+//   판정하는 임무면 보상 칸에 임무 칸이 하나 더 붙고, 임무를 해낸 사진을 올리면 보라색 "임무 완료" 도장이 CLEAR 도장 맞은편(왼쪽 위)에 찍힘.
+//   규칙과 문구는 ui/mission/QuestMission.kt, 사진 판정과 결과 창은 MapScreen.kt(MapViewModel.photoTaken)
 //
 // 쓰는 API (api-docs.json, API.csv 확인):
 //   GET  /places/{placeId}                 → PlaceDetail: expectedPoint(이번에 받을 점수), visitedBefore(재방문인지),
@@ -172,6 +187,8 @@ internal data class QuestGoal(val text: String, val done: Boolean, val bonus: Bo
  *   accepted = 수락해서 진행 중인지. 진행 중이고 내 위치를 알면 첫 줄에 남은 거리를 붙임
  *   distance = 내 위치에서 장소까지의 거리(m). 모르면 null
  *   radius   = 인증 반경(m). 이 안이면 "도착했어요"라고 붙임
+ *   photoGoal = 둘째 줄의 글 = 이 장소의 오늘 임무 문장("음료 한 잔 찍기", ui/mission/PlaceMission.kt). 아직 모르면 null이고 "사진 남기기".
+ *               임무가 판정하는 임무든 아니든 체크는 사진을 올렸는지(photoDone)로만 정함
  */
 internal fun questGoals(
     arrived: Boolean,
@@ -179,6 +196,7 @@ internal fun questGoals(
     accepted: Boolean,
     distance: Float?,
     radius: Int,
+    photoGoal: String? = null,
 ): List<QuestGoal> {
     // 첫 줄 뒤에 붙는 말. 이미 도착했거나, 수락 전이거나, 위치를 모르면 아무것도 안 붙임
     val suffix = when {
@@ -189,7 +207,7 @@ internal fun questGoals(
     return listOf(
         QuestGoal("도착하기$suffix", arrived),
         // 줄 오른쪽 끝에 따로 "보너스"를 씀 (GoalRow)
-        QuestGoal("사진 남기기", photoDone, bonus = true),
+        QuestGoal(photoGoal ?: "사진 남기기", photoDone, bonus = true),
     )
 }
 
@@ -199,19 +217,22 @@ internal fun questGoals(
 internal data class RewardCell(val label: String, val point: String)
 
 /**
- * 보상 칸 두 개 (방문 점수, 사진 점수).
+ * 보상 칸 두 개 (방문 점수, 사진 점수)와, 장소 임무가 판정하는 임무면 임무 칸까지 세 개.
  *   방금 인증했으면(done != null) 서버가 실제로 준 값(earnedPoint, photoBonusPoint)을 쓰고,
  *   아직이면 장소 상세의 예상 값(expectedPoint)과, 사진 보너스는 명세 값(PHOTO_BONUS_POINT = 50, MapScreen.kt)을 씀.
  *   (사진 보너스 점수는 인증 전에는 서버가 주지 않음. PlaceDetail에는 있는지 없는지(photoBonusAvailable)만 있음)
  *   재방문이면 사진 보너스가 없어서 "보너스 없음"
+ *   mission = 임무 칸에 보일 것 (ui/mission/QuestMission.kt의 missionReward): "+30점", "시간 지남", "보너스 없음".
+ *             null이면(판정 없는 임무, 임무를 모르는 옛 서버) 임무 칸이 없음. 재방문도 임무 보너스는 받을 수 있음
  */
-internal fun rewardCells(detail: PlaceDetail, done: CompletionResponse?): List<RewardCell> {
+internal fun rewardCells(detail: PlaceDetail, done: CompletionResponse?, mission: MissionReward? = null): List<RewardCell> {
     val firstVisit = done?.isFirstVisit ?: !detail.visitedBefore
     val visitPoint = done?.earnedPoint ?: detail.expectedPoint
     val photoBonus = done?.photoBonusPoint ?: if (detail.photoBonusAvailable) PHOTO_BONUS_POINT else 0
-    return listOf(
+    return listOfNotNull(
         RewardCell(if (firstVisit) "첫 방문" else "재방문", "${visitPoint}점"),
         RewardCell("사진", if (photoBonus > 0) "+${photoBonus}점" else "보너스 없음"),
+        mission?.let { RewardCell("임무", it.text()) },
     )
 }
 
@@ -395,6 +416,10 @@ private fun QuestPaperContent(
                     else -> {
                         val done = ui.checkIn
                         val arrived = done != null || detail.isCompleted
+                        // 장소 임무의 보상 (ui/mission/QuestMission.kt). 판정 없는 임무와 임무를 모르는 옛 서버에서는 null이라 임무 칸이 없음.
+                        // 시각을 30초마다 다시 읽어서, 열어 둔 채 임무 보너스 마감(인증 + 1시간)이 지나면 "시간 지남"으로 바뀜
+                        val now by rememberSeoulNow()
+                        val missionBonus = missionReward(ui.mission, done, ui.photo, completedToday = detail.isCompleted, now = now)
                         // 주소 · 거리 한 줄. 거리는 위치를 알고 아직 도착 인증 전일 때만 붙임 (distanceText: MapScreen.kt)
                         val address = detail.roadAddress ?: detail.address
                         Column(
@@ -413,11 +438,13 @@ private fun QuestPaperContent(
                         EventPoster(detail.imageUrl)
                         // ---- 목표 두 줄 (연보라 둥근 칸) ----
                         // "목표"/"보상" 칸 이름과 구분선은 없애고 칸 모양만으로 구분
-                        questGoals(arrived, photoDone = ui.photo != null, accepted, distance, detail.radius).forEach { GoalRow(it) }
+                        // 둘째 줄은 이 장소의 오늘 임무 문장 (ui/mission/PlaceMission.kt)
+                        questGoals(arrived, photoDone = ui.photo != null, accepted, distance, detail.radius, photoGoal = ui.mission.current?.goal)
+                            .forEach { GoalRow(it) }
 
-                        // ---- 보상 칸 두 개 ----
+                        // ---- 보상 칸 두 개 (판정하는 임무가 있으면 임무 칸까지 세 개) ----
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rewardCells(detail, done).forEach { RewardBox(it, Modifier.weight(1f)) }
+                            rewardCells(detail, done, missionBonus).forEach { RewardBox(it, Modifier.weight(1f)) }
                         }
                         if (detail.completedCount > 0) {
                             Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -482,23 +509,35 @@ private fun QuestPaperContent(
                         // 방금 올렸으면 결과를, 올릴 수 있는 인증이 있으면 [사진 올리기]를 보여줌
                         val photo = ui.photo
                         if (photo != null) {
-                            Text(
-                                if (photo.bonusPoint > 0) "사진 보너스 ${photo.bonusPoint}점을 받아서 모두 ${photo.totalPoint}점이 됐어요." else "사진을 올렸어요.",
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            // 받은 사진 보너스와 임무 보너스를 같이 알려줌 (ui/mission/QuestMission.kt의 photoDoneText)
+                            Text(photoDoneText(photo, ui.mission.reported), color = MaterialTheme.colorScheme.primary)
                         } else {
                             if (ui.photoFor != null) {
                                 // 보라색(primary) 44dp 둥근 버튼. 사진 보너스는 1시간 안에만 받을 수 있어서 공유 줄보다 위에 크게 둠
                                 // 먼저 사진을 올리면 그 사진이 공유 카드에 들어가니까 위→아래로 "사진 → 공유" 순서가 맞음
-                                Button(onClick = onTakePhoto, enabled = !ui.uploadingPhoto, modifier = Modifier.fillMaxWidth().height(44.dp), shape = CircleShape) { // 40dp → 44dp, 둥근 모양
-                                    Text(photoButtonText(done, ui.uploadingPhoto), style = MaterialTheme.typography.labelLarge)
+                                // 찍은 사진을 휴대폰에서 보는 동안(임무 판정, ui.mission.judging)에도 꺼 둠. 판정이 끝나면 결과 창이 뜸 (MapScreen.kt)
+                                Button(
+                                    onClick = onTakePhoto,
+                                    enabled = !ui.uploadingPhoto && !ui.mission.judging,
+                                    modifier = Modifier.fillMaxWidth().height(44.dp), // 40dp → 44dp, 둥근 모양
+                                    shape = CircleShape,
+                                ) {
+                                    Text(
+                                        photoButtonText(done, ui.uploadingPhoto, ui.mission.judging, missionBonus.openPoint()),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
                                 }
                             }
                             // 버튼을 치운 뒤에도(마감이 지남, 이미 올림) 왜 못 올렸는지는 보여줌
                             if (ui.photoError != null) {
                                 Text(ui.photoError, color = MaterialTheme.colorScheme.error)
                             } else if (ui.photoFor != null) {
-                                Text(photoHint(done), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(photoHint(done, missionBonus.openPoint()), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                // 올린 사진이 임무 인식을 다듬는 데 쓰일 수 있다는 안내. 판정하는 임무는 판정 결과 창 아래에 있고,
+                                // 판정 없는 임무는 결과 창 없이 바로 올라가서 여기에 작게 둠
+                                if (ui.mission.current?.judged != true) {
+                                    Text(MISSION_PHOTO_NOTICE, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                         // 방금 인증했으면 [한줄평 남기기] 한 줄, 남긴 뒤에는 "한줄평을 남겼어요" (QuestReviewStrip.kt). 그 밖에는 아무것도 그리지 않음
@@ -572,6 +611,10 @@ private fun QuestPaperContent(
                     // 종이 오른쪽 위 기준 고정 자리. top으로 높이, end로 오른쪽 끝과의 거리를 맞춤
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 80.dp, end = 36.dp),
                 )
+            }
+            // "임무 완료" 도장 (ui/mission/MissionViews.kt): 이 시트에서 임무를 해낸 사진을 올렸으면 CLEAR 도장 맞은편(왼쪽 위)에 찍음
+            if (missionStamped(ui.photo, ui.mission.reported)) {
+                MissionStamp(Modifier.align(Alignment.TopStart).padding(top = 80.dp, start = 36.dp))
             }
         }
     }
@@ -697,7 +740,14 @@ private fun RewardBox(cell: RewardCell, modifier: Modifier) {
         // 위아래 여백 5dp: 보상 칸이 버튼보다 커 보이지 않게 낮춤
         Column(Modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(cell.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-            Text(cell.point, style = MaterialTheme.typography.titleMedium, color = QuestRewardInk) // 16sp
+            // 16sp. 임무 칸까지 세 칸이 되면 칸이 좁아져서, "보너스 없음"처럼 긴 글이 두 줄로 넘어가지 않게 한 줄에 들어갈 때까지만 글자를 줄임
+            Text(
+                cell.point,
+                style = MaterialTheme.typography.titleMedium,
+                color = QuestRewardInk,
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 16.sp, stepSize = 1.sp),
+            )
         }
     }
 }

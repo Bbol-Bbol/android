@@ -1,0 +1,195 @@
+package com.bbolbbol.app.ui.map
+
+import com.bbolbbol.app.data.CompletionResponse
+import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.ui.mission.DEFAULT_MISSION
+import com.bbolbbol.app.ui.mission.MISSION_BONUS_POINT
+import com.bbolbbol.app.ui.mission.MissionReport
+import com.bbolbbol.app.ui.mission.MissionResult
+import com.bbolbbol.app.ui.mission.MissionReward
+import com.bbolbbol.app.ui.mission.MissionUi
+import com.bbolbbol.app.ui.mission.MissionVerdict
+import com.bbolbbol.app.ui.mission.missionFor
+import com.bbolbbol.app.ui.mission.missionReward
+import com.bbolbbol.app.ui.mission.openPoint
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+/**
+ * 퀘스트 의뢰서에 얹은 장소 임무의 글 (QuestScroll.kt의 questGoals·rewardCells, MapScreen.kt의 photoButtonText·photoHint·celebrationLines)과
+ * 시트를 닫을 때 임무 상태를 비우는지 (MapUiState.withoutSheet). 임무 규칙 자체는 ui/mission/의 테스트가 봄
+ */
+class QuestScrollMissionTest {
+    private val day = LocalDate.of(2026, 12, 9)
+    private val now = LocalDateTime.of(2026, 12, 9, 14, 20)
+
+    private fun detail(category: String, visitedBefore: Boolean = false, completed: Boolean = false) = PlaceDetail(
+        placeId = 7, name = "뽈뽈 카페", category = category, categoryName = "카페", address = "서울 종로구 세종로 1", lat = 37.57, lng = 126.97,
+        radius = 100, kakaoPlaceUrl = "https://place.map.kakao.com/1", rewardPoint = 300, expectedPoint = if (visitedBefore) 150 else 300,
+        photoBonusAvailable = !visitedBefore, isHot = false, completedCount = 0, visitedBefore = visitedBefore, isCompleted = completed,
+    )
+
+    private fun checkIn(firstVisit: Boolean = true, missionBonusPoint: Int? = 30) = CompletionResponse(
+        completionId = 41, placeId = 7, isFirstVisit = firstVisit, earnedPoint = if (firstVisit) 300 else 150, totalPoint = 1300,
+        photoBonusPoint = if (firstVisit) 50 else 0, missionBonusPoint = missionBonusPoint, missionDeadline = missionBonusPoint?.let { "2026-12-09T15:05:00" },
+    )
+
+    private val cafeMission = missionFor("CAFE", 7, day)
+    private val movieMission = missionFor("MOVIE", 7, day) // 판정 없는 임무
+
+    // ---------------- 목표 둘째 줄 ----------------
+
+    @Test
+    fun theSecondGoalIsTheMissionSentence() {
+        val goals = questGoals(arrived = false, photoDone = false, accepted = false, distance = null, radius = 100, photoGoal = cafeMission.goal)
+        assertEquals("도착하기", goals[0].text)
+        assertTrue(goals[1].text in setOf("음료 한 잔 찍기", "디저트 찍기"))
+        assertTrue(goals[1].bonus) // "보너스" 표시는 그대로
+        assertFalse(goals[1].done)
+        // 판정 없는 임무도 문장은 보임
+        assertEquals("오늘 본 영화 포스터 찍기", questGoals(false, false, false, null, 100, photoGoal = movieMission.goal)[1].text)
+        // 임무를 아직 모르거나(상세를 받는 중) 모르는 카테고리면 전과 같은 "사진 남기기"
+        assertEquals("사진 남기기", questGoals(false, false, false, null, 100)[1].text)
+        assertEquals("사진 남기기", questGoals(false, false, false, null, 100, photoGoal = DEFAULT_MISSION.goal)[1].text)
+    }
+
+    @Test
+    fun theSecondGoalIsCheckedByTheUploadNotByTheMission() {
+        // 임무를 해냈는지와 상관없이 사진을 올렸으면 체크 (임무 불통과로 그냥 올려도 체크)
+        assertTrue(questGoals(arrived = true, photoDone = true, accepted = false, distance = null, radius = 100, photoGoal = cafeMission.goal)[1].done)
+        assertFalse(questGoals(arrived = true, photoDone = false, accepted = false, distance = null, radius = 100, photoGoal = cafeMission.goal)[1].done)
+    }
+
+    // ---------------- 보상 칸 ----------------
+
+    @Test
+    fun aJudgedMissionAddsAThirdRewardCell() {
+        val first = detail("CAFE")
+        // 인증 전: 앱에 정해 둔 30점
+        val before = missionReward(MissionUi(current = cafeMission), done = null, photo = null, completedToday = false, now = now)
+        assertEquals(
+            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점"), RewardCell("임무", "+${MISSION_BONUS_POINT}점")),
+            rewardCells(first, null, before),
+        )
+        // 재방문: 사진 보너스는 없어도 임무 보너스는 있음
+        val revisit = detail("CAFE", visitedBefore = true)
+        assertEquals(
+            listOf(RewardCell("재방문", "150점"), RewardCell("사진", "보너스 없음"), RewardCell("임무", "+30점")),
+            rewardCells(revisit, null, before),
+        )
+        // 그 밖의 임무 칸 글
+        assertEquals(RewardCell("임무", "시간 지남"), rewardCells(first, checkIn(), MissionReward.Expired)[2])
+        assertEquals(RewardCell("임무", "보너스 없음"), rewardCells(first, checkIn(), MissionReward.Missed)[2])
+        assertEquals(RewardCell("임무", "+30점"), rewardCells(first, checkIn(), MissionReward.Earned(30))[2])
+    }
+
+    @Test
+    fun withoutAJudgedMissionOrOnAnOldServerThereAreTwoCells() {
+        val two = listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점"))
+        // 판정 없는 임무(영화관)
+        val movie = missionReward(MissionUi(current = movieMission), null, null, completedToday = false, now = now)
+        assertNull(movie)
+        assertEquals(two, rewardCells(detail("MOVIE"), null, movie))
+        // 임무를 모르는 옛 서버: 방금 한 인증의 응답에 임무 점수가 없음
+        val oldServer = checkIn(missionBonusPoint = null)
+        val hidden = missionReward(MissionUi(current = cafeMission), oldServer, null, completedToday = true, now = now)
+        assertNull(hidden)
+        assertEquals(two, rewardCells(detail("CAFE"), oldServer, hidden))
+        // 임무 칸을 안 넘기면 전과 같음
+        assertEquals(two, rewardCells(detail("CAFE"), null))
+    }
+
+    // ---------------- [사진 올리기] 버튼과 안내 ----------------
+
+    @Test
+    fun thePhotoButtonNamesTheBonusesThatCanStillBeEarned() {
+        val first = checkIn()
+        val revisit = checkIn(firstVisit = false)
+        assertEquals("사진 올리고 최대 +80점 받기", photoButtonText(first, uploading = false, judging = false, missionPoint = 30))
+        assertEquals("임무 사진 올리고 +30점 받기", photoButtonText(revisit, uploading = false, judging = false, missionPoint = 30))
+        // 오늘 인증해 둔 장소를 다시 엶 (사진 보너스가 있는지는 모름)
+        assertEquals("임무 사진 올리고 +30점 받기", photoButtonText(null, uploading = false, judging = false, missionPoint = 30))
+        // 임무 보너스를 받을 수 없으면(판정 없는 임무, 시간이 지남, 옛 서버) 전과 같음
+        assertEquals("사진 올리고 +50점 받기", photoButtonText(first, uploading = false))
+        assertEquals("사진 올리기", photoButtonText(revisit, uploading = false))
+        assertEquals("사진 올리기", photoButtonText(null, uploading = false))
+    }
+
+    @Test
+    fun thePhotoButtonShowsJudgingAndUploading() {
+        assertEquals("뽈뽈이 사진을 보는 중…", photoButtonText(checkIn(), uploading = false, judging = true, missionPoint = 30))
+        assertEquals("사진 올리는 중...", photoButtonText(checkIn(), uploading = true, judging = false, missionPoint = 30))
+    }
+
+    @Test
+    fun thePhotoHintExplainsTheMissionBonus() {
+        assertEquals("1시간 안에 사진을 올리면 50점, 임무까지 해내면 30점을 더 받아요.", photoHint(checkIn(), missionPoint = 30))
+        assertEquals("1시간 안에 임무 사진을 올리면 30점을 더 받아요.", photoHint(checkIn(firstVisit = false), missionPoint = 30))
+        assertEquals(
+            "인증하고 1시간 안에 임무 사진을 올리면 30점을 더 받아요. 첫 방문이었다면 1시간이 지나면 사진을 올릴 수 없어요.",
+            photoHint(null, missionPoint = 30),
+        )
+        // 임무 보너스를 받을 수 없으면 전과 같은 안내
+        assertEquals("1시간 안에 사진을 올리면 50점을 더 받아요.", photoHint(checkIn()))
+        assertEquals("사진을 올리면 활동 일지에 남아요.", photoHint(checkIn(firstVisit = false)))
+        assertEquals("오늘 인증에 사진을 올릴 수 있어요. 첫 방문이었다면 인증하고 1시간 안에 올려야 해요.", photoHint(null))
+    }
+
+    @Test
+    fun theHintStopsPromisingTheBonusAfterTheDeadline() {
+        // 인증하고 1시간이 지나면 임무 칸이 "시간 지남"이 되고, 버튼과 안내에서 임무 점수가 빠짐
+        val ui = MissionUi(current = cafeMission, deadline = LocalDateTime.of(2026, 12, 9, 15, 5))
+        val revisit = checkIn(firstVisit = false)
+        val open = missionReward(ui, revisit, null, completedToday = true, now = now).openPoint()
+        val late = missionReward(ui, revisit, null, completedToday = true, now = LocalDateTime.of(2026, 12, 9, 15, 6)).openPoint()
+        assertEquals(30, open)
+        assertEquals(0, late)
+        assertEquals("임무 사진 올리고 +30점 받기", photoButtonText(revisit, uploading = false, judging = false, missionPoint = open))
+        assertEquals("사진 올리기", photoButtonText(revisit, uploading = false, judging = false, missionPoint = late))
+        assertEquals("사진을 올리면 활동 일지에 남아요.", photoHint(revisit, late))
+    }
+
+    // ---------------- 축하 창 ----------------
+
+    @Test
+    fun theCelebrationMentionsTheMissionBonus() {
+        assertEquals(
+            listOf("첫 방문 300점을 받았어요!", "사진을 올리면 50점을 더 받아요.", "임무까지 해내면 30점을 더 받아요."),
+            celebrationLines(checkIn(), missionPoint = 30),
+        )
+        // 재방문도 임무 보너스는 받을 수 있음
+        assertEquals(
+            listOf("재방문 150점을 받았어요!", "임무 사진을 올리면 30점을 더 받아요."),
+            celebrationLines(checkIn(firstVisit = false), missionPoint = 30),
+        )
+        // 받을 수 없으면 전과 같음
+        assertEquals(listOf("첫 방문 300점을 받았어요!", "사진을 올리면 50점을 더 받아요."), celebrationLines(checkIn()))
+        assertEquals(listOf("재방문 150점을 받았어요!"), celebrationLines(checkIn(firstVisit = false), missionPoint = 0))
+    }
+
+    // ---------------- 시트를 닫을 때 ----------------
+
+    @Test
+    fun closingTheSheetClearsTheMission() {
+        // 판정 중이거나 결과 창이 떠 있어도, 시트를 닫거나 다른 장소를 열면 임무 상태를 모두 비움 → 늦게 온 판정 결과가 다른 장소에 뜨지 않음
+        val open = MapUiState(
+            photoFor = 41,
+            mission = MissionUi(
+                current = cafeMission,
+                deadline = LocalDateTime.of(2026, 12, 9, 15, 5),
+                judging = true,
+                result = MissionResult(cafeMission, MissionVerdict.PASSED),
+                reported = MissionReport(cafeMission.code, passed = true),
+            ),
+        )
+        val closed = open.withoutSheet()
+        assertEquals(MissionUi(), closed.mission)
+        assertNull(closed.photoFor) // 판정을 마친 쪽이 인증 id를 견줘서 결과를 버림 (MapViewModel.photoTaken)
+        assertEquals(MissionUi(), MapUiState().mission) // 처음에는 임무 없음
+    }
+}

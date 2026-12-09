@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
@@ -14,6 +15,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.location.Location
 import android.location.LocationManager
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -130,6 +132,23 @@ import com.bbolbbol.app.ui.guide.shouldCloseGuide
 import com.bbolbbol.app.ui.guide.withSelected
 import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.distanceMeters
+import com.bbolbbol.app.ui.mission.MissionDialogAction
+import com.bbolbbol.app.ui.mission.MissionLabeler
+import com.bbolbbol.app.ui.mission.MissionReport
+import com.bbolbbol.app.ui.mission.MissionResult
+import com.bbolbbol.app.ui.mission.MissionResultDialog
+import com.bbolbbol.app.ui.mission.MissionUi
+import com.bbolbbol.app.ui.mission.judged
+import com.bbolbbol.app.ui.mission.missionDeadlineAfter
+import com.bbolbbol.app.ui.mission.missionDialogText
+import com.bbolbbol.app.ui.mission.missionFor
+import com.bbolbbol.app.ui.mission.missionReward
+import com.bbolbbol.app.ui.mission.openPoint
+import com.bbolbbol.app.ui.mission.parseServerTime
+import com.bbolbbol.app.ui.mission.report
+import com.bbolbbol.app.ui.mission.seoulNow
+import com.bbolbbol.app.ui.mission.seoulToday
+import com.bbolbbol.app.ui.mission.uploadPhotoWithMission
 import com.bbolbbol.app.ui.share.ShareCardData
 import com.bbolbbol.app.ui.share.ShareCardDialog
 import com.bbolbbol.app.ui.share.loadCardPhoto
@@ -167,6 +186,7 @@ import com.kakao.vectormap.label.LabelTextBuilder
 import com.kakao.vectormap.label.OrderingType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -174,9 +194,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.LocalDate
@@ -238,6 +255,8 @@ data class MapUiState(
     val focus: Long? = null,
     // 의뢰서에 붙는 장소 한줄평: 한줄평 띠, 인증 뒤 [한줄평 남기기]와 그 쓰기 시트 (QuestReview.kt). 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
     val review: QuestReviewUi = QuestReviewUi(),
+    // 의뢰서에 붙는 장소 임무: 오늘의 임무, 임무 보너스 마감, 찍은 사진의 판정과 결과 창 (ui/mission/QuestMission.kt). 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
+    val mission: MissionUi = MissionUi(),
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
@@ -245,6 +264,7 @@ data class MapUiState(
         checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
         photoFor = null, uploadingPhoto = false, photo = null, photoError = null, focus = null,
         review = review.cleared(), // 띠와 쓰기 시트를 비움. 받아 둔 키워드 목록만 남김
+        mission = MissionUi(), // 임무, 마감, 판정 결과 창을 비움. 하던 판정은 MapViewModel.dropMissionPhoto가 그만둠
     )
 
     /** 장소 상세를 열 때: 길잡이 장소가 아닌 다른 장소를 열면 길잡이를 닫음 (guideAfterOpening) */
@@ -262,6 +282,12 @@ class MapViewModel : ViewModel() {
     // 의뢰서의 장소 한줄평(한줄평 띠, [한줄평 남기기] 쓰기 시트)의 서버 요청을 맡음 (QuestReview.kt).
     // 띠 요청도 detailJob처럼 한 번에 하나만: 다른 장소를 열면 앞 요청을 취소함
     internal val reviewActions = QuestReviewController(_ui, viewModelScope)
+
+    // 장소 임무 (ui/mission/): 찍은 사진을 휴대폰에서 판정하고, 결과 창에서 올리기로 하면 임무 결과와 함께 올림 (photoTaken, uploadJudged)
+    private val missionLabeler = MissionLabeler()
+    private var judgeJob: Job? = null // 사진 판정. 시트를 닫거나 다른 장소를 열면 취소해서 결과를 버림
+    // 판정을 마치고 결과 창이 떠 있는 동안 들고 있는 사진(줄인 JPEG). 큰 바이트 배열이라 화면 상태(MapUiState)에는 넣지 않음
+    private var judgedPhoto: JudgedPhoto? = null
 
     // 다른 탭에 갔다 오면 지도 화면이 새로 만들어지므로, 돌아왔을 때 이어서 보여줄 것을 여기에 남겨 둠
     var lastCamera: CameraPosition? = null // 마지막으로 보던 자리와 확대 정도
@@ -325,12 +351,13 @@ class MapViewModel : ViewModel() {
     /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
     fun selectPlace(place: Place) {
         detailJob?.cancel() // 먼저 누른 장소의 응답이 늦게 도착해서 지금 장소를 덮어쓰지 않게
+        dropMissionPhoto()
         _ui.update { it.withoutSheet().closingGuideUnless(place.placeId).copy(selected = place) }
         reviewActions.open(place.placeId) // 한줄평 띠는 상세와 따로 받음 (상세 표시를 기다리게 하지 않음)
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(place.placeId) }
                 .onSuccess { data ->
-                    _ui.update { it.copy(detail = data) }
+                    _ui.update { it.copy(detail = data, mission = it.mission.copy(current = todayMission(data))) }
                     findPhotoTarget(data)
                 }
                 .onFailure { e ->
@@ -338,6 +365,15 @@ class MapViewModel : ViewModel() {
                     _ui.update { it.copy(detailError = message) }
                 }
         }
+    }
+
+    /** 이 장소의 오늘 임무 (ui/mission/PlaceMission.kt). 장소 상세를 받을 때 정해 두고 시트가 떠 있는 동안 그대로 씀. 날짜는 서버의 "오늘"과 같게 한국 시간 */
+    private fun todayMission(detail: PlaceDetail) = missionFor(detail.category, detail.placeId, seoulToday())
+
+    /** 시트를 닫거나 다른 장소를 열 때: 하던 사진 판정을 그만두고 결과 창에 걸어 둔 사진을 버림. 상태(MapUiState.mission)는 withoutSheet()가 비움 */
+    private fun dropMissionPhoto() {
+        judgeJob?.cancel()
+        judgedPhoto = null
     }
 
     /**
@@ -354,7 +390,8 @@ class MapViewModel : ViewModel() {
 
     /**
      * 오늘 이미 인증한 장소면, 그 인증에 아직 사진이 없는지 활동 일지에서 찾아서 [사진 올리기]를 보여줌.
-     * 찾지 못하거나 요청이 실패하면 버튼만 안 보임
+     * 찾지 못하거나 요청이 실패하면 버튼만 안 보임.
+     * 그 인증의 임무 보너스 마감(인증 시각 + 1시간)도 같이 둠. 사진을 올릴 인증이 없으면 마감도 없음(null)
      */
     private suspend fun findPhotoTarget(detail: PlaceDetail) {
         if (!detail.isCompleted) return
@@ -362,7 +399,9 @@ class MapViewModel : ViewModel() {
         val today = LocalDate.now(ZoneId.of("Asia/Seoul")).toString() // 서버의 "오늘"은 한국 시간 기준
         apiCall { Network.api.myCompletions(from = today, to = today) }.onSuccess { log ->
             val target = log.completions.firstOrNull { it.placeId == detail.placeId && it.photoUrl == null }
-            _ui.update { it.copy(photoFor = target?.completionId) }
+            _ui.update {
+                it.copy(photoFor = target?.completionId, mission = it.mission.copy(deadline = missionDeadlineAfter(target?.completedAt)))
+            }
         }
     }
 
@@ -374,6 +413,7 @@ class MapViewModel : ViewModel() {
      */
     fun openPlace(placeId: Long, moveCamera: Boolean = true, checkInWith: (suspend () -> Location?)? = null) {
         detailJob?.cancel()
+        dropMissionPhoto()
         // 지도를 그 장소로 옮기며 여는 것(목록에서 고름)이면 그 핀만 보이게. 길잡이 카드에서 연 것은 길잡이 핀 거르기를 그대로 씀
         _ui.update { it.withoutSheet().closingGuideUnless(placeId).copy(focus = if (moveCamera) placeId else null) }
         reviewActions.open(placeId) // 한줄평 띠는 상세와 따로 받음
@@ -389,7 +429,12 @@ class MapViewModel : ViewModel() {
                         isCompleted = detail.isCompleted,
                         category = detail.category,
                     )
-                    _ui.update { it.copy(selected = place, detail = detail, moveTo = if (moveCamera) place else it.moveTo) }
+                    _ui.update {
+                        it.copy(
+                            selected = place, detail = detail, moveTo = if (moveCamera) place else it.moveTo,
+                            mission = it.mission.copy(current = todayMission(detail)),
+                        )
+                    }
                     if (checkInWith != null && !detail.isCompleted) checkIn(placeId, checkInWith)
                     findPhotoTarget(detail)
                 }
@@ -419,6 +464,7 @@ class MapViewModel : ViewModel() {
 
     fun closePlace() {
         detailJob?.cancel()
+        dropMissionPhoto()
         reviewActions.close()
         _ui.update { it.withoutSheet() }
     }
@@ -429,6 +475,7 @@ class MapViewModel : ViewModel() {
      */
     fun openGuide(placeId: Long) {
         detailJob?.cancel()
+        dropMissionPhoto()
         reviewActions.close()
         _ui.update { it.withoutSheet().copy(showRecommended = false, guiding = placeId, guideCamera = GuideCamera.PENDING) }
     }
@@ -479,6 +526,8 @@ class MapViewModel : ViewModel() {
                     celebrate = result.isSuccess,
                     checkInError = rejectMessage(result.exceptionOrNull()),
                     photoFor = result.getOrNull()?.completionId,
+                    // 임무 보너스 마감은 서버가 정해 줌(인증 + 1시간). 임무를 모르는 옛 서버면 없음(null)
+                    mission = result.getOrNull()?.let { ui.mission.copy(deadline = parseServerTime(it.missionDeadline)) } ?: ui.mission,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
                         it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
                     },
@@ -493,29 +542,84 @@ class MapViewModel : ViewModel() {
     fun celebrated() = _ui.update { it.copy(celebrate = false) }
 
     /**
-     * 찍은 사진을 도착 인증에 올림. 실패해도 인증과 기본 점수는 이미 처리됐으므로 다시 시도할 수 있음.
-     * photo = 카메라 앱이 저장한 JPEG 파일
+     * 카메라로 찍은 사진을 받음. photo = 카메라 앱이 저장한 JPEG 파일.
+     * 이 장소의 임무가 판정하는 임무면 휴대폰에서 사진을 본 뒤 결과 창을 띄움(MissionUi.result). 올릴지는 그 창에서 정함 (uploadJudged).
+     *   저절로 올리지 않는 까닭: 사진은 인증 하나에 한 번만 올릴 수 있어서, 올려 버리면 다시 찍어 임무를 해낼 기회가 사라짐
+     * 판정 없는 임무("사진 주제")면 전처럼 바로 올림
      */
-    fun uploadPhoto(completionId: Long, photo: File) {
+    fun photoTaken(completionId: Long, photo: File) {
+        val mission = _ui.value.mission.current
+        if (mission?.judged != true) return uploadPhoto(completionId, photo)
+        dropMissionPhoto()
+        _ui.update { it.copy(photoError = null, mission = it.mission.copy(judging = true, result = null)) }
+        judgeJob = viewModelScope.launch {
+            // 사진을 줄이면서 만든 비트맵을 판정에 그대로 씀 (원본 해상도로 다시 읽지 않음). 판정은 5초 안에 끝나거나 "판정 못 함"이 됨
+            val shot = runCatching { withContext(Dispatchers.IO) { photo.toUploadPhoto(forJudge = true) } }.getOrNull()
+            ensureActive() // 그 사이에 시트를 닫았으면(취소됨) 여기서 끝냄. 위 runCatching이 취소도 삼켜서 직접 확인함
+            val verdict = shot?.let { missionLabeler.judge(it.bitmap, it.rotation, mission) }
+            // 시트를 닫았거나 다른 장소를 열었으면 결과를 버림 (그때 이 작업도 취소되지만, 올리기처럼 인증 id로 한 번 더 확인함)
+            if (_ui.value.photoFor != completionId) return@launch
+            if (shot != null) judgedPhoto = JudgedPhoto(completionId, shot.jpeg)
+            _ui.update { ui ->
+                if (ui.photoFor != completionId) return@update ui
+                ui.copy(
+                    photoError = if (shot == null) PHOTO_UNREADABLE else null,
+                    mission = ui.mission.copy(judging = false, result = verdict?.let { MissionResult(mission, it) }),
+                )
+            }
+        }
+    }
+
+    /**
+     * 결과 창의 [올리기]·[그냥 올리기]: 판정해 둔 사진을 임무 결과와 함께 올림.
+     * 통과면 통과로, 불통과면 불통과로 전하고, 판정 못 함이면 임무 없이 사진만 올림 (MissionResult.report)
+     */
+    fun uploadJudged() {
+        val result = _ui.value.mission.result ?: return
+        val photo = judgedPhoto
+        dismissMissionResult() // 창을 닫음. 연달아 눌러도 한 번만 올라감
+        if (photo != null) upload(photo.completionId, result.report()) { photo.jpeg }
+    }
+
+    /** 결과 창의 [다시 찍기]·[잠시 뒤 다시]·뒤로 가기: 창을 닫고 찍은 사진을 버림. 올리지 않았으니 다시 찍을 수 있음 */
+    fun dismissMissionResult() {
+        judgedPhoto = null
+        _ui.update { it.copy(mission = it.mission.copy(result = null)) }
+    }
+
+    /** 찍은 사진을 임무 확인 없이 도착 인증에 올림 (판정 없는 임무). photo = 카메라 앱이 저장한 JPEG 파일 */
+    private fun uploadPhoto(completionId: Long, photo: File) = upload(completionId, report = null) {
+        runCatching { withContext(Dispatchers.IO) { photo.toUploadJpeg() } }.getOrNull()
+    }
+
+    /**
+     * 사진을 도착 인증에 올림. 실패해도 인증과 기본 점수는 이미 처리됐으므로 다시 시도할 수 있음.
+     *   report = 같이 전할 임무 결과. 없으면 사진만 올림
+     *   jpeg   = 올릴 JPEG를 만듦. 사진을 읽지 못했으면 null
+     * 시트를 닫아도 올리기는 끝까지 함 (화면만 건드리지 않음)
+     */
+    private fun upload(completionId: Long, report: MissionReport?, jpeg: suspend () -> ByteArray?) {
         _ui.update { it.copy(uploadingPhoto = true, photoError = null) }
         viewModelScope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { photo.toUploadJpeg() } }.fold(
-                onSuccess = { jpeg ->
-                    val part = MultipartBody.Part.createFormData("photo", "photo.jpg", jpeg.toRequestBody("image/jpeg".toMediaType()))
-                    apiCall { Network.api.uploadPhoto(completionId, part) }
-                },
-                onFailure = { Result.failure(Exception("사진을 읽지 못했어요. 다시 찍어 주세요.")) },
-            )
+            val bytes = jpeg()
+            val result = if (bytes == null) {
+                Result.failure(Exception(PHOTO_UNREADABLE))
+            } else {
+                // 임무 필드 때문에 서버가 입력값 오류로 거절하면 임무 없이 한 번 다시 올림 (ui/mission/MissionUpload.kt)
+                uploadPhotoWithMission(Network.api, completionId, bytes, report)
+            }
             _ui.update { ui ->
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
                 if (ui.photoFor != completionId) return@update ui
                 val error = result.exceptionOrNull()
                 ui.copy(
                     uploadingPhoto = false,
-                    photo = result.getOrNull(),
+                    photo = result.getOrNull()?.response,
                     photoError = rejectMessage(error),
                     // 올렸거나, 다시 해도 안 되는 거절(마감이 지남, 이미 올림)이면 버튼을 치움
                     photoFor = if (result.isSuccess || photoClosed(error)) null else completionId,
+                    // 서버에 전한 임무 결과. "임무 완료" 도장과 올린 뒤 문구가 씀 (임무 없이 올렸으면 null)
+                    mission = ui.mission.copy(reported = result.getOrNull()?.reported),
                 )
             }
         }
@@ -527,16 +631,55 @@ class MapViewModel : ViewModel() {
 /** 사진을 몇 분의 1 크기로 읽을지. 긴 변이 maxSide 이하가 되는 가장 작은 정수 (1 = 그대로) */
 internal fun sampleSizeFor(longSide: Int, maxSide: Int = 1920): Int = (longSide + maxSide - 1) / maxSide
 
+private const val PHOTO_UNREADABLE = "사진을 읽지 못했어요. 다시 찍어 주세요."
+
+/** 판정을 마치고 결과 창이 떠 있는 동안 들고 있는 사진. completionId = 올릴 도착 인증, jpeg = 올릴 줄인 JPEG */
+private class JudgedPhoto(val completionId: Long, val jpeg: ByteArray)
+
+/**
+ * 올릴 사진.
+ *   jpeg     = 서버에 올릴 줄인 JPEG
+ *   bitmap   = 줄인 비트맵. 임무 판정(ui/mission/MissionLabeler)이 그대로 씀 → 원본 해상도로 또 읽지 않음. 만들지 않았으면 null
+ *   rotation = bitmap을 바로 세우려면 돌려야 하는 각도(0, 90, 180, 270). 이미 바로 서 있으면 0
+ */
+private class UploadPhoto(val jpeg: ByteArray, val bitmap: Bitmap?, val rotation: Int = 0)
+
 /** 카메라로 찍은 사진을 올리기 좋게 줄임: 긴 변 1920px 이하의 JPEG. 원본은 수 MB라서 그대로 올리면 느림 */
-private fun File.toUploadJpeg(): ByteArray {
+private fun File.toUploadJpeg(): ByteArray = toUploadPhoto(forJudge = false).jpeg
+
+/**
+ * 카메라로 찍은 사진을 올리기 좋게 줄이고(toUploadJpeg), 줄이면서 만든 비트맵도 같이 돌려줌.
+ *   forJudge = 임무 판정에 쓸 비트맵이 필요한지. Android 8에서만 뜻이 있음 (그 위로는 줄일 때 비트맵이 늘 생김)
+ */
+private fun File.toUploadPhoto(forJudge: Boolean): UploadPhoto {
     // ponytail: Android 8(API 26, 27)에는 ImageDecoder가 없어서 원본을 그대로 보냄. 10MB를 넘으면 서버가 거절함(FILE413)
-    if (Build.VERSION.SDK_INT < 28) return readBytes()
+    if (Build.VERSION.SDK_INT < 28) {
+        val bytes = readBytes()
+        if (!forJudge) return UploadPhoto(bytes, bitmap = null)
+        // 판정에 쓸 비트맵만 따로 줄여서 읽음 (BitmapFactory는 EXIF 회전을 반영하지 않아서 각도를 따로 읽어 모델에 알려 줌).
+        // 못 읽으면 비트맵 없이 돌려주고, 그러면 "판정 못 함"이 됨
+        val bitmap = runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSizeFor(maxOf(bounds.outWidth, bounds.outHeight)) }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        }.getOrNull()
+        val rotation = runCatching {
+            when (ExifInterface(absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+        }.getOrDefault(0)
+        return UploadPhoto(bytes, bitmap, rotation)
+    }
     // ImageDecoder는 사진에 적힌 회전 정보(EXIF)를 반영해서 읽어 주므로, 세로로 찍은 사진이 눕지 않음
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(this)) { decoder, info, _ ->
         decoder.setTargetSampleSize(sampleSizeFor(maxOf(info.size.width, info.size.height)))
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // 기본값(하드웨어 비트맵)은 compress가 안 됨
     }
-    return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+    return UploadPhoto(ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray(), bitmap)
 }
 
 /**
@@ -588,10 +731,11 @@ fun MapScreen(
     val prefs = remember { context.getSharedPreferences("map", Context.MODE_PRIVATE) }
 
     // 인증 사진: 카메라 앱을 열어서 찍고, 저장되면 바로 올림. 카메라 앱에 맡기므로 카메라 권한은 필요 없음
+    // 판정하는 장소 임무가 걸려 있으면 올리기 전에 휴대폰에서 사진을 보고 결과 창을 띄움 (vm.photoTaken, 아래 MissionResultDialog)
     val photoFile = remember { File(context.cacheDir, "photos/checkin.jpg").apply { parentFile?.mkdirs() } }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val completionId = ui.photoFor
-        if (saved && completionId != null) vm.uploadPhoto(completionId, photoFile)
+        if (saved && completionId != null) vm.photoTaken(completionId, photoFile)
     }
     // 방금 인증한 곳을 카드로 공유 (ui/share/ShareCard.kt). null이 아니면 공유 창이 떠 있음
     var shareCard by remember { mutableStateOf<ShareCardData?>(null) }
@@ -913,7 +1057,8 @@ fun MapScreen(
                             val photo = if (bonus != null) withContext(Dispatchers.IO) { loadCardPhoto(photoFile) } else null
                             shareCard = ShareCardData(
                                 detail.name, detail.category, detail.categoryName, shareCardDate(LocalDate.now()),
-                                point = done.earnedPoint + (bonus?.bonusPoint ?: 0), photo = photo,
+                                // 받은 점수 = 도착 인증 + 사진 보너스 + 임무 보너스
+                                point = done.earnedPoint + (bonus?.bonusPoint ?: 0) + (bonus?.missionBonusPoint ?: 0), photo = photo,
                             )
                         }
                     },
@@ -947,7 +1092,8 @@ fun MapScreen(
         }
         Celebration(
             title = "퀘스트 달성!",
-            lines = celebrationLines(done),
+            // 임무 보너스를 받을 수 있으면(판정하는 임무 + 임무를 아는 서버) 같이 알려줌
+            lines = celebrationLines(done, missionReward(ui.mission, done, ui.photo, completedToday = true, now = seoulNow()).openPoint()),
             onDismiss = skip,
             // 키워드 목록을 못 받았으면(한줄평을 모르는 옛 서버 등) 예전처럼 [좋아요]만 있는 축하 창
             extra = if (editor == null || tagList == null) null else {
@@ -965,6 +1111,21 @@ fun MapScreen(
                 }
             },
         )
+    }
+
+    // 장소 임무: 찍은 사진의 판정 결과 창 (ui/mission/). 올릴지 다시 찍을지 여기서 정함. 뒤로 가기는 창만 닫음
+    ui.mission.result?.let { result ->
+        val reward = missionReward(ui.mission, ui.checkIn, ui.photo, completedToday = ui.detail?.isCompleted == true, now = seoulNow())
+        MissionResultDialog(missionDialogText(result, reward)) { action ->
+            when (action) {
+                MissionDialogAction.UPLOAD -> vm.uploadJudged()
+                MissionDialogAction.RETAKE -> {
+                    vm.dismissMissionResult()
+                    takePhoto()
+                }
+                MissionDialogAction.LATER -> vm.dismissMissionResult()
+            }
+        }
     }
 
     shareCard?.let { ShareCardDialog(it, onDismiss = { shareCard = null }) }
@@ -1208,17 +1369,36 @@ private fun QuestTag(text: String, color: androidx.compose.ui.graphics.Color) = 
     Text(text, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1)
 }
 
-/** 퀘스트 완료 축하 창의 내용. 사진 보너스가 남아 있으면 같이 알려줌 */
-internal fun celebrationLines(done: CompletionResponse): List<String> = listOfNotNull(
+/**
+ * 퀘스트 완료 축하 창의 내용. 사진 보너스가 남아 있으면 같이 알려줌.
+ *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스 (ui/mission/). 받을 수 없으면 0이고 그 줄이 없음. 재방문도 받을 수 있음
+ */
+internal fun celebrationLines(done: CompletionResponse, missionPoint: Int = 0): List<String> = listOfNotNull(
     "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요!",
     if (done.photoBonusPoint > 0) "사진을 올리면 ${done.photoBonusPoint}점을 더 받아요." else null,
+    when {
+        missionPoint <= 0 -> null
+        done.photoBonusPoint > 0 -> "임무까지 해내면 ${missionPoint}점을 더 받아요."
+        else -> "임무 사진을 올리면 ${missionPoint}점을 더 받아요."
+    },
 )
 
-/** [사진 올리기] 버튼 글자. 방금 완료한 퀘스트에 보너스가 남아 있으면 점수를 같이 보여줌 */
-internal fun photoButtonText(done: CompletionResponse?, uploading: Boolean): String = when {
-    uploading -> "사진 올리는 중..."
-    done != null && done.photoBonusPoint > 0 -> "사진 올리고 +${done.photoBonusPoint}점 받기"
-    else -> "사진 올리기"
+/**
+ * [사진 올리기] 버튼 글자. 방금 완료한 퀘스트에 보너스가 남아 있으면 점수를 같이 보여줌.
+ *   judging      = 찍은 사진을 휴대폰에서 보는 중 (장소 임무 판정, ui/mission/)
+ *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스. 받을 수 없으면 0.
+ *                  사진 보너스와 같이 받을 수 있으면 둘을 더해 "최대"로 보여줌 (임무는 해내야 받으니까)
+ */
+internal fun photoButtonText(done: CompletionResponse?, uploading: Boolean, judging: Boolean = false, missionPoint: Int = 0): String {
+    val photoPoint = done?.photoBonusPoint ?: 0
+    return when {
+        judging -> "뽈뽈이 사진을 보는 중…"
+        uploading -> "사진 올리는 중..."
+        photoPoint > 0 && missionPoint > 0 -> "사진 올리고 최대 +${photoPoint + missionPoint}점 받기"
+        photoPoint > 0 -> "사진 올리고 +${photoPoint}점 받기"
+        missionPoint > 0 -> "임무 사진 올리고 +${missionPoint}점 받기"
+        else -> "사진 올리기"
+    }
 }
 
 /** 꼬리표 색 종류. 뽈뽈 추천 = tertiary(노랑), 인기 = secondary, 카테고리 = primary (장소 시트의 분류 칩과 같은 색) */
@@ -1357,11 +1537,19 @@ internal fun pointText(detail: PlaceDetail): String = when {
     else -> "첫 방문 ${detail.expectedPoint}점" + if (detail.photoBonusAvailable) " + 사진 보너스 ${PHOTO_BONUS_POINT}점" else ""
 }
 
-/** [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null */
-internal fun photoHint(done: CompletionResponse?): String = when {
+/**
+ * [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null.
+ *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스 (ui/mission/). 받을 수 없으면(판정 없는 임무, 1시간이 지남, 옛 서버) 0이고 전과 같은 안내
+ */
+internal fun photoHint(done: CompletionResponse?, missionPoint: Int = 0): String = when {
     // 일지에는 첫 방문인지가 없어서, 올릴 수 있는지(첫 방문은 1시간이 지나면 서버가 받지 않음)는 올려 봐야 앎
+    done == null && missionPoint > 0 ->
+        "인증하고 1시간 안에 임무 사진을 올리면 ${missionPoint}점을 더 받아요. 첫 방문이었다면 1시간이 지나면 사진을 올릴 수 없어요."
     done == null -> "오늘 인증에 사진을 올릴 수 있어요. 첫 방문이었다면 인증하고 1시간 안에 올려야 해요."
+    done.photoBonusPoint > 0 && missionPoint > 0 ->
+        "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점, 임무까지 해내면 ${missionPoint}점을 더 받아요."
     done.photoBonusPoint > 0 -> "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
+    missionPoint > 0 -> "1시간 안에 임무 사진을 올리면 ${missionPoint}점을 더 받아요."
     else -> "사진을 올리면 활동 일지에 남아요."
 }
 
