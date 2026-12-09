@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class QuestCompassTest {
     @Test
@@ -110,9 +111,13 @@ class QuestCompassTest {
 
     /** 다른 문제는 없고 방향을 아는 상태에서 거리와 위치 오차만 바꿔 봄 */
     private fun hintAt(distanceM: Double, gpsAccuracyM: Float?) =
-        compassHint(distanceM, gpsAccuracyM, sensorStuckLow = false, fieldDisturbed = false, hasArrow = true)
+        compassHint(distanceM, gpsAccuracyM, hasSensor = true, sensorStuckLow = false, fieldDisturbed = false, hasArrow = true)
 
-    // GPS 오차보다 가까우면 방향이 무의미함: 거리 ≤ max(오차 × 1.5, 30m)이면 화살표 대신 "거의 다 왔어요"
+    /** 나침반 센서가 있는 폰에서 안내 고르기 */
+    private fun hintWith(distanceM: Double, gpsAccuracyM: Float?, sensorStuckLow: Boolean, fieldDisturbed: Boolean, hasArrow: Boolean) =
+        compassHint(distanceM, gpsAccuracyM, hasSensor = true, sensorStuckLow, fieldDisturbed, hasArrow)
+
+    // GPS 오차보다 가까우면 방향이 무의미함: 거리 ≤ max(min(오차, 50m) × 1.5, 30m)이면 화살표 대신 "거의 다 왔어요"
     @Test
     fun nearWhenCloserThanGpsError() {
         // 오차가 작으면 30m가 기준 (오차 10m × 1.5 = 15m < 30m). 같으면 가까움
@@ -135,6 +140,27 @@ class QuestCompassTest {
         assertFalse(nearTarget(60.1, 40f))
     }
 
+    // 오차는 50m까지만 쳐서 기준이 75m를 넘지 않음. 오차가 400m라고 600m 밖에서 "거의 다 왔어요"라고 하지 않음
+    @Test
+    fun nearRadiusIsCappedAt75m() {
+        // 오차 50m: 기준 75m (50m는 아직 부정확하지 않음)
+        assertEquals(CompassHint.NEAR, hintAt(75.0, 50f))
+        assertEquals(CompassHint.FOLLOW, hintAt(75.1, 50f))
+        // 50m를 넘어도 기준은 75m 그대로 (50에서 끊기지 않음). 그 밖은 "위치가 정확하지 않아요"
+        assertEquals(CompassHint.NEAR, hintAt(75.0, 50.1f))
+        assertEquals(CompassHint.POOR_LOCATION, hintAt(75.1, 50.1f))
+        assertEquals(CompassHint.NEAR, hintAt(75.0, 60f))
+        assertEquals(CompassHint.POOR_LOCATION, hintAt(75.1, 60f))
+        assertEquals(CompassHint.POOR_LOCATION, hintAt(90.0, 60f)) // 60m × 1.5 = 90m지만 75m까지만
+        // 오차 400m
+        assertEquals(CompassHint.POOR_LOCATION, hintAt(600.0, 400f))
+        assertEquals(CompassHint.NEAR, hintAt(75.0, 400f))
+        assertEquals(CompassHint.POOR_LOCATION, hintAt(76.0, 400f))
+        assertTrue(nearTarget(75.0, 400f))
+        assertFalse(nearTarget(75.1, 400f))
+        assertFalse(nearTarget(600.0, 400f))
+    }
+
     // 위치 오차가 50m보다 크면 "위치가 정확하지 않아요" (화살표는 흐리게). 50m는 정상
     @Test
     fun poorLocationWhenGpsErrorIsOver50m() {
@@ -146,9 +172,9 @@ class QuestCompassTest {
         assertFalse(poorLocation(50f))
         assertTrue(poorLocation(50.1f))
         assertFalse(poorLocation(null))
-        // 오차가 커도 그 오차 안에 들어와 있으면 "거의 다 왔어요"가 먼저 (60m × 1.5 = 90m)
-        assertEquals(CompassHint.NEAR, hintAt(90.0, 60f))
-        assertEquals(CompassHint.POOR_LOCATION, hintAt(90.1, 60f))
+        // 오차가 커도 가까이(75m 안) 와 있으면 "거의 다 왔어요"가 먼저
+        assertEquals(CompassHint.NEAR, hintAt(40.0, 60f))
+        assertEquals(CompassHint.POOR_LOCATION, hintAt(90.0, 60f))
     }
 
     // 정확도가 낮거나 자기장이 이상한 상태가 3초를 넘게 이어져야 안내를 띄움 (3초까지는 아님)
@@ -163,17 +189,18 @@ class QuestCompassTest {
         for (ms in listOf(0L, 2999L, 3000L, 3001L, 10_000L)) assertEquals("ms $ms", !keepLastHeading(ms), lastsTooLong(ms))
     }
 
-    // 안 좋은 상태가 이어진 시간: 마지막으로 괜찮았던 값부터 셈. 괜찮은 값이 오면 0으로 돌아감
+    // 안 좋은 상태가 이어진 시간: 마지막으로 괜찮았던 값부터 셈. 괜찮은 값이 오면 0으로 돌아감. 3초를 넘으면 안내를 켬
     @Test
     fun badStreakCountsFromTheLastGoodValue() {
         val ms = 1_000_000L // SensorEvent.timestamp는 ns
         val streak = BadStreak()
+        assertFalse(streak.notice)
         assertEquals(0L, streak.update(bad = false, timestampNs = 100 * ms))
         assertEquals(60L, streak.update(bad = true, timestampNs = 160 * ms))
         assertEquals(3000L, streak.update(bad = true, timestampNs = 3100 * ms))
-        assertFalse(lastsTooLong(3000L))
+        assertFalse(streak.notice) // 3초까지는 아님
         assertEquals(3001L, streak.update(bad = true, timestampNs = 3101 * ms))
-        assertTrue(lastsTooLong(3001L))
+        assertTrue(streak.notice)
         // 괜찮은 값이 한 번 오면 처음부터 다시 셈
         assertEquals(0L, streak.update(bad = false, timestampNs = 3200 * ms))
         assertEquals(100L, streak.update(bad = true, timestampNs = 3300 * ms))
@@ -182,7 +209,56 @@ class QuestCompassTest {
         val neverGood = BadStreak()
         assertEquals(0L, neverGood.update(bad = true, timestampNs = 500 * ms))
         assertEquals(3000L, neverGood.update(bad = true, timestampNs = 3500 * ms))
+        assertFalse(neverGood.notice)
         assertEquals(3001L, neverGood.update(bad = true, timestampNs = 3501 * ms))
+        assertTrue(neverGood.notice)
+
+        // 안내가 꺼져 있을 때 3초가 안 되는 안 좋은 상태가 되풀이되는 것으로는 켜지 않음 (괜찮은 값마다 다시 셈)
+        val blips = BadStreak()
+        var at = 0L
+        repeat(5) {
+            blips.update(bad = false, timestampNs = at * ms)
+            assertEquals(2900L, blips.update(bad = true, timestampNs = (at + 2900) * ms))
+            at += 3000
+        }
+        assertFalse(blips.notice)
+    }
+
+    // 켠 안내는 괜찮은 상태가 1.5초를 넘게 이어져야 끔 (경계 근처에서 오르내릴 때 안내가 깜빡이지 않게)
+    @Test
+    fun noticeTurnsOffOnlyAfterStayingGood() {
+        assertEquals(1500L, COMPASS_NOTICE_OFF_MS)
+        assertFalse(settledLongEnough(1500))
+        assertTrue(settledLongEnough(1501))
+        assertFalse(settledLongEnough(-1))
+
+        val ms = 1_000_000L
+        val streak = BadStreak()
+        streak.update(bad = false, timestampNs = 0)
+        streak.update(bad = true, timestampNs = 3001 * ms) // 마지막으로 안 좋았던 값: 3001
+        assertTrue(streak.notice)
+        // 괜찮아진 뒤 1.5초까지는 그대로 켜 둠
+        assertEquals(0L, streak.update(bad = false, timestampNs = 3100 * ms))
+        assertTrue(streak.notice)
+        streak.update(bad = false, timestampNs = 4501 * ms) // 1500ms 지남
+        assertTrue(streak.notice)
+        // 그 사이에 안 좋은 값이 한 번이라도 오면 1.5초를 처음부터 다시 기다림 (마지막으로 안 좋았던 값: 4600)
+        assertEquals(99L, streak.update(bad = true, timestampNs = 4600 * ms))
+        assertTrue(streak.notice)
+        streak.update(bad = false, timestampNs = 4700 * ms)
+        assertTrue(streak.notice)
+        streak.update(bad = false, timestampNs = 6100 * ms) // 1500ms 지남
+        assertTrue(streak.notice)
+        streak.update(bad = false, timestampNs = 6101 * ms) // 1501ms 지남
+        assertFalse(streak.notice)
+        // 꺼진 뒤에는 다시 3초를 넘게 안 좋아야 켜짐 (마지막으로 괜찮았던 값: 6101)
+        streak.update(bad = true, timestampNs = 9101 * ms)
+        assertFalse(streak.notice)
+        streak.update(bad = true, timestampNs = 9102 * ms)
+        assertTrue(streak.notice)
+        // 계속 안 좋으면 켜진 채로
+        streak.update(bad = true, timestampNs = 20_000 * ms)
+        assertTrue(streak.notice)
     }
 
     // 자기장 세기가 지구 자기장 범위(25~70µT) 밖이면 주변 자석·금속. 25와 70은 범위 안
@@ -208,22 +284,40 @@ class QuestCompassTest {
         val near = 20.0
         val good = 10f
         val poor = 80f
-        // 모두 겹침 → 가까움 (20m ≤ max(80 × 1.5, 30))
-        assertEquals(CompassHint.NEAR, compassHint(near, poor, sensorStuckLow = true, fieldDisturbed = true, hasArrow = false))
-        assertEquals(CompassHint.NEAR, compassHint(near, good, sensorStuckLow = true, fieldDisturbed = true, hasArrow = true))
+        // 모두 겹침 → 가까움 (20m ≤ 30m)
+        assertEquals(CompassHint.NEAR, hintWith(near, poor, sensorStuckLow = true, fieldDisturbed = true, hasArrow = false))
+        assertEquals(CompassHint.NEAR, hintWith(near, good, sensorStuckLow = true, fieldDisturbed = true, hasArrow = true))
         // 멀리 있음: 위치 부정확이 자석·보정보다 먼저
-        assertEquals(CompassHint.POOR_LOCATION, compassHint(far, poor, sensorStuckLow = true, fieldDisturbed = true, hasArrow = false))
-        assertEquals(CompassHint.POOR_LOCATION, compassHint(far, poor, sensorStuckLow = false, fieldDisturbed = false, hasArrow = false))
+        assertEquals(CompassHint.POOR_LOCATION, hintWith(far, poor, sensorStuckLow = true, fieldDisturbed = true, hasArrow = false))
+        assertEquals(CompassHint.POOR_LOCATION, hintWith(far, poor, sensorStuckLow = false, fieldDisturbed = false, hasArrow = false))
         // 자석과 보정이 겹치면 자석 문구 하나만
-        assertEquals(CompassHint.MAGNET, compassHint(far, good, sensorStuckLow = true, fieldDisturbed = true, hasArrow = false))
-        assertEquals(CompassHint.MAGNET, compassHint(far, good, sensorStuckLow = false, fieldDisturbed = true, hasArrow = true))
-        assertEquals(CompassHint.MAGNET, compassHint(far, null, sensorStuckLow = false, fieldDisturbed = true, hasArrow = true))
+        assertEquals(CompassHint.MAGNET, hintWith(far, good, sensorStuckLow = true, fieldDisturbed = true, hasArrow = false))
+        assertEquals(CompassHint.MAGNET, hintWith(far, good, sensorStuckLow = false, fieldDisturbed = true, hasArrow = true))
+        assertEquals(CompassHint.MAGNET, hintWith(far, null, sensorStuckLow = false, fieldDisturbed = true, hasArrow = true))
         // 보정이 "방향을 잡는 중"보다 먼저
-        assertEquals(CompassHint.CALIBRATE, compassHint(far, good, sensorStuckLow = true, fieldDisturbed = false, hasArrow = false))
-        assertEquals(CompassHint.CALIBRATE, compassHint(far, good, sensorStuckLow = true, fieldDisturbed = false, hasArrow = true))
+        assertEquals(CompassHint.CALIBRATE, hintWith(far, good, sensorStuckLow = true, fieldDisturbed = false, hasArrow = false))
+        assertEquals(CompassHint.CALIBRATE, hintWith(far, good, sensorStuckLow = true, fieldDisturbed = false, hasArrow = true))
         // 아무 문제 없음: 방향을 모르면 "방향을 잡는 중", 알면 화살표 안내
-        assertEquals(CompassHint.FINDING, compassHint(far, good, sensorStuckLow = false, fieldDisturbed = false, hasArrow = false))
-        assertEquals(CompassHint.FOLLOW, compassHint(far, good, sensorStuckLow = false, fieldDisturbed = false, hasArrow = true))
+        assertEquals(CompassHint.FINDING, hintWith(far, good, sensorStuckLow = false, fieldDisturbed = false, hasArrow = false))
+        assertEquals(CompassHint.FOLLOW, hintWith(far, good, sensorStuckLow = false, fieldDisturbed = false, hasArrow = true))
+    }
+
+    // 나침반 센서가 없는 폰: 위치로 아는 안내(가까움, 위치 부정확)는 나오고, 센서가 있어야 하는 안내는 없음 (거리만 보여줌)
+    @Test
+    fun withoutSensorOnlyLocationHints() {
+        fun noSensor(distanceM: Double, gpsAccuracyM: Float?) =
+            compassHint(distanceM, gpsAccuracyM, hasSensor = false, sensorStuckLow = false, fieldDisturbed = false, hasArrow = false)
+        assertEquals(CompassHint.NEAR, noSensor(20.0, 10f))
+        assertEquals(CompassHint.NEAR, noSensor(30.0, null))
+        assertEquals(CompassHint.NEAR, noSensor(75.0, 400f))
+        assertEquals(CompassHint.POOR_LOCATION, noSensor(500.0, 50.1f))
+        assertNull(noSensor(500.0, 50f))
+        assertNull(noSensor(500.0, 10f))
+        assertNull(noSensor(500.0, null))
+        // 센서가 없으면 센서 쪽 값이 무엇이든 자석·보정·방향 잡는 중·화살표 안내는 고르지 않음
+        for (stuck in listOf(false, true)) for (field in listOf(false, true)) for (arrow in listOf(false, true)) {
+            assertNull(compassHint(500.0, 10f, hasSensor = false, sensorStuckLow = stuck, fieldDisturbed = field, hasArrow = arrow))
+        }
     }
 
     // 안내마다 화살표를 어떻게 보일지와 문구
@@ -237,7 +331,7 @@ class QuestCompassTest {
         assertEquals(ArrowLook.SHOWN, CompassHint.FOLLOW.arrow)
         assertEquals("거의 다 왔어요, 주변을 둘러보세요", CompassHint.NEAR.text)
         assertEquals("위치가 정확하지 않아요", CompassHint.POOR_LOCATION.text)
-        assertEquals("주변에 자석이나 금속이 있으면 떨어져서 8자로 돌려 주세요", CompassHint.MAGNET.text)
+        assertEquals("자석·금속에서 떨어져 8자로 돌려 주세요", CompassHint.MAGNET.text)
         assertEquals("휴대폰을 8자로 돌려 나침반을 맞춰 주세요", CompassHint.CALIBRATE.text)
         assertEquals("방향을 잡는 중이에요", CompassHint.FINDING.text)
         assertEquals("화살표 쪽으로 가면 돼요", CompassHint.FOLLOW.text)
@@ -254,6 +348,17 @@ class QuestCompassTest {
             "방위 - · 편각 0.0° · 센서 - · GPS - · 장소 - · 자기장 -",
             compassDebugText(CompassDebug(heading = null, declination = 0f, sensorAccuracy = null, fieldUt = null), gpsAccuracyM = null, bearing = null),
         )
+        // 기기 언어가 소수점을 쉼표로 쓰는 곳이어도 편각은 점으로 (Locale.ROOT)
+        val saved = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.GERMANY)
+            assertEquals(
+                "방위 0° · 편각 -8.6° · 센서 1 · GPS ±80m · 장소 359° · 자기장 1260µT",
+                compassDebugText(CompassDebug(heading = 0, declination = -8.61f, sensorAccuracy = 1, fieldUt = 1260), gpsAccuracyM = 80f, bearing = 359.4),
+            )
+        } finally {
+            Locale.setDefault(saved)
+        }
         // 각도는 0~359의 정수. 359.6도는 360이 아니라 0
         assertEquals(0, wholeDegrees(359.6))
         assertEquals(359, wholeDegrees(359.4))

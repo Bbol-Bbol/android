@@ -25,6 +25,10 @@ val serverUrl: String = localProperties.getProperty("SERVER_URL", "").trim()
 // 도메인이 바뀌면 이 한 줄만 고침
 val demoServerUrl = "https://54-180-70-224.sslip.io/"
 
+// 나침반 카드 아래에 센서 값 한 줄(방위, 편각, 정확도, 자기장 세기)을 보일지. COMPASS_DEBUG=true라고 적었을 때만 보임 (기본은 안 보임).
+// 시연용 APK도 디버그 빌드라서 BuildConfig.DEBUG만으로는 발표 화면에 나옴. 디버그 빌드에서만 쓰임 (QuestCompass.kt)
+val compassDebug: Boolean = localProperties.getProperty("COMPASS_DEBUG", "").trim() == "true"
+
 android {
     namespace = "com.bbolbbol.app"
     compileSdk {
@@ -43,6 +47,7 @@ android {
         buildConfigField("String", "KAKAO_NATIVE_APP_KEY", "\"$kakaoNativeAppKey\"")
         buildConfigField("String", "KAKAO_DEV_TOKEN", "\"$kakaoDevToken\"")
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
+        buildConfigField("boolean", "COMPASS_DEBUG", "$compassDebug")
         manifestPlaceholders["KAKAO_NATIVE_APP_KEY"] = kakaoNativeAppKey
     }
 
