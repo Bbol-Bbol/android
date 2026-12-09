@@ -13,7 +13,7 @@ import java.time.ZoneId
 //   보상 칸        [첫 방문 300점] [사진 임무 +80점]. 판정하는 임무일 때만 사진 칸이 사진 임무 칸(합계)이 되고, 임무를 모르는 옛 서버면 [사진 +50점] 그대로
 //   [사진 올리기]  카메라 → "뽈뽈이 사진을 보는 중…" → 결과 창
 //                    통과      "뽈뽈이 음료를 찾았어요!"  [올리기]                  → 임무 통과로 올림
-//                    불통과    "음료를 찾지 못했어요"     [다시 찍기] [그냥 올리기]  → 그냥 올리면 임무 불통과로 올림
+//                    불통과    "뽈뽈이 음료를 못 찾았어요" [다시 찍기] [그냥 올리기]  → 그냥 올리면 임무 불통과로 올림
 //                    판정 못 함 "사진을 확인하지 못했어요" [잠시 뒤 다시] [그냥 올리기] → 그냥 올리면 임무 없이 올림.
 //                              저절로 올리지는 않음: 사진은 인증 하나에 한 번만 올릴 수 있어서, 올려 버리면 그 인증의 임무 기회가 사라짐
 //                  판정 없는 임무("사진 주제")는 결과 창 없이 전처럼 바로 올림
@@ -167,8 +167,9 @@ internal fun missionDialogText(result: MissionResult, reward: MissionReward?): M
             primary = MissionDialogButton("올리기", MissionDialogAction.UPLOAD),
         )
         MissionVerdict.FAILED -> MissionDialogText(
-            title = "$what 찾지 못했어요",
-            body = "다시 찍거나 이 사진을 그대로 올릴 수 있어요." +
+            // 12-09 사용자 결정: 실패를 탓하지 않고 다시 찍기를 권하는 말투. [그냥 올리기]는 남김(기본 모델이 자주 틀려서)
+            title = "뽈뽈이 $what 못 찾았어요",
+            body = "$what 크게 담아서 다시 한번 찍어 주실래요?" +
                 if (bonus > 0) " 그냥 올리면 임무 보너스는 받지 못해요." else "",
             primary = MissionDialogButton("다시 찍기", MissionDialogAction.RETAKE),
             secondary = upload,

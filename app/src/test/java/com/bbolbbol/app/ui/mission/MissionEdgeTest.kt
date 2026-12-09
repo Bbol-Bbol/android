@@ -124,7 +124,7 @@ class MissionEdgeTest {
         // "찾는 것"이 비어 있는 임무(전용 모델로만 판정하게 될 임무 등)
         val noTarget = PlaceMission("SOME_MISSION", "무언가 찍기", labels = setOf("cup"))
         assertEquals("뽈뽈이 임무 사진을 찾았어요!", missionDialogText(MissionResult(noTarget, MissionVerdict.PASSED), MissionReward.Open(30)).title)
-        assertEquals("임무 사진을 찾지 못했어요", missionDialogText(MissionResult(noTarget, MissionVerdict.FAILED), MissionReward.Open(30)).title)
+        assertEquals("뽈뽈이 임무 사진을 못 찾았어요", missionDialogText(MissionResult(noTarget, MissionVerdict.FAILED), MissionReward.Open(30)).title)
         // 판정 못 함: 받을 보너스가 없으면(시간 지남, 옛 서버) 잃는다는 말을 하지 않음
         val unknown = MissionResult(drink, MissionVerdict.UNKNOWN)
         assertEquals("잠시 뒤에 다시 찍어 보거나, 임무 확인 없이 올릴 수 있어요.", missionDialogText(unknown, MissionReward.Expired).body)

@@ -175,12 +175,12 @@ class QuestMissionTest {
     @Test
     fun aFailedPhotoCanBeRetakenOrUploadedAnyway() {
         val text = missionDialogText(MissionResult(drink, MissionVerdict.FAILED), MissionReward.Open(30))
-        assertEquals("음료를 찾지 못했어요", text.title)
-        assertEquals("다시 찍거나 이 사진을 그대로 올릴 수 있어요. 그냥 올리면 임무 보너스는 받지 못해요.", text.body)
+        assertEquals("뽈뽈이 음료를 못 찾았어요", text.title)
+        assertEquals("음료를 크게 담아서 다시 한번 찍어 주실래요? 그냥 올리면 임무 보너스는 받지 못해요.", text.body)
         assertEquals(MissionDialogButton("다시 찍기", MissionDialogAction.RETAKE), text.primary)
         assertEquals(MissionDialogButton("그냥 올리기", MissionDialogAction.UPLOAD), text.secondary)
         // 받을 보너스가 없으면 잃는다는 말을 하지 않음
-        assertEquals("다시 찍거나 이 사진을 그대로 올릴 수 있어요.", missionDialogText(MissionResult(drink, MissionVerdict.FAILED), MissionReward.Expired).body)
+        assertEquals("음료를 크게 담아서 다시 한번 찍어 주실래요?", missionDialogText(MissionResult(drink, MissionVerdict.FAILED), MissionReward.Expired).body)
     }
 
     @Test
