@@ -73,24 +73,28 @@ class QuestScrollMissionTest {
     // ---------------- 보상 칸 ----------------
 
     @Test
-    fun aJudgedMissionAddsAThirdRewardCell() {
+    fun aJudgedMissionMergesThePhotoAndMissionBonusIntoOneCell() {
         val first = detail("CAFE")
-        // 인증 전: 앱에 정해 둔 30점
+        // 인증 전: 사진 보너스 50점 + 앱에 정해 둔 임무 30점을 한 칸에
         val before = missionReward(MissionUi(current = cafeMission), done = null, photo = null, completedToday = false, now = now)
         assertEquals(
-            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점"), RewardCell("임무", "+${MISSION_BONUS_POINT}점")),
+            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진 임무", "+${PHOTO_BONUS_POINT + MISSION_BONUS_POINT}점")),
             rewardCells(first, null, before),
         )
         // 재방문: 사진 보너스는 없어도 임무 보너스는 있음
         val revisit = detail("CAFE", visitedBefore = true)
         assertEquals(
-            listOf(RewardCell("재방문", "150점"), RewardCell("사진", "보너스 없음"), RewardCell("임무", "+30점")),
+            listOf(RewardCell("재방문", "150점"), RewardCell("사진 임무", "+30점")),
             rewardCells(revisit, null, before),
         )
-        // 그 밖의 임무 칸 글
-        assertEquals(RewardCell("임무", "시간 지남"), rewardCells(first, checkIn(), MissionReward.Expired)[2])
-        assertEquals(RewardCell("임무", "보너스 없음"), rewardCells(first, checkIn(), MissionReward.Missed)[2])
-        assertEquals(RewardCell("임무", "+30점"), rewardCells(first, checkIn(), MissionReward.Earned(30))[2])
+        // 그 밖의 사진 임무 칸 글 (첫 방문 인증 = 사진 보너스 50점)
+        assertEquals(RewardCell("사진 임무", "시간 지남"), rewardCells(first, checkIn(), MissionReward.Expired)[1])
+        assertEquals(RewardCell("사진 임무", "+50점"), rewardCells(first, checkIn(), MissionReward.Missed)[1])
+        assertEquals(RewardCell("사진 임무", "+80점"), rewardCells(first, checkIn(), MissionReward.Earned(30))[1])
+        // 재방문 인증 = 사진 보너스 없음
+        assertEquals(RewardCell("사진 임무", "보너스 없음"), rewardCells(revisit, checkIn(firstVisit = false), MissionReward.Missed)[1])
+        assertEquals(RewardCell("사진 임무", "+30점"), rewardCells(revisit, checkIn(firstVisit = false), MissionReward.Earned(30))[1])
+        assertEquals(2, rewardCells(first, checkIn(), MissionReward.Open(30)).size)
     }
 
     @Test

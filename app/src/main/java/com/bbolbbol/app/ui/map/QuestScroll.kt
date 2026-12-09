@@ -129,7 +129,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
 //
 // 장소 임무 (ui/mission/): 목표 둘째 줄이 "사진 남기기" 대신 그 장소의 오늘 임무 문장("음료 한 잔 찍기")이 되고,
-//   판정하는 임무면 보상 칸에 임무 칸이 하나 더 붙고, 임무를 해낸 사진을 올리면 보라색 "임무 완료" 도장이 CLEAR 도장 맞은편(왼쪽 위)에 찍힘.
+//   판정하는 임무면 보상 칸의 사진 칸이 "사진 임무" 칸(사진 + 임무 보너스 합계)이 되고, 임무를 해낸 사진을 올리면 보라색 "임무 완료" 도장이 CLEAR 도장 맞은편(왼쪽 위)에 찍힘.
 //   규칙과 문구는 ui/mission/QuestMission.kt, 사진 판정과 결과 창은 MapScreen.kt(MapViewModel.photoTaken)
 //
 // 쓰는 API (api-docs.json, API.csv 확인):
@@ -217,23 +217,37 @@ internal fun questGoals(
 internal data class RewardCell(val label: String, val point: String)
 
 /**
- * 보상 칸 두 개 (방문 점수, 사진 점수)와, 장소 임무가 판정하는 임무면 임무 칸까지 세 개.
+ * 보상 칸 두 개 (방문 점수, 사진 점수). 장소 임무가 판정하는 임무면 사진 칸이 "사진 임무" 칸 하나로 사진 보너스와 임무 보너스를 합쳐 보임
+ * (12-09 사용자 결정: 임무 사진 한 장이 곧 인증 사진이라 칸을 나누지 않음. 서버 적립은 PHOTO_BONUS, MISSION_BONUS 두 건 그대로).
  *   방금 인증했으면(done != null) 서버가 실제로 준 값(earnedPoint, photoBonusPoint)을 쓰고,
  *   아직이면 장소 상세의 예상 값(expectedPoint)과, 사진 보너스는 명세 값(PHOTO_BONUS_POINT = 50, MapScreen.kt)을 씀.
  *   (사진 보너스 점수는 인증 전에는 서버가 주지 않음. PlaceDetail에는 있는지 없는지(photoBonusAvailable)만 있음)
  *   재방문이면 사진 보너스가 없어서 "보너스 없음"
- *   mission = 임무 칸에 보일 것 (ui/mission/QuestMission.kt의 missionReward): "+30점", "시간 지남", "보너스 없음".
- *             null이면(판정 없는 임무, 임무를 모르는 옛 서버) 임무 칸이 없음. 재방문도 임무 보너스는 받을 수 있음
+ *   mission = 임무 보너스 상태 (ui/mission/QuestMission.kt의 missionReward).
+ *             null이면(판정 없는 임무, 임무를 모르는 옛 서버) 지금까지처럼 "사진" 칸. 재방문도 임무 보너스는 받을 수 있음
  */
 internal fun rewardCells(detail: PlaceDetail, done: CompletionResponse?, mission: MissionReward? = null): List<RewardCell> {
     val firstVisit = done?.isFirstVisit ?: !detail.visitedBefore
     val visitPoint = done?.earnedPoint ?: detail.expectedPoint
     val photoBonus = done?.photoBonusPoint ?: if (detail.photoBonusAvailable) PHOTO_BONUS_POINT else 0
-    return listOfNotNull(
+    return listOf(
         RewardCell(if (firstVisit) "첫 방문" else "재방문", "${visitPoint}점"),
-        RewardCell("사진", if (photoBonus > 0) "+${photoBonus}점" else "보너스 없음"),
-        mission?.let { RewardCell("임무", it.text()) },
+        if (mission == null) RewardCell("사진", if (photoBonus > 0) "+${photoBonus}점" else "보너스 없음")
+        else RewardCell("사진 임무", photoMissionText(photoBonus, mission)),
     )
+}
+
+/**
+ * "사진 임무" 칸의 점수 글. 사진 보너스와 임무 보너스를 더해 보임.
+ *   받을 수 있음·받음: 두 보너스의 합 ("+80점", 재방문이면 "+30점")
+ *   시간 지남: 첫 방문 사진 보너스도 같은 1시간 마감이라 함께 끝남 → "시간 지남"
+ *   임무는 못 함: 사진 보너스만 ("+50점"), 그것도 없으면 "보너스 없음"
+ */
+internal fun photoMissionText(photoBonus: Int, mission: MissionReward): String = when (mission) {
+    is MissionReward.Open -> "+${photoBonus + mission.point}점"
+    is MissionReward.Earned -> "+${photoBonus + mission.point}점"
+    MissionReward.Expired -> "시간 지남"
+    MissionReward.Missed -> if (photoBonus > 0) "+${photoBonus}점" else "보너스 없음"
 }
 
 /**
@@ -443,7 +457,7 @@ private fun QuestPaperContent(
                         questGoals(arrived, photoDone = ui.photoDone, accepted, distance, detail.radius, photoGoal = ui.mission.current?.goal)
                             .forEach { GoalRow(it) }
 
-                        // ---- 보상 칸 두 개 (판정하는 임무가 있으면 임무 칸까지 세 개) ----
+                        // ---- 보상 칸 두 개 (판정하는 임무가 있으면 둘째 칸이 "사진 임무") ----
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             rewardCells(detail, done, missionBonus).forEach { RewardBox(it, Modifier.weight(1f)) }
                         }
@@ -742,7 +756,7 @@ private fun RewardBox(cell: RewardCell, modifier: Modifier) {
         // 위아래 여백 5dp: 보상 칸이 버튼보다 커 보이지 않게 낮춤
         Column(Modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(cell.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-            // 16sp. 임무 칸까지 세 칸이 되면 칸이 좁아져서, "보너스 없음"처럼 긴 글이 두 줄로 넘어가지 않게 한 줄에 들어갈 때까지만 글자를 줄임
+            // 16sp. "보너스 없음"처럼 긴 글이 좁은 화면에서 두 줄로 넘어가지 않게 한 줄에 들어갈 때까지만 글자를 줄임
             Text(
                 cell.point,
                 style = MaterialTheme.typography.titleMedium,
