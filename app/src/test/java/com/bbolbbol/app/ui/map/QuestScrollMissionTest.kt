@@ -1,6 +1,8 @@
 package com.bbolbbol.app.ui.map
 
+import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.CompletionResponse
+import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.ui.mission.DEFAULT_MISSION
 import com.bbolbbol.app.ui.mission.MISSION_BONUS_POINT
@@ -9,8 +11,10 @@ import com.bbolbbol.app.ui.mission.MissionResult
 import com.bbolbbol.app.ui.mission.MissionReward
 import com.bbolbbol.app.ui.mission.MissionUi
 import com.bbolbbol.app.ui.mission.MissionVerdict
+import com.bbolbbol.app.ui.mission.PhotoUpload
 import com.bbolbbol.app.ui.mission.missionFor
 import com.bbolbbol.app.ui.mission.missionReward
+import com.bbolbbol.app.ui.mission.missionStamped
 import com.bbolbbol.app.ui.mission.openPoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +26,8 @@ import java.time.LocalDateTime
 
 /**
  * 퀘스트 의뢰서에 얹은 장소 임무의 글 (QuestScroll.kt의 questGoals·rewardCells, MapScreen.kt의 photoButtonText·photoHint·celebrationLines)과
- * 시트를 닫을 때 임무 상태를 비우는지 (MapUiState.withoutSheet). 임무 규칙 자체는 ui/mission/의 테스트가 봄
+ * 사진 판정·올리기가 끝났을 때의 화면 상태 (MapScreen.kt의 afterJudging·afterUpload), 시트를 닫을 때 임무 상태를 비우는지 (MapUiState.withoutSheet).
+ * 임무 규칙 자체는 ui/mission/의 테스트가 봄
  */
 class QuestScrollMissionTest {
     private val day = LocalDate.of(2026, 12, 9)
@@ -170,6 +175,103 @@ class QuestScrollMissionTest {
         // 받을 수 없으면 전과 같음
         assertEquals(listOf("첫 방문 300점을 받았어요!", "사진을 올리면 50점을 더 받아요."), celebrationLines(checkIn()))
         assertEquals(listOf("재방문 150점을 받았어요!"), celebrationLines(checkIn(firstVisit = false), missionPoint = 0))
+    }
+
+    // ---------------- 사진 판정이 끝났을 때 ----------------
+
+    /** 인증 41에 사진을 올리려고 찍어서 판정하는 중인 시트 */
+    private val judging = MapUiState(photoFor = 41, mission = MissionUi(current = cafeMission, judging = true))
+
+    @Test
+    fun theVerdictOpensTheResultDialog() {
+        val result = MissionResult(cafeMission, MissionVerdict.PASSED)
+        val shown = judging.afterJudging(41, result)
+        assertEquals(result, shown.mission.result)
+        assertFalse(shown.mission.judging)
+        assertNull(shown.photoError)
+        assertEquals(41L, shown.photoFor) // 아직 올리지 않았으니 [사진 올리기]는 그대로
+        assertNull(shown.photo)
+        // 판정 못 함도 결과 창을 띄움 (저절로 올리지 않음)
+        val unknown = MissionResult(cafeMission, MissionVerdict.UNKNOWN)
+        assertEquals(unknown, judging.afterJudging(41, unknown).mission.result)
+        assertFalse(judging.afterJudging(41, unknown).uploadingPhoto)
+    }
+
+    @Test
+    fun theVerdictIsDroppedWhenTheSheetWasClosedOrAnotherPlaceOpened() {
+        val result = MissionResult(cafeMission, MissionVerdict.PASSED)
+        // 판정 중에 시트를 닫음: 사진을 올릴 인증이 없어짐
+        val closed = judging.withoutSheet()
+        assertEquals(closed, closed.afterJudging(41, result))
+        assertNull(closed.afterJudging(41, result).mission.result)
+        // 판정 중에 다른 장소를 엶: 그 장소의 인증(52)에는 앞 장소의 결과 창을 띄우지 않음
+        val other = MapUiState(photoFor = 52, mission = MissionUi(current = movieMission))
+        assertEquals(other, other.afterJudging(41, result))
+    }
+
+    @Test
+    fun anUnreadablePhotoAsksToRetake() {
+        val failed = judging.afterJudging(41, result = null)
+        assertEquals("사진을 읽지 못했어요. 다시 찍어 주세요.", failed.photoError)
+        assertFalse(failed.mission.judging)
+        assertNull(failed.mission.result)
+        assertEquals(41L, failed.photoFor)
+    }
+
+    // ---------------- 사진 올리기가 끝났을 때 ----------------
+
+    private val uploading = MapUiState(photoFor = 41, uploadingPhoto = true, mission = MissionUi(current = cafeMission))
+
+    private fun uploaded(missionBonusPoint: Int?, reported: MissionReport?) = Result.success(
+        PhotoUpload(PhotoUploadResponse(completionId = 41, bonusPoint = 50, totalPoint = 1380, missionBonusPoint = missionBonusPoint), reported),
+    )
+
+    @Test
+    fun aPassedMissionUploadShowsTheBonusAndTheStamp() {
+        val passed = MissionReport(cafeMission.code, passed = true)
+        val done = uploading.afterUpload(41, uploaded(30, passed))
+        assertFalse(done.uploadingPhoto)
+        assertNull(done.photoFor) // 올렸으니 버튼을 치움
+        assertEquals(30, done.photo?.missionBonusPoint)
+        assertEquals(passed, done.mission.reported)
+        assertTrue(missionStamped(done.photo, done.mission.reported))
+        assertEquals(MissionReward.Earned(30), missionReward(done.mission, checkIn(), done.photo, completedToday = true, now = now))
+        // 임무 없이 올렸거나(판정 못 함, 안전장치로 다시 올림) 불통과면 도장이 없음
+        val plain = uploading.afterUpload(41, uploaded(0, null))
+        assertNull(plain.mission.reported)
+        assertFalse(missionStamped(plain.photo, plain.mission.reported))
+        val failed = uploading.afterUpload(41, uploaded(0, MissionReport(cafeMission.code, passed = false)))
+        assertFalse(missionStamped(failed.photo, failed.mission.reported))
+        // 임무를 모르는 옛 서버: 통과로 올렸어도 도장과 임무 칸이 없음
+        val oldServer = uploading.afterUpload(41, uploaded(null, passed))
+        assertFalse(missionStamped(oldServer.photo, oldServer.mission.reported))
+        assertNull(missionReward(oldServer.mission, checkIn(missionBonusPoint = null), oldServer.photo, completedToday = true, now = now))
+    }
+
+    @Test
+    fun aFailedUploadKeepsTheButtonUnlessThePhotoCanNeverBeUploaded() {
+        // 인터넷 끊김, 입력값 오류(임무 없이 다시 올린 것도 거절됨): 다시 올릴 수 있게 버튼을 둠
+        val offline = uploading.afterUpload(41, Result.failure(ApiException("NETWORK", "인터넷 연결을 확인해 주세요.")))
+        assertEquals(41L, offline.photoFor)
+        assertEquals("인터넷 연결을 확인해 주세요.", offline.photoError)
+        assertFalse(offline.uploadingPhoto)
+        assertNull(offline.photo)
+        val invalid = ApiException("COMMON400", "입력값을 다시 확인해 주세요.")
+        assertFalse(photoClosed(invalid)) // 입력값 오류는 "더 올릴 수 없음"이 아님
+        assertEquals(41L, uploading.afterUpload(41, Result.failure(invalid)).photoFor)
+        // 이미 올렸거나 마감이 지났으면 버튼을 치움
+        val closed = uploading.afterUpload(41, Result.failure(ApiException("COMPLETION4091", "이미 사진을 올렸습니다.")))
+        assertNull(closed.photoFor)
+        assertEquals("이 인증에는 이미 사진을 올렸어요.", closed.photoError)
+    }
+
+    @Test
+    fun anUploadThatFinishesAfterTheSheetClosedDoesNotTouchTheNewSheet() {
+        val passed = MissionReport(cafeMission.code, passed = true)
+        val closed = uploading.withoutSheet()
+        assertEquals(closed, closed.afterUpload(41, uploaded(30, passed)))
+        val other = MapUiState(photoFor = 52, mission = MissionUi(current = movieMission))
+        assertEquals(other, other.afterUpload(41, uploaded(30, passed)))
     }
 
     // ---------------- 시트를 닫을 때 ----------------

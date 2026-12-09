@@ -138,6 +138,7 @@ import com.bbolbbol.app.ui.mission.MissionReport
 import com.bbolbbol.app.ui.mission.MissionResult
 import com.bbolbbol.app.ui.mission.MissionResultDialog
 import com.bbolbbol.app.ui.mission.MissionUi
+import com.bbolbbol.app.ui.mission.PhotoUpload
 import com.bbolbbol.app.ui.mission.judged
 import com.bbolbbol.app.ui.mission.missionDeadlineAfter
 import com.bbolbbol.app.ui.mission.missionDialogText
@@ -560,13 +561,7 @@ class MapViewModel : ViewModel() {
             // 시트를 닫았거나 다른 장소를 열었으면 결과를 버림 (그때 이 작업도 취소되지만, 올리기처럼 인증 id로 한 번 더 확인함)
             if (_ui.value.photoFor != completionId) return@launch
             if (shot != null) judgedPhoto = JudgedPhoto(completionId, shot.jpeg)
-            _ui.update { ui ->
-                if (ui.photoFor != completionId) return@update ui
-                ui.copy(
-                    photoError = if (shot == null) PHOTO_UNREADABLE else null,
-                    mission = ui.mission.copy(judging = false, result = verdict?.let { MissionResult(mission, it) }),
-                )
-            }
+            _ui.update { it.afterJudging(completionId, verdict?.let { v -> MissionResult(mission, v) }) }
         }
     }
 
@@ -608,20 +603,7 @@ class MapViewModel : ViewModel() {
                 // 임무 필드 때문에 서버가 입력값 오류로 거절하면 임무 없이 한 번 다시 올림 (ui/mission/MissionUpload.kt)
                 uploadPhotoWithMission(Network.api, completionId, bytes, report)
             }
-            _ui.update { ui ->
-                // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
-                if (ui.photoFor != completionId) return@update ui
-                val error = result.exceptionOrNull()
-                ui.copy(
-                    uploadingPhoto = false,
-                    photo = result.getOrNull()?.response,
-                    photoError = rejectMessage(error),
-                    // 올렸거나, 다시 해도 안 되는 거절(마감이 지남, 이미 올림)이면 버튼을 치움
-                    photoFor = if (result.isSuccess || photoClosed(error)) null else completionId,
-                    // 서버에 전한 임무 결과. "임무 완료" 도장과 올린 뒤 문구가 씀 (임무 없이 올렸으면 null)
-                    mission = ui.mission.copy(reported = result.getOrNull()?.reported),
-                )
-            }
+            _ui.update { it.afterUpload(completionId, result) }
         }
     }
 
@@ -632,6 +614,34 @@ class MapViewModel : ViewModel() {
 internal fun sampleSizeFor(longSide: Int, maxSide: Int = 1920): Int = (longSide + maxSide - 1) / maxSide
 
 private const val PHOTO_UNREADABLE = "사진을 읽지 못했어요. 다시 찍어 주세요."
+
+/**
+ * 찍은 사진의 임무 판정이 끝났을 때의 화면 상태 (MapViewModel.photoTaken).
+ *   completionId = 판정을 시작할 때 사진을 올리려던 인증.
+ *                  그 사이에 시트를 닫았거나 다른 장소를 열었으면(photoFor가 달라짐) 아무것도 바꾸지 않음 = 결과를 버림
+ *   result       = 띄울 결과 창. 사진을 읽지 못해서 판정하지 못했으면 null이고, 다시 찍으라고 알림
+ */
+internal fun MapUiState.afterJudging(completionId: Long, result: MissionResult?): MapUiState =
+    if (photoFor != completionId) this
+    else copy(photoError = if (result == null) PHOTO_UNREADABLE else null, mission = mission.copy(judging = false, result = result))
+
+/**
+ * 사진 올리기가 끝났을 때의 화면 상태 (MapViewModel.upload).
+ * 그 사이에 시트를 닫았거나 다른 장소를 열었으면(photoFor가 달라짐) 시트는 건드리지 않음
+ */
+internal fun MapUiState.afterUpload(completionId: Long, result: Result<PhotoUpload>): MapUiState {
+    if (photoFor != completionId) return this
+    val error = result.exceptionOrNull()
+    return copy(
+        uploadingPhoto = false,
+        photo = result.getOrNull()?.response,
+        photoError = rejectMessage(error),
+        // 올렸거나, 다시 해도 안 되는 거절(마감이 지남, 이미 올림)이면 버튼을 치움
+        photoFor = if (result.isSuccess || photoClosed(error)) null else completionId,
+        // 서버에 전한 임무 결과. "임무 완료" 도장과 올린 뒤 문구가 씀 (임무 없이 올렸으면 null)
+        mission = mission.copy(reported = result.getOrNull()?.reported),
+    )
+}
 
 /** 판정을 마치고 결과 창이 떠 있는 동안 들고 있는 사진. completionId = 올릴 도착 인증, jpeg = 올릴 줄인 JPEG */
 private class JudgedPhoto(val completionId: Long, val jpeg: ByteArray)
