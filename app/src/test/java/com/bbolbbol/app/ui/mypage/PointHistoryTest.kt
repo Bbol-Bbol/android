@@ -1,5 +1,6 @@
 package com.bbolbbol.app.ui.mypage
 
+import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PointHistoryItem
@@ -165,6 +166,29 @@ class PointHistoryTest {
         val visits = PointHistoryUiState(filter = PointFilter.MISSION, histories = Paged(items = items, loaded = true)).dayGroups.flatMap { it.visits }
         assertEquals(listOf("09:12 · 임무 보너스", "14:07 · 임무 보너스"), visits.map { visitDetail(it) })
         assertEquals(listOf(false, false), visits.map { it.isRevisit })
+    }
+
+    @Test
+    fun anOldServerRejectingTheMissionFilterShowsAnEmptyListInsteadOfAnError() {
+        val loading = Paged<PointHistoryItem>(loading = true)
+        val rejected = ApiException("COMMON400", "입력값을 다시 확인해 주세요.")
+        // 임무 보너스를 모르는 옛 서버: type=MISSION_BONUS를 입력값 오류로 거절함 → 오류 문구 없이 빈 목록 ("임무 보너스 내역이 없어요.")
+        val empty = loading.afterLoadFailure(PointFilter.MISSION, rejected)
+        assertTrue(empty.isEmptyLoaded)
+        assertNull(empty.firstPageError)
+        assertFalse(empty.loading)
+        assertFalse(empty.hasNext) // 다음 쪽을 다시 받으려 하지 않음
+        // 같은 필터라도 다른 실패(인터넷 끊김)는 오류 문구 그대로
+        val offline = loading.afterLoadFailure(PointFilter.MISSION, ApiException("NETWORK", "인터넷 연결을 확인해 주세요."))
+        assertEquals("인터넷 연결을 확인해 주세요.", offline.firstPageError)
+        assertFalse(offline.isEmptyLoaded)
+        // 다른 필터의 입력값 오류도 오류 문구 그대로
+        assertEquals("입력값을 다시 확인해 주세요.", loading.afterLoadFailure(PointFilter.PHOTO, rejected).firstPageError)
+        assertEquals("입력값을 다시 확인해 주세요.", loading.afterLoadFailure(PointFilter.ALL, rejected).firstPageError)
+        // 이미 받은 줄이 있는데 다음 쪽이 거절되면(옛 서버가 아님) 목록 끝의 오류 문구로 남김
+        val more = Paged(items = listOf(record(15, "MISSION_BONUS", 30, completion = 9, place = 3, at = "2026-12-10T09:12:00")), nextCursor = 15, hasNext = true, loaded = true, loading = true)
+        assertEquals("입력값을 다시 확인해 주세요.", more.afterLoadFailure(PointFilter.MISSION, rejected).error)
+        assertTrue(more.afterLoadFailure(PointFilter.MISSION, rejected).hasNext)
     }
 
     @Test

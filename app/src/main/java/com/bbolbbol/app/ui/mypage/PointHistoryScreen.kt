@@ -38,6 +38,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PointHistoryItem
 import com.bbolbbol.app.data.PointSummary
@@ -201,6 +202,18 @@ data class PointHistoryUiState(
             .map { (date, visits) -> PointDay(date, visits) }
 }
 
+/**
+ * 목록 받기가 실패한 뒤의 목록 상태. 보통은 받는 중 표시를 끄고 문구(e.message)를 남김.
+ * [임무 보너스] 필터의 첫 페이지가 입력값 오류(COMMON400)로 거절되면, 임무 보너스를 아직 모르는 옛 서버가
+ * type=MISSION_BONUS를 거절한 것 → 오류가 아니라 받은 임무 보너스가 없는 빈 목록으로 봄 (화면에는 "임무 보너스 내역이 없어요.").
+ * 다른 필터, 다른 오류(인터넷 끊김 등)는 그대로 오류 문구
+ */
+internal fun Paged<PointHistoryItem>.afterLoadFailure(filter: PointFilter, e: Throwable): Paged<PointHistoryItem> {
+    val unknownToServer = filter == PointFilter.MISSION && items.isEmpty() && (e as? ApiException)?.code == "COMMON400"
+    return if (unknownToServer) copy(hasNext = false, loaded = true, loading = false, error = null)
+    else copy(loading = false, error = e.message)
+}
+
 class PointHistoryViewModel : ViewModel() {
     private val _ui = MutableStateFlow(PointHistoryUiState())
     val ui = _ui.asStateFlow()
@@ -259,7 +272,7 @@ class PointHistoryViewModel : ViewModel() {
                     }
                 }
                 .onFailure { e ->
-                    _ui.update { it.copy(histories = it.histories.copy(loading = false, error = e.message)) }
+                    _ui.update { it.copy(histories = it.histories.afterLoadFailure(state.filter, e)) }
                 }
         }
     }
