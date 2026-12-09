@@ -1177,7 +1177,9 @@ fun MapScreen(
     // 찍지 않고 돌아오면 이 창으로 돌아와서 앞 사진을 그대로 올릴 수 있음
     ui.mission.result?.let { result ->
         val reward = missionReward(ui.mission, ui.checkIn, ui.photo, completedToday = ui.detail?.isCompleted == true, now = seoulNow())
-        MissionResultDialog(missionDialogText(result, reward)) { action ->
+        // 그냥 올려도 받는 사진 보너스: 방금 인증했으면 서버가 준 값, 아니면 장소 상세로 (rewardCells와 같은 규칙)
+        val photoBonus = ui.checkIn?.photoBonusPoint ?: if (ui.detail?.photoBonusAvailable == true) PHOTO_BONUS_POINT else 0
+        MissionResultDialog(missionDialogText(result, reward, photoBonus)) { action ->
             when (action) {
                 MissionDialogAction.UPLOAD -> vm.uploadJudged()
                 MissionDialogAction.RETAKE -> takePhoto()

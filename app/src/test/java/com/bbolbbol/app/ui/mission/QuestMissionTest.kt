@@ -181,6 +181,13 @@ class QuestMissionTest {
         assertEquals(MissionDialogButton("그냥 올리기", MissionDialogAction.UPLOAD), text.secondary)
         // 받을 보너스가 없으면 잃는다는 말을 하지 않음
         assertEquals("음료를 크게 담아서 다시 한번 찍어 주실래요?", missionDialogText(MissionResult(drink, MissionVerdict.FAILED), MissionReward.Expired).body)
+        // 첫 방문: 그냥 올려도 사진 보너스는 받는다고 알림
+        assertEquals(
+            "음료를 크게 담아서 다시 한번 찍어 주실래요? 그냥 올려도 사진 보너스 50점은 받지만, 임무 보너스 30점은 받지 못해요.",
+            missionDialogText(MissionResult(drink, MissionVerdict.FAILED), MissionReward.Open(30), photoBonus = 50).body,
+        )
+        // 1시간이 지나면 사진 보너스도 끝나서 말하지 않음
+        assertEquals("음료를 크게 담아서 다시 한번 찍어 주실래요?", missionDialogText(MissionResult(drink, MissionVerdict.FAILED), MissionReward.Expired, photoBonus = 50).body)
     }
 
     @Test
@@ -188,6 +195,7 @@ class QuestMissionTest {
         val text = missionDialogText(MissionResult(drink, MissionVerdict.UNKNOWN), MissionReward.Open(30))
         assertEquals("사진을 확인하지 못했어요", text.title)
         assertTrue(text.body.contains("그냥 올리면 임무 보너스는 받지 못해요"))
+        assertTrue(missionDialogText(MissionResult(drink, MissionVerdict.UNKNOWN), MissionReward.Open(30), photoBonus = 50).body.endsWith("사진은 한 번만 올릴 수 있어요. 그냥 올려도 사진 보너스 50점은 받지만, 임무 보너스 30점은 받지 못해요."))
         // 주 버튼은 올리지 않고 닫기만 함. 올리려면 [그냥 올리기]를 직접 눌러야 함
         assertEquals(MissionDialogButton("잠시 뒤 다시", MissionDialogAction.LATER), text.primary)
         assertEquals(MissionDialogButton("그냥 올리기", MissionDialogAction.UPLOAD), text.secondary)

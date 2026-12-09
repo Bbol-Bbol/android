@@ -177,11 +177,22 @@ internal const val MISSION_PHOTO_NOTICE = "올린 사진은 임무 인식을 더
 /**
  * 판정 결과 창의 글과 버튼.
  *   reward = 지금의 임무 칸 (missionReward). 받을 보너스가 있을 때만 점수를 말하고, 그냥 올리면 못 받는다고 알림
+ *   photoBonus = 그냥 올려도 받는 사진 보너스 (첫 방문 50점, 재방문·모름은 0). 있으면 그냥 올려도 받는다고 알림
+ *               (12-10 사용자: 실패해도 사진 점수는 받는다는 말이 있어야 [그냥 올리기]를 고를 수 있음).
+ *               사진 보너스도 같은 1시간 마감이라 임무 칸이 "시간 지남"이면 말하지 않음
  */
-internal fun missionDialogText(result: MissionResult, reward: MissionReward?): MissionDialogText {
+internal fun missionDialogText(result: MissionResult, reward: MissionReward?, photoBonus: Int = 0): MissionDialogText {
     val target = result.mission.target.ifEmpty { "임무 사진" }
     val what = target + objectParticle(target)
     val bonus = reward.openPoint()
+    val photo = if (reward == MissionReward.Expired) 0 else photoBonus
+    // 그냥 올릴 때 받는 것과 못 받는 것
+    val anyway = when {
+        photo > 0 && bonus > 0 -> "그냥 올려도 사진 보너스 ${photo}점은 받지만, 임무 보너스 ${bonus}점은 받지 못해요."
+        photo > 0 -> "그냥 올려도 사진 보너스 ${photo}점은 받아요."
+        bonus > 0 -> "그냥 올리면 임무 보너스는 받지 못해요."
+        else -> null
+    }
     val upload = MissionDialogButton("그냥 올리기", MissionDialogAction.UPLOAD)
     return when (result.verdict) {
         MissionVerdict.PASSED -> MissionDialogText(
@@ -196,15 +207,14 @@ internal fun missionDialogText(result: MissionResult, reward: MissionReward?): M
         MissionVerdict.FAILED -> MissionDialogText(
             // 12-09 사용자 결정: 실패를 탓하지 않고 다시 찍기를 권하는 말투. [그냥 올리기]는 남김(기본 모델이 자주 틀려서)
             title = "뽈뽈이 $what 못 찾았어요",
-            body = "$what 크게 담아서 다시 한번 찍어 주실래요?" +
-                if (bonus > 0) " 그냥 올리면 임무 보너스는 받지 못해요." else "",
+            body = "$what 크게 담아서 다시 한번 찍어 주실래요?" + (anyway?.let { " $it" } ?: ""),
             primary = MissionDialogButton("다시 찍기", MissionDialogAction.RETAKE),
             secondary = upload,
         )
         MissionVerdict.UNKNOWN -> MissionDialogText(
             title = "사진을 확인하지 못했어요",
             body = "잠시 뒤에 다시 찍어 보거나, 임무 확인 없이 올릴 수 있어요." +
-                if (bonus > 0) " 사진은 한 번만 올릴 수 있어서, 그냥 올리면 임무 보너스는 받지 못해요." else "",
+                (anyway?.let { " 사진은 한 번만 올릴 수 있어요. $it" } ?: ""),
             primary = MissionDialogButton("잠시 뒤 다시", MissionDialogAction.LATER),
             secondary = upload,
         )
