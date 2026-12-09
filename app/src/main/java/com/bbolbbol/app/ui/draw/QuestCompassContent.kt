@@ -31,8 +31,10 @@ import com.bbolbbol.app.ui.theme.categoryColor
  *   category, categoryName: 카테고리 코드(꼬리표 색)와 이름. 이름을 모르면(null) 카테고리 꼬리표를 안 그림
  *   firstVisit : "첫 방문" 꼬리표를 붙일지. 방문 여부를 모르면 null (길잡이: 기기에 저장한 퀘스트에는 방문 여부가 없음)
  *   meters     : 내 위치에서 장소까지 거리. 모르면 null이고 화살표 줄 대신 noDistanceNote(있으면)를 보여줌
- *   here       : 지금 내 위치. 나침반 화살표는 센서가 있고 정확할 때만 보임 (QuestCompass.kt)
+ *   here       : 지금 내 위치. 나침반 화살표는 센서가 있고 정확할 때만 보임 (QuestCompass.kt).
+ *                화살표를 믿기 어려우면 숨기거나 흐리게 하고 안내를 바꿈 (compassHint: 거의 다 옴, 위치가 부정확함, 주변에 자석, 나침반 보정)
  *   arrived    : 도착함 (길잡이만). 보라색 바탕 위에 놓이므로 글자를 바탕에 맞는 색으로 그리고, 화살표 대신 "도착했어요!"
+ * 디버그 빌드에서는 맨 아래에 나침반 센서 값 한 줄을 더 보여줌 (compassDebugText)
  */
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
@@ -56,7 +58,15 @@ internal fun QuestCompassContent(
     val pointColor = if (arrived) LocalContentColor.current else colors.onPrimaryContainer
     // 이 내용이 보이는 동안만 나침반 센서를 켬. 도착한 뒤에는 화살표를 안 보여주므로 켜지 않음
     val compass = if (arrived) null else rememberCompass(here)
-    val arrow = compass?.let { arrowTo(here?.let { at -> GeoPoint(at.latitude, at.longitude) }, target, it.heading) }
+    val herePoint = here?.let { GeoPoint(it.latitude, it.longitude) }
+    val arrow = compass?.let { arrowTo(herePoint, target, it.heading) }
+    val gpsAccuracy = here?.takeIf { it.hasAccuracy() }?.accuracy // 위치의 오차(m). 모르면 null
+    // 화살표 옆의 안내와 화살표를 보일지·흐리게 할지. 센서가 있고 내 위치를 알 때만 (없으면 거리만 보여줌)
+    val hint = if (compass?.hasSensor == true && here != null && meters != null) {
+        compassHint(meters, gpsAccuracy, compass.sensorStuckLow, compass.fieldDisturbed, hasArrow = arrow != null)
+    } else {
+        null
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             categoryName?.let { label ->
@@ -81,23 +91,22 @@ internal fun QuestCompassContent(
         when {
             arrived -> Text("도착했어요!", style = MaterialTheme.typography.titleLarge)
             meters != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                // 센서가 있고 내 위치를 알면 동그라미 자리를 늘 둠. 방향을 잡는 동안에는 화살표만 숨겨서 글자가 옆으로 튀지 않게
-                if (compass?.hasSensor == true && here != null) CompassArrow(arrow?.toFloat())
+                // 센서가 있고 내 위치를 알면 동그라미 자리를 늘 둠. 방향을 잡는 동안이나 거의 다 왔을 때는 화살표만 숨겨서 글자가 옆으로 튀지 않게
+                if (hint != null) {
+                    CompassArrow(arrow?.takeIf { hint.arrow != ArrowLook.HIDDEN }?.toFloat(), dimmed = hint.arrow == ArrowLook.DIMMED)
+                }
                 Column(Modifier.weight(1f)) {
                     Text(
                         "여기서 ${distanceText(meters.toFloat())} · 걸어서 약 ${walkMinutes(meters)}분",
                         style = MaterialTheme.typography.bodyLarge,
                         color = subColor,
                     )
-                    when {
-                        arrow != null -> Text("화살표 쪽으로 가면 돼요", style = MaterialTheme.typography.bodySmall, color = accentColor)
-                        // 센서는 있는데 정확도가 낮거나 아직 방향을 모름 → 화살표 없이 거리만
-                        compass?.hasSensor == true && here != null -> Text(
-                            "방향을 잡는 중이에요",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = subColor,
-                        )
-                    }
+                    // 가라는 안내(화살표 쪽으로, 거의 다 왔어요)는 강조색, 화살표를 믿기 어렵다는 안내는 옅은 색
+                    if (hint != null) Text(
+                        hint.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (hint == CompassHint.FOLLOW || hint == CompassHint.NEAR) accentColor else subColor,
+                    )
                 }
             }
             noDistanceNote != null -> Text(noDistanceNote, style = MaterialTheme.typography.bodyLarge, color = subColor)
@@ -108,6 +117,14 @@ internal fun QuestCompassContent(
                 Text("${expectedPoint}점", style = MaterialTheme.typography.titleLarge, color = pointColor)
                 Text(pointNote, style = MaterialTheme.typography.bodySmall, color = subColor)
             }
+        }
+        // 디버그 빌드에서만: 나침반 센서 값 한 줄 (지도 앱의 방향과 견주어 화살표가 틀린 원인을 가름)
+        compass?.debug?.let { debug ->
+            Text(
+                compassDebugText(debug, gpsAccuracy, herePoint?.let { bearingDegrees(it, target) }),
+                style = MaterialTheme.typography.labelSmall,
+                color = subColor,
+            )
         }
     }
 }

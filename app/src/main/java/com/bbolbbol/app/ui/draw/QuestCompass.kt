@@ -31,10 +31,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.bbolbbol.app.BuildConfig
 import com.bbolbbol.app.ui.home.GeoPoint
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 // =====================================================================================
 // 퀘스트 나침반 (뽑기 결과 카드와 지도의 길잡이 카드, QuestCompassContent.kt). 지도를 열지 않아도 "저쪽으로 650m"를 화살표로 보여줌.
@@ -43,6 +46,8 @@ import kotlin.math.sin
 //   - 화살표 각도 = 장소 방위각 − 폰 방위. 흔들림은 저역 필터로 부드럽게 (0/360 경계를 넘을 때도 짧은 쪽으로)
 //   - 센서가 없으면 화살표 없이 거리만. 정확도가 잠깐(HEADING_STALE_MS 안) 낮아지는 것은 마지막 방향을 그대로 둠 (실내에서 화살표가 깜빡이지 않게)
 //   - 화살표는 새 각도로 바로 튀지 않고 짧은 쪽으로 돌아가며, 방향을 모를 때는 동그라미만 남기고 화살표를 흐리게 숨김 (글자가 옆으로 튀지 않게)
+//   - 화살표를 믿기 어려울 때는 안내를 바꿈 (compassHint): GPS 오차보다 가까움, 위치가 부정확함, 주변 자석·금속(자기장 세기), 나침반 보정이 필요함
+//   - 디버그 빌드에서는 카드 아래에 방위·편각·정확도·자기장 세기를 한 줄로 보여줌 (휴대폰에서 지도 앱의 방향과 견주어 원인을 가름)
 // 카드가 보이는 동안만 센서를 켬 (화면이 안 보이면 끔). 위치는 홈·지도가 5초마다 받는 값
 // =====================================================================================
 
@@ -112,8 +117,149 @@ internal fun keepLastHeading(sinceReliableMs: Long): Boolean = sinceReliableMs i
 /** from에서 to로 짧은 쪽으로 돌 각도(−180 이상 180 미만). from은 360을 넘게 쌓인 값이어도 됨 (화살표를 한 바퀴 거꾸로 돌리지 않게) */
 internal fun shortestTurn(from: Float, to: Float): Float = (((to - from) % 360f) + 540f) % 360f - 180f
 
-/** 나침반 상태. hasSensor = 회전 벡터 센서가 있음, heading = 폰이 향한 방위(진북 기준). 정확도가 낮거나 아직 모르면 null */
-internal data class CompassState(val hasSensor: Boolean, val heading: Double?)
+// ---- 화살표를 믿기 어려울 때의 안내 ----
+
+/** 장소가 이 거리(m) 안이면 GPS 정확도와 상관없이 "거의 다 왔어요" */
+internal const val NEAR_MIN_M = 30.0
+
+/** 장소가 GPS 오차(Location.accuracy)의 이 배수 안이면 "거의 다 왔어요". 오차보다 가까우면 방향이 아무 쪽이나 나옴 */
+internal const val NEAR_ACCURACY_FACTOR = 1.5
+
+/** GPS 오차가 이 값(m)보다 크면 "위치가 정확하지 않아요" */
+internal const val POOR_GPS_ACCURACY_M = 50f
+
+/**
+ * 안 좋은 상태(센서 정확도가 낮음, 자기장 세기가 이상함)가 이 시간(ms)을 넘게 이어지면 안내를 띄움. 잠깐 튀는 값에는 안내가 깜빡이지 않게.
+ * 화살표를 숨기는 때(HEADING_STALE_MS)와 같아야 그 사이에 "방향을 잡는 중이에요"가 잠깐 끼지 않음
+ */
+internal const val COMPASS_NOTICE_MS = HEADING_STALE_MS
+
+/** 지구 자기장의 세기는 25~65µT(서울은 약 50µT). 이 범위를 벗어나면 주변 자석이나 금속의 영향으로 봄 (자석 케이스는 수백 µT 이상) */
+internal const val FIELD_MIN_UT = 25f
+internal const val FIELD_MAX_UT = 70f
+
+/** 흐리게 보일 때 화살표의 불투명도 */
+internal const val DIMMED_ARROW_ALPHA = 0.3f
+
+/** 장소가 GPS 오차보다 가까운지: 거리 ≤ max(오차 × 1.5, 30m). gpsAccuracyM = 위치의 오차(m), 모르면 null이고 30m만 봄 */
+internal fun nearTarget(distanceM: Double, gpsAccuracyM: Float?): Boolean =
+    distanceM <= max((gpsAccuracyM ?: 0f) * NEAR_ACCURACY_FACTOR, NEAR_MIN_M)
+
+/** 위치가 부정확한지 (오차가 50m보다 큼). 오차를 모르면 부정확하다고 보지 않음 */
+internal fun poorLocation(gpsAccuracyM: Float?): Boolean = gpsAccuracyM != null && gpsAccuracyM > POOR_GPS_ACCURACY_M
+
+/** 안 좋은 상태가 안내를 띄울 만큼 오래 이어졌는지. forMs = 이어진 시간 (BadStreak) */
+internal fun lastsTooLong(forMs: Long): Boolean = forMs > COMPASS_NOTICE_MS
+
+/** 지자기 센서(TYPE_MAGNETIC_FIELD) 값 x·y·z(µT)에서 자기장의 세기 */
+internal fun fieldStrength(values: FloatArray): Float = sqrt(values[0] * values[0] + values[1] * values[1] + values[2] * values[2])
+
+/** 자기장 세기(µT)가 지구 자기장 범위(25~70) 밖인지 */
+internal fun fieldOutOfRange(microTesla: Float): Boolean = microTesla < FIELD_MIN_UT || microTesla > FIELD_MAX_UT
+
+/** 안 좋은 상태가 이어진 시간을 잼 (센서 값이 올 때마다 update). 마지막으로 괜찮았던 값부터 셈. 괜찮았던 적이 없으면 처음 받은 값부터 */
+internal class BadStreak {
+    private var since: Long? = null // 마지막으로 괜찮았던 값(없으면 처음 받은 값)의 시각 (ns, SensorEvent.timestamp)
+
+    /** bad = 지금 값이 안 좋은지. 안 좋은 상태가 이어진 시간(ms)을 돌려줌. 괜찮으면 0 */
+    fun update(bad: Boolean, timestampNs: Long): Long {
+        val from = since
+        if (!bad || from == null) {
+            since = timestampNs
+            return 0
+        }
+        return (timestampNs - from) / 1_000_000
+    }
+}
+
+/** 방향을 알 때 화살표를 어떻게 보일지 */
+internal enum class ArrowLook { SHOWN, DIMMED, HIDDEN }
+
+/** 나침반 줄의 안내. text = 화살표 옆의 글, arrow = 방향을 알 때 화살표를 어떻게 보일지 (방향을 모르면 어느 안내든 화살표가 없음) */
+internal enum class CompassHint(val text: String, val arrow: ArrowLook) {
+    /** GPS 오차보다 가까움. 화살표가 아무 쪽이나 가리키므로 숨김 */
+    NEAR("거의 다 왔어요, 주변을 둘러보세요", ArrowLook.HIDDEN),
+
+    /** 위치 오차가 큼. 화살표는 대강만 맞으므로 흐리게 */
+    POOR_LOCATION("위치가 정확하지 않아요", ArrowLook.DIMMED),
+
+    /** 자기장 세기가 이상함 (주변 자석·금속). 센서가 정확하다고 해도 방위가 틀릴 수 있어 흐리게 */
+    MAGNET("주변에 자석이나 금속이 있으면 떨어져서 8자로 돌려 주세요", ArrowLook.DIMMED),
+
+    /** 센서 정확도가 오래 낮음. 이때는 방위를 버려서 화살표가 없음 */
+    CALIBRATE("휴대폰을 8자로 돌려 나침반을 맞춰 주세요", ArrowLook.HIDDEN),
+
+    /** 아직 방향을 모름 */
+    FINDING("방향을 잡는 중이에요", ArrowLook.HIDDEN),
+
+    /** 화살표를 믿어도 됨 */
+    FOLLOW("화살표 쪽으로 가면 돼요", ArrowLook.SHOWN),
+}
+
+/**
+ * 나침반 줄에 보여줄 안내를 고름. 여러 개가 겹치면 앞의 것 하나만: 가까움 > 위치 부정확 > 자석 > 보정 > 방향 잡는 중 > 화살표 안내.
+ *   distanceM      : 내 위치에서 장소까지 거리
+ *   gpsAccuracyM   : 위치의 오차(m). 모르면 null
+ *   sensorStuckLow : 회전 벡터 센서의 정확도가 LOW 이하로 3초 넘게 머묾
+ *   fieldDisturbed : 자기장 세기가 25~70µT 밖으로 3초 넘게 머묾 (지자기 센서가 없으면 늘 false)
+ *   hasArrow       : 화살표 각도를 앎 (폰 방위와 내 위치를 앎)
+ */
+internal fun compassHint(
+    distanceM: Double,
+    gpsAccuracyM: Float?,
+    sensorStuckLow: Boolean,
+    fieldDisturbed: Boolean,
+    hasArrow: Boolean,
+): CompassHint = when {
+    nearTarget(distanceM, gpsAccuracyM) -> CompassHint.NEAR
+    poorLocation(gpsAccuracyM) -> CompassHint.POOR_LOCATION
+    fieldDisturbed -> CompassHint.MAGNET
+    sensorStuckLow -> CompassHint.CALIBRATE
+    !hasArrow -> CompassHint.FINDING
+    else -> CompassHint.FOLLOW
+}
+
+/**
+ * 디버그 빌드에서만 보여주는 센서 값. 모르는 값은 null.
+ *   heading        : 폰이 향한 방위(진북 기준, 도). 화살표와 달리 정확도가 낮아도 값을 둠
+ *   declination    : 편각(도). 동쪽이 +, 서울은 약 −9
+ *   sensorAccuracy : 회전 벡터 센서의 정확도 (0 = UNRELIABLE ~ 3 = HIGH)
+ *   fieldUt        : 자기장 세기(µT)
+ */
+internal data class CompassDebug(val heading: Int?, val declination: Float, val sensorAccuracy: Int?, val fieldUt: Int?)
+
+/** 각도를 0~359의 정수로 (359.6도는 0도). 디버그 글자용이라 값이 깨져도(NaN) 예외를 던지지 않게 roundToInt 대신 Math.round를 씀 */
+internal fun wholeDegrees(degrees: Double): Int = (Math.round(normalizeDegrees(degrees)) % 360).toInt()
+
+/**
+ * 디버그 빌드에서 카드 아래에 보여주는 한 줄. 예: "방위 123° · 편각 -8.6° · 센서 3 · GPS ±12m · 장소 45° · 자기장 48µT". 모르는 값은 "-".
+ * 방위가 지도 앱과 다르면 센서(자석·보정) 문제, 방위는 맞는데 화살표가 틀리면 위치(GPS)나 장소 방위각 문제.
+ *   gpsAccuracyM = 위치의 오차(m), bearing = 내 위치에서 장소로 가는 방위각(도)
+ */
+internal fun compassDebugText(debug: CompassDebug, gpsAccuracyM: Float?, bearing: Double?): String = listOf(
+    "방위 " + (debug.heading?.let { "$it°" } ?: "-"),
+    "편각 ${"%.1f".format(debug.declination)}°",
+    "센서 ${debug.sensorAccuracy ?: "-"}",
+    "GPS " + (gpsAccuracyM?.let { "±${Math.round(it)}m" } ?: "-"),
+    "장소 " + (bearing?.let { "${wholeDegrees(it)}°" } ?: "-"),
+    "자기장 " + (debug.fieldUt?.let { "${it}µT" } ?: "-"),
+).joinToString(" · ")
+
+/**
+ * 나침반 상태.
+ *   hasSensor      : 회전 벡터 센서가 있음
+ *   heading        : 폰이 향한 방위(진북 기준). 정확도가 낮거나 아직 모르면 null
+ *   sensorStuckLow : 센서 정확도가 LOW 이하로 3초 넘게 머묾 (8자로 돌려 보정해야 함)
+ *   fieldDisturbed : 자기장 세기가 지구 자기장 범위 밖으로 3초 넘게 머묾 (주변에 자석·금속). 지자기 센서가 없으면 늘 false
+ *   debug          : 디버그 빌드에서만 있는 센서 값
+ */
+internal data class CompassState(
+    val hasSensor: Boolean,
+    val heading: Double?,
+    val sensorStuckLow: Boolean = false,
+    val fieldDisturbed: Boolean = false,
+    val debug: CompassDebug? = null,
+)
 
 /** 이 폰에 회전 벡터 센서가 있는지. 없으면 나침반 없이 거리만 */
 private fun hasRotationVector(context: Context): Boolean =
@@ -121,14 +267,22 @@ private fun hasRotationVector(context: Context): Boolean =
 
 /**
  * 폰이 향한 방위(진북 기준). 이 함수가 화면에 있고 화면이 보이는 동안만 회전 벡터 센서를 켬.
- * here = 내 위치. 자북과 진북의 차이(편각, 서울은 서쪽으로 약 9도)를 셀 때 씀. 모르면 편각 0
+ * 지자기 센서(TYPE_MAGNETIC_FIELD)도 같이 켜서 자기장의 세기를 잼 (주변 자석·금속 찾기). 없으면 그 검사만 건너뜀.
+ * here = 내 위치. 자북과 진북의 차이(편각, 서울은 서쪽으로 약 9도)를 셀 때 씀. 모르면 편각 0.
+ * debug = 디버그용 센서 값(CompassState.debug)도 채울지. 디버그 빌드에서만
  */
 @Composable
-internal fun rememberCompass(here: Location?): CompassState {
+internal fun rememberCompass(here: Location?, debug: Boolean = BuildConfig.DEBUG): CompassState {
     val context = LocalContext.current
     val view = LocalView.current
     val hasSensor = remember { hasRotationVector(context) }
     var heading by remember { mutableStateOf<Double?>(null) }
+    var sensorStuckLow by remember { mutableStateOf(false) }
+    var fieldDisturbed by remember { mutableStateOf(false) }
+    // 디버그용 값. 정수로 맞춰 두어 값이 같으면 화면을 다시 그리지 않음
+    var debugHeading by remember { mutableStateOf<Int?>(null) }
+    var debugAccuracy by remember { mutableStateOf<Int?>(null) }
+    var debugFieldUt by remember { mutableStateOf<Int?>(null) }
     // 위치가 바뀔 때(5초마다)만 다시 셈
     val declination = remember(here) {
         here?.let { GeomagneticField(it.latitude.toFloat(), it.longitude.toFloat(), it.altitude.toFloat(), System.currentTimeMillis()).declination }
@@ -139,6 +293,7 @@ internal fun rememberCompass(here: Location?): CompassState {
     LifecycleResumeEffect(Unit) {
         val manager = context.getSystemService(SensorManager::class.java)
         val sensor = manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        val fieldSensor = manager?.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) // 없으면 자기장 검사를 건너뜀
         // 가로 화면이면 폰의 "위쪽"이 바뀌어서 좌표계를 화면에 맞춤. 화면을 돌리면 다시 보일 때(resume) 새로 읽음
         val displayRotation = view.display?.rotation ?: Surface.ROTATION_0
         val listener = if (manager != null && sensor != null) {
@@ -146,35 +301,68 @@ internal fun rememberCompass(here: Location?): CompassState {
                 private val matrix = FloatArray(9)
                 private val remapped = FloatArray(9)
                 private var smoothed: Double? = null
-                private var reliableAt = 0L // 마지막으로 정확했던 값의 시각(ns, SensorEvent.timestamp)
+                private var debugSmoothed: Double? = null // 디버그용 방위. 정확도가 낮아도 이어서 셈
+                private val lowStreak = BadStreak() // 정확도가 낮은 상태가 이어진 시간 (마지막으로 정확했던 값부터)
+                private val fieldStreak = BadStreak() // 자기장 세기가 범위 밖인 상태가 이어진 시간
 
                 override fun onSensorChanged(event: SensorEvent) {
-                    if (!compassReliable(event.accuracy)) {
+                    if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) onField(event) else onRotation(event)
+                }
+
+                private fun onRotation(event: SensorEvent) {
+                    val reliable = compassReliable(event.accuracy)
+                    val lowForMs = lowStreak.update(!reliable, event.timestamp)
+                    sensorStuckLow = lastsTooLong(lowForMs)
+                    if (debug) {
+                        debugAccuracy = event.accuracy
+                        debugSmoothed = smoothHeading(debugSmoothed, trueNorth(event)).also { debugHeading = wholeDegrees(it) }
+                    }
+                    if (!reliable) {
                         // 잠깐 낮아진 것이면 마지막 방향을 그대로 둠. 오래 낮으면 화살표를 숨김
-                        if (smoothed != null && keepLastHeading((event.timestamp - reliableAt) / 1_000_000)) return
+                        if (smoothed != null && keepLastHeading(lowForMs)) return
                         smoothed = null
                         heading = null
                         return
                     }
-                    reliableAt = event.timestamp
-                    SensorManager.getRotationMatrixFromVector(matrix, event.values)
-                    remapForDisplay(matrix, displayRotation, remapped)
-                    val magnetic = headingFromRotationMatrix(remapped) // 자북 기준. 눕혀 들든 세워 들든 앞쪽 방향
-                    smoothed = smoothHeading(smoothed, magnetic + currentDeclination)
+                    smoothed = smoothHeading(smoothed, trueNorth(event))
                     heading = smoothed
                 }
 
+                /** 이 값에서 폰이 향한 방위 (진북 기준) */
+                private fun trueNorth(event: SensorEvent): Double {
+                    SensorManager.getRotationMatrixFromVector(matrix, event.values)
+                    remapForDisplay(matrix, displayRotation, remapped)
+                    val magnetic = headingFromRotationMatrix(remapped) // 자북 기준. 눕혀 들든 세워 들든 앞쪽 방향
+                    return magnetic + currentDeclination
+                }
+
+                private fun onField(event: SensorEvent) {
+                    val strength = fieldStrength(event.values)
+                    fieldDisturbed = lastsTooLong(fieldStreak.update(fieldOutOfRange(strength), event.timestamp))
+                    if (debug) debugFieldUt = Math.round(strength)
+                }
+
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-            }.also { manager.registerListener(it, sensor, SensorManager.SENSOR_DELAY_UI) }
+            }.also {
+                manager.registerListener(it, sensor, SensorManager.SENSOR_DELAY_UI)
+                // 세기는 3초 넘게 이상한지만 보면 되므로 느리게 받음
+                if (fieldSensor != null) manager.registerListener(it, fieldSensor, SensorManager.SENSOR_DELAY_NORMAL)
+            }
         } else {
             null
         }
         onPauseOrDispose {
-            listener?.let { manager?.unregisterListener(it) }
+            listener?.let { manager?.unregisterListener(it) } // 두 센서 모두 끔
             heading = null
+            sensorStuckLow = false
+            fieldDisturbed = false
+            debugHeading = null
+            debugAccuracy = null
+            debugFieldUt = null
         }
     }
-    return CompassState(hasSensor, heading)
+    val debugValues = if (debug) CompassDebug(debugHeading, declination, debugAccuracy, debugFieldUt) else null
+    return CompassState(hasSensor, heading, sensorStuckLow, fieldDisturbed, debugValues)
 }
 
 /** 화면 회전(Surface.ROTATION_*)에 맞춰 회전 행렬의 좌표계를 바꿈 */
@@ -190,10 +378,11 @@ private fun remapForDisplay(matrix: FloatArray, rotation: Int, out: FloatArray) 
 
 /**
  * 동그라미 안의 화살표. degrees = 폰 위쪽에서 시계 방향 각도 (arrowDegrees). 방향을 모르면 null.
- * 새 각도로 바로 튀지 않고 짧은 쪽으로 부드럽게 돎. 방향을 모르면 동그라미는 그대로 두고 화살표만 흐리게 사라짐
+ * 새 각도로 바로 튀지 않고 짧은 쪽으로 부드럽게 돎. 방향을 모르면 동그라미는 그대로 두고 화살표만 흐리게 사라짐.
+ * dimmed = 방향을 믿기 어려움 (위치가 부정확함, 주변에 자석). 화살표를 흐리게 보여줌
  */
 @Composable
-internal fun CompassArrow(degrees: Float?, modifier: Modifier = Modifier) {
+internal fun CompassArrow(degrees: Float?, modifier: Modifier = Modifier, dimmed: Boolean = false) {
     val color = MaterialTheme.colorScheme.primary
     // 돈 각도를 360에 묶지 않고 쌓아 둠. 359도 → 1도면 2도만 더 돌게 (애니메이션이 거꾸로 한 바퀴 돌지 않게)
     val angle = remember { Animatable(degrees ?: 0f) }
@@ -211,7 +400,14 @@ internal fun CompassArrow(degrees: Float?, modifier: Modifier = Modifier) {
             showing = true
         }
     }
-    val alpha by animateFloatAsState(if (degrees != null) 1f else 0f, label = "compassAlpha")
+    val alpha by animateFloatAsState(
+        when {
+            degrees == null -> 0f
+            dimmed -> DIMMED_ARROW_ALPHA
+            else -> 1f
+        },
+        label = "compassAlpha",
+    )
     Canvas(modifier.size(56.dp).background(MaterialTheme.colorScheme.surface, CircleShape)) {
         rotate(angle.value) {
             val w = size.width
