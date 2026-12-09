@@ -14,7 +14,7 @@ import java.time.LocalDate
 //
 //   PlaceMission.kt    임무 목록과 오늘의 임무 고르기 (이 파일)
 //   MissionJudge.kt    모델이 붙인 이름표로 통과 여부를 정하는 규칙
-//   MissionLabeler.kt  사진에 이름표를 붙이는 모델 부르기 (ML Kit 기본 모델, 나중에 뽈뽈 전용 모델)
+//   MissionLabeler.kt  사진에 이름표를 붙이는 모델 부르기 (ML Kit 기본 모델과 뽈뽈 전용 모델)
 //   MissionUpload.kt   사진을 임무 결과와 함께 올리기
 //   QuestMission.kt    의뢰서에 붙는 임무의 상태와 문구 규칙 (MapUiState.mission)
 //   MissionViews.kt    판정 결과 창과 "임무 완료" 도장
@@ -31,6 +31,7 @@ internal const val MISSION_BONUS_POINT = 30
  *   labels    = 통과로 인정하는 기본 모델 이름표 (소문자). 하나라도 threshold 이상이면 통과.
  *               비어 있으면 기본 모델로는 판정하지 않음
  *   threshold = 통과로 볼 최소 확신도
+ * 뽈뽈 전용 모델로도 판정하는 임무와 그 분류는 MissionLabeler.kt의 CUSTOM_MISSION_CLASSES에 따로 적음 (임무 코드로 이음)
  */
 data class PlaceMission(
     val code: String,
@@ -47,10 +48,10 @@ data class PlaceMission(
  * 2026-12-09 휴대폰 시험에서 아무 사진에나 붙던 넓은 이름표(Food, Tableware, Poster, Building)는 넣지 않음:
  * 그때 Poster는 음식 사진 15장 중 9장에 붙었고, Building은 실내(스터디카페 휴게실)에도 붙었음.
  *
- * 이름표가 없는 임무는 "사진 주제"만 줌: 판정 없이 올리고 임무 보너스도 없음.
+ * 이름표도 없고 전용 모델의 분류도 이어지지 않은 임무는 "사진 주제"만 줌: 판정 없이 올리고 임무 보너스도 없음.
  *   - 영화관, 쇼핑센터, 행사: 쓸 만한 이름표가 없음
- *   - 도서관 "책 한 권 찍기": 기본 모델 목록에 책(Book, Bookcase)이 없음.
- *     뽈뽈 전용 모델의 "책" 분류가 이어지면(MissionLabeler.kt의 CUSTOM_MISSION_CLASSES) 판정 임무가 됨
+ * 도서관 "책 한 권 찍기"는 기본 모델 목록에 책(Book, Bookcase)이 없어서 이름표를 못 적었고,
+ * 뽈뽈 전용 모델의 book 분류로만 판정함 (MissionLabeler.kt의 CUSTOM_MISSION_CLASSES)
  */
 private val MISSIONS: Map<String, List<PlaceMission>> = mapOf(
     "CAFE" to listOf(
@@ -92,7 +93,7 @@ internal fun missionFor(category: String, placeId: Long, date: LocalDate): Place
  * 사진을 보고 판정하는 임무인지: 기본 모델 이름표가 있거나, 뽈뽈 전용 모델의 분류가 이어져 있음.
  * 아니면 "사진 주제"만 주는 임무라서 판정 없이 올리고, 임무 보상 칸도 보이지 않음
  */
-internal val PlaceMission.judged: Boolean get() = labels.isNotEmpty() || code in CUSTOM_MISSION_CLASSES
+internal val PlaceMission.judged: Boolean get() = labels.isNotEmpty() || usesCustomModel
 
 /** 목적격 조사. 마지막 글자에 받침이 있으면 "을", 없으면 "를". 한글이 아니면 "를" */
 internal fun objectParticle(word: String): String {

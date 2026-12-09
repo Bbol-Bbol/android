@@ -14,8 +14,9 @@ import java.time.LocalDateTime
 /** 의뢰서에 붙는 임무의 규칙 (QuestMission.kt): 응답 읽기, 보상 칸의 임무 칸, 판정 결과 창, 올린 뒤 도장 */
 class QuestMissionTest {
     private val drink = missionsByCategory.getValue("CAFE").first { it.code == "CAFE_DRINK" }
-    private val book = missionsByCategory.getValue("LIBRARY").single() // 판정 없는 임무
+    private val book = missionsByCategory.getValue("LIBRARY").single() // 뽈뽈 전용 모델로만 판정하는 임무
     private val poster = missionsByCategory.getValue("MOVIE").single() // 판정 없는 임무
+    private val pick = missionsByCategory.getValue("SHOPPING").single() // 판정 없는 임무
 
     private val checkedInAt: LocalDateTime = LocalDateTime.of(2026, 12, 9, 14, 5)
     private val deadline: LocalDateTime = checkedInAt.plusHours(1)
@@ -90,12 +91,26 @@ class QuestMissionTest {
 
     @Test
     fun missionsWithoutJudgingHaveNoCell() {
-        listOf(book, poster, DEFAULT_MISSION, null).forEach { mission ->
+        listOf(poster, pick, DEFAULT_MISSION, null).forEach { mission ->
             assertNull(missionReward(ui(mission), done = null, photo = null, completedToday = false, now = inTime))
             assertNull(missionReward(ui(mission, deadline), done = checkIn(), photo = null, completedToday = true, now = inTime))
             assertNull(missionReward(ui(mission), done = checkIn(), photo = photo(0), completedToday = true, now = inTime))
         }
         assertEquals(0, (null as MissionReward?).openPoint())
+    }
+
+    @Test
+    fun theLibraryBookMissionHasTheCellAndTheDialogOfAJudgedMission() {
+        // 도서관의 책: 뽈뽈 전용 모델로 판정하는 임무라서 임무 칸과 판정 결과 창이 있음
+        assertEquals(MissionReward.Open(MISSION_BONUS_POINT), missionReward(ui(book), done = null, photo = null, completedToday = false, now = inTime))
+        assertEquals(MissionReward.Open(30), missionReward(ui(book, deadline), checkIn(), null, completedToday = true, now = inTime))
+        assertEquals(MissionReward.Earned(30), missionReward(ui(book), checkIn(), photo(30), completedToday = true, now = inTime))
+        // 받침이 있는 말은 "을"
+        assertEquals("뽈뽈이 책을 찾았어요!", missionDialogText(MissionResult(book, MissionVerdict.PASSED), MissionReward.Open(30)).title)
+        val failed = missionDialogText(MissionResult(book, MissionVerdict.FAILED), MissionReward.Open(30))
+        assertEquals("뽈뽈이 책을 못 찾았어요", failed.title)
+        assertEquals("책을 크게 담아서 다시 한번 찍어 주실래요? 그냥 올리면 임무 보너스는 받지 못해요.", failed.body)
+        assertEquals(MissionReport("LIBRARY_BOOK", passed = true), MissionResult(book, MissionVerdict.PASSED).report())
     }
 
     @Test

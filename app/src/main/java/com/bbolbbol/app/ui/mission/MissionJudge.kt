@@ -19,7 +19,10 @@ enum class MissionVerdict { PASSED, FAILED, UNKNOWN }
 /** 기본 모델 이름표를 통과로 볼 최소 확신도 */
 internal const val DEFAULT_LABEL_CONFIDENCE = 0.6f
 
-/** 뽈뽈 전용 모델의 분류를 통과로 볼 최소 확신도. 분류가 몇 개뿐이라 아무 사진에나 높게 나오기 쉬워서 더 높게 잡음 */
+/**
+ * 뽈뽈 전용 모델의 분류를 통과로 볼 최소 확신도. 분류가 몇 개뿐이라 아무 사진에나 높게 나오기 쉬워서 더 높게 잡음.
+ * 2026-12-10에 학습한 모델은 검증 사진 29장 중 20장을 0.8 이상으로 맞혔고, 0.8 이상으로 틀린 것은 1장(디저트를 book으로 봄)
+ */
 internal const val CUSTOM_LABEL_CONFIDENCE = 0.8f
 
 /** 화면을 찍은 사진에 붙는 기본 모델 이름표 (소문자). 이 확신도 이상이면 임무를 통과시키지 않음 */
@@ -30,7 +33,7 @@ private const val SCREEN_LABEL_CONFIDENCE = 0.6f
  * 사진의 이름표로 임무를 판정함.
  *   labels        = 기본 모델이 붙인 이름표. 이름은 대소문자를 가리지 않고 견줌
  *   mission       = 오늘의 임무
- *   customLabels  = 뽈뽈 전용 모델이 붙인 분류. 모델이 없거나 실패했으면 null
+ *   customLabels  = 뽈뽈 전용 모델이 붙인 분류. 이 임무에 부르지 않았거나 실패했으면(모델을 못 불러옴) null
  *   customClasses = 이 임무로 인정하는 전용 모델 분류 (MissionLabeler.kt의 CUSTOM_MISSION_CLASSES)
  *
  * 규칙

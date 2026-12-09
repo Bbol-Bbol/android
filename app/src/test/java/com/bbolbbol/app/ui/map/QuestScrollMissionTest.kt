@@ -100,6 +100,12 @@ class QuestScrollMissionTest {
         assertEquals(RewardCell("사진 임무", "보너스 없음"), rewardCells(revisit, checkIn(firstVisit = false), MissionReward.Missed)[1])
         assertEquals(RewardCell("사진 임무", "+30점"), rewardCells(revisit, checkIn(firstVisit = false), MissionReward.Earned(30))[1])
         assertEquals(2, rewardCells(first, checkIn(), MissionReward.Open(30)).size)
+        // 도서관의 책도 판정하는 임무(뽈뽈 전용 모델)라서 사진 칸이 사진 임무 칸이 됨
+        val library = missionReward(MissionUi(current = missionFor("LIBRARY", 7, day)), done = null, photo = null, completedToday = false, now = now)
+        assertEquals(
+            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진 임무", "+${PHOTO_BONUS_POINT + MISSION_BONUS_POINT}점")),
+            rewardCells(detail("LIBRARY"), null, library),
+        )
     }
 
     @Test
