@@ -4,7 +4,9 @@ import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.data.PointHistoryItem
 import com.bbolbbol.app.ui.mission.DEFAULT_MISSION
+import com.bbolbbol.app.ui.mission.EarlierBonus
 import com.bbolbbol.app.ui.mission.MISSION_BONUS_POINT
 import com.bbolbbol.app.ui.mission.MissionReport
 import com.bbolbbol.app.ui.mission.MissionResult
@@ -12,6 +14,7 @@ import com.bbolbbol.app.ui.mission.MissionReward
 import com.bbolbbol.app.ui.mission.MissionUi
 import com.bbolbbol.app.ui.mission.MissionVerdict
 import com.bbolbbol.app.ui.mission.PhotoUpload
+import com.bbolbbol.app.ui.mission.earlierBonus
 import com.bbolbbol.app.ui.mission.missionFor
 import com.bbolbbol.app.ui.mission.missionReward
 import com.bbolbbol.app.ui.mission.missionStamped
@@ -267,6 +270,41 @@ class QuestScrollMissionTest {
         val closed = uploading.afterUpload(41, Result.failure(ApiException("COMPLETION4091", "이미 사진을 올렸습니다.")))
         assertNull(closed.photoFor)
         assertEquals("이 인증에는 이미 사진을 올렸어요.", closed.photoError)
+    }
+
+    @Test
+    fun reopeningAPlaceWhosePhotoIsUploadedKeepsTheMissionStampFromThePointHistory() {
+        // 오늘 인증하고 임무 사진까지 올린 장소를 닫았다 다시 엶: 활동 일지에는 임무 결과가 없어서 포인트 내역으로 찾음
+        val histories = listOf(
+            PointHistoryItem(historyId = 3, type = "MISSION_BONUS", point = 30, completionId = 41, placeId = 7, placeName = "카공족", category = "STUDY_CAFE", createdAt = "2026-12-10T01:21:24"),
+            PointHistoryItem(historyId = 2, type = "PHOTO_BONUS", point = 50, completionId = 41, placeId = 7, placeName = "카공족", category = "STUDY_CAFE", createdAt = "2026-12-10T01:21:24"),
+            PointHistoryItem(historyId = 1, type = "PHOTO_BONUS", point = 50, completionId = 40, placeId = 8, placeName = "이공커피", category = "CAFE", createdAt = "2026-12-10T00:33:25"),
+        )
+        val earlier = earlierBonus(histories, 41)
+        assertEquals(EarlierBonus(photo = 50, mission = 30), earlier)
+        assertEquals(EarlierBonus(photo = 50, mission = 0), earlierBonus(histories, 40)) // 임무는 못 하고 사진 보너스만
+        assertEquals(EarlierBonus(photo = 0, mission = 0), earlierBonus(histories, 99))
+
+        val reopened = MissionUi(current = cafeMission, earlier = earlier)
+        // 도장과 "사진 임무 +80점"이 그대로 보임
+        assertTrue(missionStamped(null, null, earlier))
+        val reward = missionReward(reopened, null, null, completedToday = true, now = now, photoAlready = true)
+        assertEquals(MissionReward.Earned(30), reward)
+        assertEquals(
+            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진 임무", "+80점")),
+            rewardCells(detail("CAFE", completed = true), null, reward, photoEarned = earlier.photo),
+        )
+        // 임무 보너스가 없었으면 도장도 임무 칸도 없음 (받은 사진 보너스만)
+        val photoOnly = MissionUi(current = cafeMission, earlier = earlierBonus(histories, 40))
+        assertFalse(missionStamped(null, null, photoOnly.earlier))
+        assertNull(missionReward(photoOnly, null, null, completedToday = true, now = now, photoAlready = true))
+        assertEquals(
+            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점")),
+            rewardCells(detail("CAFE", completed = true), null, null, photoEarned = 50),
+        )
+        // 포인트 내역을 아직 못 받았으면(earlier == null) 전처럼 도장 없음
+        assertFalse(missionStamped(null, null, null))
+        assertNull(missionReward(MissionUi(current = cafeMission), null, null, completedToday = true, now = now, photoAlready = true))
     }
 
     @Test

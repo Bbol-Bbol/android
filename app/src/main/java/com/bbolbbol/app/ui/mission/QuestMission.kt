@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.mission
 
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.PhotoUploadResponse
+import com.bbolbbol.app.data.PointHistoryItem
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -40,7 +41,14 @@ data class MissionUi(
     val judging: Boolean = false,
     val result: MissionResult? = null,
     val reported: MissionReport? = null,
+    val earlier: EarlierBonus? = null,
 )
+
+/**
+ * 오늘 인증해 둔 장소를 다시 열었는데 사진이 이미 올라가 있을 때, 그 인증으로 받은 보너스 (포인트 내역에서 찾음, MapViewModel.findPhotoTarget).
+ * 활동 일지에는 임무 결과가 없어서, 다시 열어도 "임무 완료" 도장과 보상 칸 점수를 그대로 보이려고 씀
+ */
+data class EarlierBonus(val photo: Int, val mission: Int)
 
 // ---------------- 날짜와 시각 (한국 시간) ----------------
 
@@ -99,7 +107,9 @@ internal fun missionReward(
     now: LocalDateTime,
     photoAlready: Boolean = false,
 ): MissionReward? {
-    if (mission.current?.judged != true || photoAlready) return null
+    if (mission.current?.judged != true) return null
+    // 사진이 이미 올라가 있음: 다시 연 장소면 포인트 내역에서 찾은 임무 보너스를 보임. 모르거나(응답이 끊겨 4091) 0점이면 칸을 숨김
+    if (photoAlready) return mission.earlier?.mission?.takeIf { it > 0 }?.let { MissionReward.Earned(it) }
     if (photo != null) {
         val earned = photo.missionBonusPoint ?: return null
         return when {
@@ -197,11 +207,11 @@ internal fun MissionResult.report(): MissionReport? = when (verdict) {
 // ---------------- 올린 뒤 ----------------
 
 /**
- * "임무 완료" 도장을 찍을지: 이 시트에서 임무를 통과한 사진을 올렸고, 서버가 임무를 앎.
+ * "임무 완료" 도장을 찍을지: 이 시트에서 임무를 통과한 사진을 올렸고 서버가 임무를 앎, 또는 다시 연 장소에서 그 인증의 임무 보너스 기록이 있음(earlier).
  * 시간이 지나 보너스를 못 받았어도 임무는 해낸 것이라 도장은 찍음 (보너스가 없다는 것은 글로 알림: photoDoneText)
  */
-internal fun missionStamped(photo: PhotoUploadResponse?, reported: MissionReport?): Boolean =
-    photo?.missionBonusPoint != null && reported?.passed == true
+internal fun missionStamped(photo: PhotoUploadResponse?, reported: MissionReport?, earlier: EarlierBonus? = null): Boolean =
+    (photo?.missionBonusPoint != null && reported?.passed == true) || (earlier?.mission ?: 0) > 0
 
 /**
  * 사진을 올린 뒤 [사진 올리기] 자리에 보이는 글.
@@ -220,4 +230,16 @@ internal fun photoDoneText(photo: PhotoUploadResponse, reported: MissionReport?)
     val uploaded = if (bonuses.isEmpty()) "사진을 올렸어요." else "${bonuses.joinToString("과 ")}을 받아서 모두 ${photo.totalPoint}점이 됐어요."
     val late = missionStamped(photo, reported) && missionPoint == 0
     return if (late) "$uploaded 임무 완료! (시간이 지나 보너스 없음)" else uploaded
+}
+
+/**
+ * 포인트 내역에서 한 인증(completionId)으로 받은 사진 보너스(PHOTO_BONUS)와 임무 보너스(MISSION_BONUS)를 찾음.
+ * 사진을 올린 기록이 내역에 없으면(아직 안 보임) 0점으로 봄
+ */
+internal fun earlierBonus(histories: List<PointHistoryItem>, completionId: Long): EarlierBonus {
+    val mine = histories.filter { it.completionId == completionId }
+    return EarlierBonus(
+        photo = mine.filter { it.type == "PHOTO_BONUS" }.sumOf { it.point },
+        mission = mine.filter { it.type == "MISSION_BONUS" }.sumOf { it.point },
+    )
 }

@@ -150,6 +150,7 @@ import com.bbolbbol.app.ui.mission.report
 import com.bbolbbol.app.ui.mission.seoulNow
 import com.bbolbbol.app.ui.mission.seoulToday
 import com.bbolbbol.app.ui.mission.uploadPhotoWithMission
+import com.bbolbbol.app.ui.mission.earlierBonus
 import com.bbolbbol.app.ui.share.ShareCardData
 import com.bbolbbol.app.ui.share.ShareCardDialog
 import com.bbolbbol.app.ui.share.loadCardPhoto
@@ -405,9 +406,23 @@ class MapViewModel : ViewModel() {
         QuestStore.remove(detail.placeId) // 다른 기기에서 완료했을 수도 있음. 오늘 인증한 곳은 진행 중에서 뺌
         val today = LocalDate.now(ZoneId.of("Asia/Seoul")).toString() // 서버의 "오늘"은 한국 시간 기준
         apiCall { Network.api.myCompletions(from = today, to = today) }.onSuccess { log ->
-            val target = log.completions.firstOrNull { it.placeId == detail.placeId && it.photoUrl == null }
+            val todays = log.completions.firstOrNull { it.placeId == detail.placeId }
+            val target = todays?.takeIf { it.photoUrl == null }
+            // 사진이 이미 올라가 있으면 올린 것으로 봄 (목표 줄 체크, [사진 올리기] 없음)
+            val uploaded = todays != null && todays.photoUrl != null
             _ui.update {
-                it.copy(photoFor = target?.completionId, mission = it.mission.copy(deadline = missionDeadlineAfter(target?.completedAt)))
+                it.copy(
+                    photoFor = target?.completionId, photoAlready = uploaded,
+                    mission = it.mission.copy(deadline = missionDeadlineAfter(target?.completedAt)),
+                )
+            }
+            // 그 인증으로 받은 사진·임무 보너스를 포인트 내역에서 찾음 → 다시 열어도 "임무 완료" 도장과 보상 칸 점수가 그대로 보임.
+            // 못 받으면 도장 없이 둠 (보상 칸은 지금처럼)
+            if (todays != null && uploaded) {
+                apiCall { Network.api.pointHistories(size = 50) }.onSuccess { page ->
+                    val earlier = earlierBonus(page.histories, todays.completionId)
+                    _ui.update { if (it.detail?.placeId == detail.placeId) it.copy(mission = it.mission.copy(earlier = earlier)) else it }
+                }
             }
         }
     }

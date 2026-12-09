@@ -226,10 +226,15 @@ internal data class RewardCell(val label: String, val point: String)
  *   mission = 임무 보너스 상태 (ui/mission/QuestMission.kt의 missionReward).
  *             null이면(판정 없는 임무, 임무를 모르는 옛 서버) 지금까지처럼 "사진" 칸. 재방문도 임무 보너스는 받을 수 있음
  */
-internal fun rewardCells(detail: PlaceDetail, done: CompletionResponse?, mission: MissionReward? = null): List<RewardCell> {
+internal fun rewardCells(
+    detail: PlaceDetail,
+    done: CompletionResponse?,
+    mission: MissionReward? = null,
+    photoEarned: Int? = null, // 다시 연 장소에서 그 인증으로 이미 받은 사진 보너스 (포인트 내역, EarlierBonus.photo)
+): List<RewardCell> {
     val firstVisit = done?.isFirstVisit ?: !detail.visitedBefore
     val visitPoint = done?.earnedPoint ?: detail.expectedPoint
-    val photoBonus = done?.photoBonusPoint ?: if (detail.photoBonusAvailable) PHOTO_BONUS_POINT else 0
+    val photoBonus = done?.photoBonusPoint ?: photoEarned ?: if (detail.photoBonusAvailable) PHOTO_BONUS_POINT else 0
     return listOf(
         RewardCell(if (firstVisit) "첫 방문" else "재방문", "${visitPoint}점"),
         if (mission == null) RewardCell("사진", if (photoBonus > 0) "+${photoBonus}점" else "보너스 없음")
@@ -459,7 +464,7 @@ private fun QuestPaperContent(
 
                         // ---- 보상 칸 두 개 (판정하는 임무가 있으면 둘째 칸이 "사진 임무") ----
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rewardCells(detail, done, missionBonus).forEach { RewardBox(it, Modifier.weight(1f)) }
+                            rewardCells(detail, done, missionBonus, photoEarned = ui.mission.earlier?.photo).forEach { RewardBox(it, Modifier.weight(1f)) }
                         }
                         if (detail.completedCount > 0) {
                             Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -629,7 +634,7 @@ private fun QuestPaperContent(
                 )
             }
             // "임무 완료" 도장 (ui/mission/MissionViews.kt): 이 시트에서 임무를 해낸 사진을 올렸으면 CLEAR 도장 맞은편(왼쪽 위)에 찍음
-            if (missionStamped(ui.photo, ui.mission.reported)) {
+            if (missionStamped(ui.photo, ui.mission.reported, ui.mission.earlier)) {
                 MissionStamp(Modifier.align(Alignment.TopStart).padding(top = 80.dp, start = 36.dp))
             }
         }
