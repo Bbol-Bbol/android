@@ -112,6 +112,8 @@ fun AppNavHost() {
 
     /** 아래 탭 이동. 탭마다 보던 상태를 저장해 두었다가 돌아오면 되살림 */
     fun openTab(route: Route) {
+        // 이미 그 탭 화면을 보고 있으면 아무것도 하지 않음.
+        if (nav.currentDestination?.hasRoute(route::class) == true) return
         nav.navigate(route) {
             popUpTo(Route.Home) { saveState = true }
             launchSingleTop = true
