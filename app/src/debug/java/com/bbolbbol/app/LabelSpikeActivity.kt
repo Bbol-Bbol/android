@@ -41,6 +41,7 @@ import com.bbolbbol.app.ui.mission.MissionLabel
 import com.bbolbbol.app.ui.mission.MissionVerdict
 import com.bbolbbol.app.ui.mission.PlaceMission
 import com.bbolbbol.app.ui.mission.judge
+import com.bbolbbol.app.ui.mission.judgeBoth
 import com.bbolbbol.app.ui.mission.judged
 import com.bbolbbol.app.ui.mission.missionsByCategory
 import com.bbolbbol.app.ui.mission.usesCustomModel
@@ -61,7 +62,7 @@ import java.io.File
  * 사진을 찍거나 여러 장 고르면 사진마다
  *   - 기본 모델(ML Kit 번들)의 이름표 상위 몇 개와 뽈뽈 전용 모델의 분류별 확신도를 한 줄씩 나란히 보이고
  *   - 판정하는 임무마다 기본 모델만 본 판정, 전용 모델만 본 판정, 둘을 합친 판정(앱이 쓰는 것)을 보임
- * 앱이 쓰는 모델(DefaultLabelModel, CustomLabelModel)과 판정 규칙(judge)을 그대로 부름.
+ * 앱이 쓰는 모델(DefaultLabelModel, CustomLabelModel)과 판정 규칙(judge, judgeBoth)을 그대로 부름. 모델이 실패하면 앱처럼 "판정 못 함".
  * 다만 사진은 원본 크기로 읽음 (앱은 올리려고 줄인 비트맵을 씀). 결과는 logcat(LabelSpike)에도 남김
  */
 class LabelSpikeActivity : ComponentActivity() {
@@ -110,7 +111,7 @@ private class SpikeResult(val title: String, val default: ModelRun, val custom: 
             mission,
             byDefault = judge(default.labels.orEmpty(), mission, customLabels = null),
             byCustom = if (mission.usesCustomModel) judge(emptyList(), mission, custom.labels) else null,
-            verdict = judge(default.labels.orEmpty(), mission, custom.labels),
+            verdict = judgeBoth(default.labels, mission, mission.usesCustomModel) { custom.labels },
         )
     }
 

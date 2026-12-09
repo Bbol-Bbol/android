@@ -1,6 +1,7 @@
 package com.bbolbbol.app.ui.mission
 
 import android.graphics.Bitmap
+import android.util.Log
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.LocalModel
 import com.google.mlkit.vision.common.InputImage
@@ -24,11 +25,15 @@ import kotlin.coroutines.resumeWithException
 //               학습 사진은 Openverse에서 받은 CC 라이선스 사진 (사진별 출처는 학습 폴더의 credits.csv)
 //               다시 학습하면 assets/ml/의 두 파일을 바꾸고, 분류 이름이 달라졌으면 아래 CUSTOM_MISSION_CLASSES도 고침
 //
-// 두 모델은 같이 돌리고 하나라도 통과면 통과. 전용 모델을 못 불러오면(파일 없음, 읽기 실패) 기본 모델만으로 판정함
+// 두 모델은 같이 돌리고 하나라도 통과면 통과 (judgeWith). 카메라를 여는 순간에 모델을 미리 불러 둠 (MissionLabeler.warmUp).
+// 전용 모델을 못 불러오면(파일 없음, 읽기 실패) 그 사진은 판정 못 함이 되고, 그 뒤로는 기본 모델만으로 판정함 (customModelBroken)
 // ======================================================================
 
-/** 판정을 이 시간 안에 못 끝내면 "판정 못 함"으로 봄 */
+/** 모델 하나가 이 시간 안에 못 끝내면 그 모델의 결과는 없는 것으로 봄 (시간은 모델마다 따로 잼. judgeWith) */
 internal const val JUDGE_TIMEOUT_MS = 5_000L
+
+/** 모델 실패를 logcat에 남길 때의 태그 */
+private const val LOG_TAG = "MissionLabeler"
 
 /** 기본 모델에서 받을 이름표의 최소 확신도. 통과 기준(MissionJudge.kt)보다 낮게 받아서, 통과는 못 해도 "무엇인가는 봤다"를 구분함 */
 private const val LABEL_MIN_CONFIDENCE = 0.3f
@@ -56,26 +61,59 @@ internal val CUSTOM_MISSION_CLASSES: Map<String, Set<String>> = mapOf(
     "PARK_SKY_TREE" to setOf("skytree"),
 )
 
-/** 이 임무를 전용 모델로도 판정하는지: 위 표에 이어진 분류가 있음. 없는 임무에는 전용 모델을 부르지 않음 */
-internal val PlaceMission.usesCustomModel: Boolean get() = code in CUSTOM_MISSION_CLASSES
+/**
+ * 이 기기에서 전용 모델을 못 쓰는지. 판정하다가 기본 모델은 사진을 읽었는데 전용 모델만 실패하면(파일을 못 읽음, 라이브러리 오류)
+ * true가 되고, 앱을 다시 켤 때까지 그대로임. 시간 안에 못 끝낸 것은 고장으로 보지 않음.
+ * true면 전용 모델을 부르지 않고(usesCustomModel), 전용 모델로만 판정하던 임무(도서관의 책)는 판정 없는 임무로 돌아감 (PlaceMission.judged)
+ * → 받을 수 없는 임무 보너스를 의뢰서의 보상 칸에 보이지 않음. 보상 칸과 [사진 올리기]는 그릴 때마다 judged를 다시 봄
+ */
+@Volatile
+internal var customModelBroken = false
+
+/** 이 임무를 전용 모델로도 판정하는지: 위 표에 이어진 분류가 있고, 이 기기에서 전용 모델을 쓸 수 있음. 아니면 전용 모델을 부르지 않음 */
+internal val PlaceMission.usesCustomModel: Boolean get() = !customModelBroken && code in CUSTOM_MISSION_CLASSES
 
 /** 사진 한 장에 이름표를 붙이는 모델 하나. 실패하면 예외를 던짐 */
 internal fun interface LabelModel {
     suspend fun label(image: InputImage): List<MissionLabel>
+
+    /** 모델을 미리 불러 둠 (MissionLabeler.warmUp). 미리 할 일이 없는 모델은 그대로 둠 */
+    fun warmUp() {}
 }
 
 /**
  * 찍은 사진으로 임무를 판정함.
  *   defaultModel = 기본 모델, customModel = 뽈뽈 전용 모델(null이면 기본 모델만 씀)
+ *   log = 모델이 실패했을 때 남길 글을 받음. 예외의 종류와 글만 남기고 사진은 남기지 않음
  */
 internal class MissionLabeler(
     private val defaultModel: LabelModel = DefaultLabelModel,
     private val customModel: LabelModel? = CustomLabelModel,
+    private val log: (String) -> Unit = { Log.w(LOG_TAG, it) },
 ) {
+    /**
+     * 이 임무를 판정할 모델을 미리 불러 둠. 카메라를 여는 순간에 부름 (MapViewModel.warmUpMission):
+     * 사진을 찍는 동안 모델을 다 읽어서, 첫 판정이 모델(전용 모델은 8.5MB)을 읽느라 제한 시간에 걸리지 않게 함.
+     * 판정 없는 임무면 아무 일도 안 함. 실패하면 기록만 함 (판정할 때 같은 실패가 다시 나고, 거기서 판정 못 함으로 처리함)
+     */
+    fun warmUp(mission: PlaceMission?) {
+        if (mission?.judged != true) return
+        warmUp(defaultModel, custom = false)
+        if (mission.usesCustomModel) customModel?.let { warmUp(it, custom = true) }
+    }
+
+    private fun warmUp(model: LabelModel, custom: Boolean) = try {
+        model.warmUp()
+    } catch (e: Exception) {
+        log(failureText(custom, e))
+    } catch (e: LinkageError) {
+        log(failureText(custom, e))
+    }
+
     /**
      * bitmap = 올리려고 줄여 둔 비트맵을 그대로 씀 (원본 해상도로 다시 읽으면 메모리를 많이 씀). 못 읽었으면 null → 판정 못 함
      * rotation = 사진을 바로 세우려면 돌려야 하는 각도 (0, 90, 180, 270)
-     * 전용 모델은 이 임무에 이어진 분류가 있을 때만 부름
+     * 전용 모델은 이 임무에 이어진 분류가 있을 때만 부름. 전용 모델만 실패하면 이 기기에서는 못 쓰는 것으로 적어 둠 (customModelBroken)
      */
     suspend fun judge(bitmap: Bitmap?, rotation: Int, mission: PlaceMission): MissionVerdict {
         if (bitmap == null) return MissionVerdict.UNKNOWN
@@ -84,45 +122,79 @@ internal class MissionLabeler(
             mission,
             default = { defaultModel.label(image) },
             custom = customModel?.takeIf { mission.usesCustomModel }?.let { model -> { model.label(image) } },
+            onError = { custom, error -> log(failureText(custom, error)) },
+            onCustomBroken = { customModelBroken = true },
         )
     }
 }
 
+/** 모델이 실패했을 때 남기는 글: 어느 모델인지, 예외의 종류와 글 */
+private fun failureText(custom: Boolean, error: Throwable): String =
+    "${if (custom) "전용" else "기본"} 모델 실패: ${error.javaClass.simpleName}: ${error.message}"
+
 /**
- * 모델을 불러 임무를 판정함. 모델과 떼어 놓아서 단위 테스트로 확인함 (MissionJudgeTest).
- *   default, custom = 사진에 이름표를 붙이는 일. 실패하면 예외를 던짐
- * 기본 모델이 실패하면 이름표가 없는 것으로, 전용 모델이 실패하면 전용 모델이 없는 것으로 봄.
- * timeoutMs 안에 끝나지 않으면 판정 못 함 (두 모델은 같이 돌림)
+ * 모델을 돌려 임무를 판정함. 모델과 떼어 놓아서 단위 테스트로 확인함 (MissionJudgeTest). 결과를 합치는 규칙은 MissionJudge.kt의 judgeBoth
+ *   default, custom = 사진에 이름표를 붙이는 일. 실패하면 예외를 던짐. custom은 임무가 전용 모델의 분류에 이어져 있을 때만 돌림
+ *   onError         = 모델이 실패할 때마다 부름 (기록용). 첫 인자 = 전용 모델인지
+ *   onCustomBroken  = 기본 모델은 사진을 읽었는데 전용 모델이 실패했을 때 부름. 시간 안에 못 끝낸 것은 실패가 아님
+ *
+ * 두 모델을 같이 시작하고, 시간은 모델마다 따로 잼 (저마다 timeoutMs)
+ *   - 기본 모델이 시간 안에 못 끝내거나 실패하면 판정 못 함 (전용 모델만으로는 판정하지 않음)
+ *   - 기본 모델만으로 결과가 정해지면(통과, 화면을 찍은 사진) 전용 모델을 기다리지 않고 그만두게 함
+ *   - 전용 모델이 시간 안에 못 끝내거나 실패하면 판정 못 함 (불통과로 못 박지 않음)
+ * 19-B 계획의 "5초 안에 결과가 없으면 판정 못 함"(두 모델을 한 제한 시간으로 묶음)과 달라짐:
+ * 전용 모델이 늦거나 실패해도 기본 모델이 통과시킨 사진은 바로 통과임
  */
 internal suspend fun judgeWith(
     mission: PlaceMission,
     default: suspend () -> List<MissionLabel>,
     custom: (suspend () -> List<MissionLabel>)? = null,
     timeoutMs: Long = JUDGE_TIMEOUT_MS,
-): MissionVerdict = withTimeoutOrNull(timeoutMs) {
-    coroutineScope {
-        val customLabels = custom?.let { async { labelsOrNull(it) } }
-        judge(labelsOrNull(default).orEmpty(), mission, customLabels?.await())
+    onError: (custom: Boolean, error: Throwable) -> Unit = { _, _ -> },
+    onCustomBroken: () -> Unit = {},
+): MissionVerdict = coroutineScope {
+    val customRun = custom?.takeIf { mission.code in CUSTOM_MISSION_CLASSES }
+        ?.let { model -> async { attempt(timeoutMs, model) { onError(true, it) } } }
+    val labels = attempt(timeoutMs, default) { onError(false, it) }?.getOrNull()
+    val verdict = judgeBoth(labels, mission, usesCustom = customRun != null) {
+        val run = customRun?.await() // 시간 안에 못 끝냈으면 null
+        if (run?.isFailure == true) onCustomBroken()
+        run?.getOrNull()
     }
-} ?: MissionVerdict.UNKNOWN
+    // 기본 모델만으로 결과가 정해졌으면 전용 모델을 그만두게 함. 안 그러면 이 함수가 전용 모델이 끝날 때까지(길면 timeoutMs) 돌아가지 않음
+    customRun?.cancel()
+    verdict
+}
 
 /**
- * 모델이 실패하면 null. 취소(시간 초과, 시트를 닫음)는 그대로 위로 올림.
+ * 모델 하나를 timeoutMs 안에 돌림. 이름표를 받았으면 성공, 모델이 실패했으면 실패(예외), 시간 안에 못 끝냈으면 null.
+ * 취소(시트를 닫음, 결과가 필요 없어짐)는 그대로 위로 올림.
  * LinkageError = 모델의 네이티브 라이브러리나 클래스를 못 불러옴 (UnsatisfiedLinkError, NoClassDefFoundError 등).
  * Exception이 아니라서 따로 잡음. 안 잡으면 판정을 부른 쪽(viewModelScope)에서 앱이 죽음. 그 밖의 Error(메모리 부족 등)는 그대로 둠.
  * 모델의 클라이언트를 처음 만드는 일, 전용 모델 파일을 읽는 일, 사진을 InputImage로 바꾸는 일도 model() 안에서 일어나서 같은 길로 옴
  */
-private suspend fun labelsOrNull(model: suspend () -> List<MissionLabel>): List<MissionLabel>? = try {
-    model()
-} catch (e: CancellationException) {
-    throw e
-} catch (e: Exception) {
-    null
-} catch (e: LinkageError) {
-    null
+private suspend fun attempt(
+    timeoutMs: Long,
+    model: suspend () -> List<MissionLabel>,
+    onError: (Throwable) -> Unit,
+): Result<List<MissionLabel>>? = withTimeoutOrNull(timeoutMs) {
+    try {
+        Result.success(model())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e)
+        Result.failure(e)
+    } catch (e: LinkageError) {
+        onError(e)
+        Result.failure(e)
+    }
 }
 
-/** ML Kit 기본 모델. 클라이언트는 처음 판정할 때(label 안에서) 한 번 만들어 앱이 떠 있는 동안 다시 씀. 디버그 빌드의 시험 화면(LabelSpikeActivity)도 두 모델을 직접 부름 */
+/**
+ * ML Kit 기본 모델. 클라이언트는 처음 쓸 때(warmUp이나 첫 판정) 한 번 만들어 앱이 떠 있는 동안 다시 씀.
+ * 디버그 빌드의 시험 화면(LabelSpikeActivity)도 두 모델을 직접 부름
+ */
 internal object DefaultLabelModel : LabelModel {
     private val client by lazy {
         ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(LABEL_MIN_CONFIDENCE).build())
@@ -130,12 +202,14 @@ internal object DefaultLabelModel : LabelModel {
 
     override suspend fun label(image: InputImage): List<MissionLabel> =
         client.process(image).await().map { MissionLabel(it.text, it.confidence) }
+
+    override fun warmUp() = client.let { }
 }
 
 /**
  * 뽈뽈 전용 모델. ML Kit의 맞춤 모델 인식으로 assets의 모델 파일을 부름. 이름표의 text가 분류 이름("drink")임.
- * 클라이언트는 기본 모델처럼 처음 판정할 때 한 번 만들고, 모델 파일은 그 첫 판정(process) 때 읽음.
- * 파일이 없거나 읽지 못하면 process가 실패해서 예외가 나고, 부른 쪽(labelsOrNull)이 전용 모델이 없는 것으로 봄
+ * 클라이언트는 기본 모델처럼 한 번만 만듦 (warmUp이나 첫 판정 때). ML Kit은 클라이언트를 만들 때 자기 작업 스레드에서 모델 파일을 읽기 시작함.
+ * 파일이 없거나 읽지 못하면 판정(process)이 실패해서 예외가 나고, 부른 쪽(judgeWith)이 전용 모델의 결과가 없는 것으로 봄
  */
 internal object CustomLabelModel : LabelModel {
     private val client by lazy {
@@ -145,6 +219,8 @@ internal object CustomLabelModel : LabelModel {
 
     override suspend fun label(image: InputImage): List<MissionLabel> =
         client.process(image).await().map { MissionLabel(it.text.trim(), it.confidence) }
+
+    override fun warmUp() = client.let { }
 }
 
 /** ML Kit의 Task를 기다림. 실패하면 그 예외를 던지고, Task가 취소되면 기다리던 쪽도 바로 취소함 (제한 시간까지 기다리지 않음) */

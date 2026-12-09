@@ -91,7 +91,8 @@ internal fun missionFor(category: String, placeId: Long, date: LocalDate): Place
 
 /**
  * 사진을 보고 판정하는 임무인지: 기본 모델 이름표가 있거나, 뽈뽈 전용 모델의 분류가 이어져 있음.
- * 아니면 "사진 주제"만 주는 임무라서 판정 없이 올리고, 임무 보상 칸도 보이지 않음
+ * 아니면 "사진 주제"만 주는 임무라서 판정 없이 올리고, 임무 보상 칸도 보이지 않음.
+ * 이 기기에서 전용 모델을 못 쓰면(MissionLabeler.kt의 customModelBroken) 전용 모델로만 판정하던 임무도 판정 없는 임무가 됨
  */
 internal val PlaceMission.judged: Boolean get() = labels.isNotEmpty() || usesCustomModel
 

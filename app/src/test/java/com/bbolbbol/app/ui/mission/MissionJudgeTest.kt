@@ -1,18 +1,23 @@
 package com.bbolbbol.app.ui.mission
 
+import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.zip.ZipFile
 
-/** 임무 판정 규칙 (MissionJudge.kt)과 모델을 불러 판정하기 (MissionLabeler.kt의 judgeWith) */
+/** 임무 판정 규칙 (MissionJudge.kt)과 모델을 불러 판정하기 (MissionLabeler.kt의 judgeWith, MissionLabeler.warmUp) */
 class MissionJudgeTest {
     private val drink = mission("CAFE_DRINK")
     private val dessert = mission("CAFE_DESSERT")
@@ -31,6 +36,12 @@ class MissionJudgeTest {
     private fun mission(code: String) = missionsByCategory.values.flatten().first { it.code == code }
 
     private fun labels(vararg pairs: Pair<String, Double>) = pairs.map { (text, confidence) -> MissionLabel(text, confidence.toFloat()) }
+
+    /** 끝나지 않는 모델 (1분 뒤에야 답함). 제한 시간에 걸리거나, 결과가 필요 없어져서 그만두게 해야 끝남 */
+    private fun never(vararg pairs: Pair<String, Double>): suspend () -> List<MissionLabel> = {
+        delay(60_000)
+        labels(*pairs)
+    }
 
     // ---------------- 기본 모델 ----------------
 
@@ -172,7 +183,7 @@ class MissionJudgeTest {
         // 기본 모델이 이름표를 못 붙였어도 전용 모델로 판정함
         assertEquals(MissionVerdict.PASSED, judge(emptyList(), drink, labels("drink" to 0.9)))
         assertEquals(MissionVerdict.FAILED, judge(emptyList(), drink, labels("other" to 0.9)))
-        // 전용 모델이 실패했으면(null) 기본 모델의 판정 그대로
+        // 전용 모델을 쓰지 않으면(null. 전용 모델을 못 쓰는 기기) 기본 모델의 판정 그대로
         assertEquals(MissionVerdict.FAILED, judge(misread, drink, null))
         assertEquals(MissionVerdict.PASSED, judge(labels("Cup" to 0.7), drink, null))
         // 두 모델 모두 결과가 없으면 판정 못 함
@@ -190,7 +201,7 @@ class MissionJudgeTest {
         assertEquals(MissionVerdict.PASSED, judge(emptyList(), book, labels("book" to 0.8)))
         assertEquals(MissionVerdict.FAILED, judge(labels("Paper" to 0.7), book, labels("book" to 0.79, "other" to 0.21)))
         assertEquals(MissionVerdict.FAILED, judge(labels("Paper" to 0.7), book, labels("dessert" to 0.91)))
-        // 전용 모델을 못 불러왔거나(null) 아무것도 못 붙였으면 판정 못 함: 기본 모델로는 책을 알 수 없음
+        // 전용 모델의 결과가 없거나(null) 아무것도 못 붙였으면 판정 못 함: 기본 모델로는 책을 알 수 없음
         assertEquals(MissionVerdict.UNKNOWN, judge(labels("Paper" to 0.7), book, null))
         assertEquals(MissionVerdict.UNKNOWN, judge(labels("Paper" to 0.7), book, emptyList()))
         // 화면을 찍은 사진은 책으로 봐도 불통과
@@ -204,12 +215,65 @@ class MissionJudgeTest {
         assertTrue("모델 파일이 없음: ${model.absolutePath}", model.isFile)
         fun names(lines: List<String>) = lines.map { it.trim() }.filter { it.isNotEmpty() }
         // 모델 파일에 든 이름표(메타데이터의 labels.txt. ML Kit이 분류 이름으로 돌려줌)는 출력 순서대로 이 다섯
-        val inModel = ZipFile(model).use { zip -> names(zip.getInputStream(zip.getEntry("labels.txt")).bufferedReader().readLines()) }
+        val zip = runCatching { ZipFile(model) }.getOrNull()
+        assertNotNull("모델 파일에 메타데이터(이름표 파일)가 붙어 있지 않음: ${model.name}", zip)
+        val inModel = zip!!.use {
+            val entry = it.getEntry("labels.txt")
+            assertNotNull("모델 파일에 이름표 파일(labels.txt)이 들어 있지 않음: ${model.name}", entry)
+            names(it.getInputStream(entry).bufferedReader().readLines())
+        }
         assertEquals(listOf("book", "dessert", "drink", "other", "skytree"), inModel)
         // 옆에 같이 둔 labels.txt도 같은 내용
         assertEquals(inModel, names(File(model.parentFile, "labels.txt").readLines()))
         // 표에 적은 분류는 모두 모델에 있는 이름
         CUSTOM_MISSION_CLASSES.values.flatten().forEach { assertTrue(it, it in inModel) }
+    }
+
+    // ---------------- 모델이 결과를 못 냈을 때 (judgeBoth) ----------------
+
+    @Test
+    fun withoutAModelsResultTheVerdictIsNeverAGuess() {
+        val drinkSeen = labels("drink" to 0.9)
+        // 기본 모델의 결과가 없으면 판정 못 함: 전용 모델이 알아봐도 전용 모델만으로는 판정하지 않음 (화면을 찍은 사진인지 모름)
+        assertEquals(MissionVerdict.UNKNOWN, judgeBoth(null, drink, usesCustom = true) { drinkSeen })
+        assertEquals(MissionVerdict.UNKNOWN, judgeBoth(null, drink, usesCustom = false) { null })
+        // 기본 모델만으로 결과가 정해지면 전용 모델의 결과를 받으러 가지 않음: 통과, 화면을 찍은 사진, 전용 모델을 안 쓰는 임무
+        var asked = 0
+        assertEquals(MissionVerdict.PASSED, judgeBoth(labels("Cup" to 0.7), drink, usesCustom = true) { asked++; null })
+        assertEquals(MissionVerdict.FAILED, judgeBoth(labels("Screenshot" to 0.9), drink, usesCustom = true) { asked++; drinkSeen })
+        assertEquals(MissionVerdict.FAILED, judgeBoth(misread, heritage, usesCustom = false) { asked++; drinkSeen })
+        assertEquals(0, asked)
+        // 전용 모델의 결과가 없으면 판정 못 함: 통과였을 수도 있어서 기본 모델의 불통과로 못 박지 않음
+        assertEquals(MissionVerdict.UNKNOWN, judgeBoth(misread, drink, usesCustom = true) { null })
+        assertEquals(MissionVerdict.UNKNOWN, judgeBoth(emptyList(), drink, usesCustom = true) { null })
+        assertEquals(MissionVerdict.UNKNOWN, judgeBoth(labels("Paper" to 0.7), book, usesCustom = true) { null })
+        // 두 결과가 다 있으면 합쳐서 판정
+        assertEquals(MissionVerdict.PASSED, judgeBoth(misread, drink, usesCustom = true) { drinkSeen })
+        assertEquals(MissionVerdict.FAILED, judgeBoth(misread, drink, usesCustom = true) { labels("other" to 0.9) })
+        assertEquals(MissionVerdict.PASSED, judgeBoth(emptyList(), drink, usesCustom = true) { drinkSeen })
+        // 전용 모델을 못 쓰는 기기(usesCustom = false)에서는 기본 모델의 판정 그대로
+        assertEquals(MissionVerdict.FAILED, judgeBoth(misread, drink, usesCustom = false) { null })
+        assertEquals(MissionVerdict.UNKNOWN, judgeBoth(labels("Paper" to 0.7), book, usesCustom = false) { null })
+    }
+
+    @Test
+    fun aBrokenCustomModelTurnsItsMissionsBackToTheDefaultModel() {
+        assertFalse(customModelBroken)
+        try {
+            customModelBroken = true
+            // 어느 임무에도 전용 모델을 부르지 않음
+            assertTrue(everyMission.none { it.usesCustomModel })
+            // 도서관의 책은 전용 모델로만 판정하던 임무라서 판정 없는 임무로 돌아감 → 보상 칸에 받을 수 없는 임무 보너스를 보이지 않음
+            assertFalse(book.judged)
+            assertNull(missionReward(MissionUi(current = book), done = null, photo = null, completedToday = false, now = LocalDateTime.of(2026, 12, 10, 9, 0)))
+            // 기본 모델 이름표가 있는 임무는 그대로 판정하는 임무 (기본 모델만으로)
+            assertEquals(defaultJudged, everyMission.filter { it.judged })
+            assertTrue(drink.judged)
+        } finally {
+            customModelBroken = false
+        }
+        assertTrue(book.judged)
+        assertTrue(book.usesCustomModel)
     }
 
     // ---------------- 모델 부르기 ----------------
@@ -239,7 +303,7 @@ class MissionJudgeTest {
         // 네이티브 라이브러리나 클래스를 못 불러오면 Exception이 아니라 LinkageError가 남 → 앱이 죽지 않고 판정 못 함
         assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { throw UnsatisfiedLinkError("라이브러리 없음") }))
         assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { throw NoClassDefFoundError("클래스 없음") }))
-        // 전용 모델만 못 불러왔으면 기본 모델의 판정 그대로
+        // 전용 모델만 못 불러왔을 때: 기본 모델이 통과시킨 사진은 그대로 통과
         val unloadable: suspend () -> List<MissionLabel> = { throw UnsatisfiedLinkError("라이브러리 없음") }
         assertEquals(MissionVerdict.PASSED, judgeWith(drink, default = { labels("Cup" to 0.8) }, custom = unloadable))
         // 그 밖의 Error는 삼키지 않음
@@ -259,17 +323,46 @@ class MissionJudgeTest {
         assertEquals(MissionVerdict.FAILED, judgeWith(book, default = { labels("Paper" to 0.7) }, custom = { labels("other" to 0.9) }))
         // 둘 다 아무것도 못 붙이면 판정 못 함
         assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { emptyList() }, custom = { emptyList() }))
-        // 전용 모델이 제한 시간 안에 끝나지 않으면 판정 못 함 (두 모델을 같이 기다림)
-        val slow: suspend () -> List<MissionLabel> = {
-            delay(5_000)
-            labels("drink" to 0.9)
-        }
-        assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { misread }, custom = slow, timeoutMs = 50))
     }
 
     @Test
-    fun withoutTheCustomModelTheDefaultModelDecides() = runBlocking {
-        // 전용 모델 파일이 없거나 읽지 못함(ML Kit이 예외로 알림), 클래스나 라이브러리를 못 불러옴 → 앱이 죽지 않고 기본 모델의 결과로 판정
+    fun eachModelHasItsOwnTimeLimit() = runBlocking {
+        // 기본 모델이 통과시키면 전용 모델을 기다리지 않음: 전용 모델이 끝나지 않아도 바로 통과 (제한 시간 5초를 다 쓰지 않음)
+        assertEquals(
+            MissionVerdict.PASSED,
+            withTimeout(2_000) { judgeWith(drink, default = { labels("Cup" to 0.8) }, custom = never("drink" to 0.9)) },
+        )
+        // 화면을 찍은 사진도 기본 모델만으로 정해짐
+        assertEquals(
+            MissionVerdict.FAILED,
+            withTimeout(2_000) { judgeWith(drink, default = { labels("Screenshot" to 0.9) }, custom = never("drink" to 0.9)) },
+        )
+        // 기본 모델이 시간 안에 못 끝내면 판정 못 함: 전용 모델이 알아봐도 전용 모델만으로는 판정하지 않음
+        assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = never("Cup" to 0.9), custom = { labels("drink" to 0.9) }, timeoutMs = 50))
+        assertEquals(MissionVerdict.UNKNOWN, judgeWith(book, default = never("Paper" to 0.9), custom = { labels("book" to 0.9) }, timeoutMs = 50))
+        // 전용 모델이 시간 안에 못 끝내면 판정 못 함: 통과였을 수도 있어서 기본 모델의 불통과로 못 박지 않음
+        assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { misread }, custom = never("drink" to 0.9), timeoutMs = 50))
+        assertEquals(MissionVerdict.UNKNOWN, judgeWith(book, default = { labels("Paper" to 0.7) }, custom = never("book" to 0.9), timeoutMs = 50))
+        // 전용 모델이 제한 시간 안에만 끝나면 그 결과로 판정함 (기본 모델보다 늦어도)
+        val late: suspend () -> List<MissionLabel> = {
+            delay(30)
+            labels("drink" to 0.9)
+        }
+        assertEquals(MissionVerdict.PASSED, judgeWith(drink, default = { misread }, custom = late, timeoutMs = 2_000))
+        // 전용 모델을 안 쓰는 임무(문화유산)는 전용 모델을 돌리지도 기다리지도 않음
+        var asked = false
+        val unused: suspend () -> List<MissionLabel> = {
+            asked = true
+            delay(60_000)
+            labels("skytree" to 0.9)
+        }
+        assertEquals(MissionVerdict.FAILED, withTimeout(2_000) { judgeWith(heritage, default = { misread }, custom = unused) })
+        assertFalse(asked)
+    }
+
+    @Test
+    fun aFailingCustomModelNeverMakesAFailedVerdict() = runBlocking {
+        // 전용 모델 파일이 없거나 읽지 못함(ML Kit이 예외로 알림), 클래스나 라이브러리를 못 불러옴 → 앱이 죽지 않음
         val broken: List<suspend () -> List<MissionLabel>> = listOf(
             { error("전용 모델을 읽지 못함") },
             { throw java.io.FileNotFoundException("ml/mission_model.tflite") },
@@ -277,14 +370,109 @@ class MissionJudgeTest {
             { throw NoClassDefFoundError("클래스 없음") },
         )
         broken.forEach { custom ->
+            // 기본 모델이 통과시킨 사진은 그대로 통과
             assertEquals(MissionVerdict.PASSED, judgeWith(drink, default = { labels("Cup" to 0.8) }, custom = custom))
-            assertEquals(MissionVerdict.FAILED, judgeWith(drink, default = { labels("Shoe" to 0.8) }, custom = custom))
-            assertEquals(MissionVerdict.FAILED, judgeWith(drink, default = { misread }, custom = custom))
+            // 기본 모델이 못 찾은 사진: 전용 모델이 통과시켰을 수도 있어서 불통과가 아니라 판정 못 함
+            assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { labels("Shoe" to 0.8) }, custom = custom))
+            assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { misread }, custom = custom))
             assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { emptyList() }, custom = custom))
             // 책은 전용 모델로만 판정해서, 전용 모델이 없으면 판정 못 함
             assertEquals(MissionVerdict.UNKNOWN, judgeWith(book, default = { labels("Paper" to 0.7) }, custom = custom))
+            // 화면을 찍은 사진은 전용 모델과 상관없이 불통과
+            assertEquals(MissionVerdict.FAILED, judgeWith(drink, default = { labels("Screenshot" to 0.9) }, custom = custom))
             // 두 모델이 모두 실패해도 판정 못 함으로 끝남
             assertEquals(MissionVerdict.UNKNOWN, judgeWith(drink, default = { error("기본 모델도 읽지 못함") }, custom = custom))
         }
+    }
+
+    @Test
+    fun failuresAreReportedAndOnlyACustomModelFailingAloneCountsAsBroken() = runBlocking {
+        val errors = mutableListOf<String>()
+        var broken = 0
+        suspend fun judged(
+            mission: PlaceMission,
+            default: suspend () -> List<MissionLabel>,
+            custom: suspend () -> List<MissionLabel>,
+            timeoutMs: Long = JUDGE_TIMEOUT_MS,
+        ) = judgeWith(
+            mission, default, custom, timeoutMs,
+            onError = { isCustom, error -> errors += "${if (isCustom) "전용" else "기본"}: ${error.message}" },
+            onCustomBroken = { broken++ },
+        )
+        val paper: suspend () -> List<MissionLabel> = { labels("Paper" to 0.7) }
+
+        // 기본 모델은 사진을 읽었는데 전용 모델이 실패함 → 실패를 알리고, 못 쓰는 모델로 봄
+        assertEquals(MissionVerdict.UNKNOWN, judged(book, paper, { error("모델 파일 없음") }))
+        assertEquals(listOf("전용: 모델 파일 없음"), errors)
+        assertEquals(1, broken)
+        assertEquals(MissionVerdict.UNKNOWN, judged(drink, { misread }, { throw UnsatisfiedLinkError("라이브러리 없음") }))
+        assertEquals(listOf("전용: 모델 파일 없음", "전용: 라이브러리 없음"), errors)
+        assertEquals(2, broken)
+        // 시간 안에 못 끝낸 것은 실패도 고장도 아님
+        assertEquals(MissionVerdict.UNKNOWN, judged(book, paper, never("book" to 0.9), timeoutMs = 50))
+        // 잘 돌았으면 알리지 않음
+        assertEquals(MissionVerdict.PASSED, judged(book, paper, { labels("book" to 0.9) }))
+        assertEquals(2, errors.size)
+        assertEquals(2, broken)
+        // 기본 모델도 실패했으면(사진을 못 읽었을 수 있음) 둘 다 알리지만, 전용 모델을 못 쓰는 것으로 보지는 않음
+        val defaultFailsLater: suspend () -> List<MissionLabel> = {
+            delay(30)
+            error("사진을 읽지 못함")
+        }
+        assertEquals(MissionVerdict.UNKNOWN, judged(book, defaultFailsLater, { error("사진을 읽지 못함") }))
+        assertEquals(listOf("전용: 사진을 읽지 못함", "기본: 사진을 읽지 못함"), errors.drop(2))
+        assertEquals(2, broken)
+    }
+
+    // ---------------- 모델 미리 불러 두기 (MissionLabeler.warmUp) ----------------
+
+    /** 미리 불러 달라고 하면 warmed에 이름을 적는 가짜 모델. fail이 있으면 그 예외를 던짐 */
+    private fun fakeModel(name: String, warmed: MutableList<String>, fail: Throwable? = null) = object : LabelModel {
+        override suspend fun label(image: InputImage): List<MissionLabel> = emptyList()
+
+        override fun warmUp() {
+            warmed += name
+            fail?.let { throw it }
+        }
+    }
+
+    @Test
+    fun warmingUpLoadsTheModelsTheMissionWillUse() {
+        val warmed = mutableListOf<String>()
+        val labeler = MissionLabeler(fakeModel("기본", warmed), fakeModel("전용", warmed), log = { })
+        fun warmedFor(mission: PlaceMission?): List<String> {
+            warmed.clear()
+            labeler.warmUp(mission)
+            return warmed.toList()
+        }
+        // 전용 모델도 쓰는 임무는 둘 다, 기본 모델만 쓰는 임무는 기본 모델만
+        assertEquals(listOf("기본", "전용"), warmedFor(drink))
+        assertEquals(listOf("기본", "전용"), warmedFor(book)) // 책도 기본 모델을 돌림 (화면을 찍은 사진인지 봄)
+        assertEquals(listOf("기본"), warmedFor(heritage))
+        assertEquals(listOf("기본"), warmedFor(seat))
+        // 판정 없는 임무와 임무를 아직 모를 때는 아무것도 부르지 않음
+        assertEquals(emptyList<String>(), warmedFor(mission("MOVIE_POSTER")))
+        assertEquals(emptyList<String>(), warmedFor(DEFAULT_MISSION))
+        assertEquals(emptyList<String>(), warmedFor(null))
+        // 전용 모델이 없으면(null) 기본 모델만
+        warmed.clear()
+        MissionLabeler(fakeModel("기본", warmed), customModel = null, log = { }).warmUp(drink)
+        assertEquals(listOf("기본"), warmed)
+    }
+
+    @Test
+    fun aModelThatCannotBeWarmedUpIsOnlyLogged() {
+        val warmed = mutableListOf<String>()
+        val logged = mutableListOf<String>()
+        val labeler = MissionLabeler(
+            fakeModel("기본", warmed, fail = UnsatisfiedLinkError("라이브러리 없음")),
+            fakeModel("전용", warmed, fail = IllegalStateException("모델 파일 없음")),
+            log = { logged += it },
+        )
+        labeler.warmUp(drink) // 예외가 밖으로 나오지 않고, 기본 모델이 실패해도 전용 모델까지 부름
+        assertEquals(listOf("기본", "전용"), warmed)
+        assertEquals(listOf("기본 모델 실패: UnsatisfiedLinkError: 라이브러리 없음", "전용 모델 실패: IllegalStateException: 모델 파일 없음"), logged)
+        // 미리 부르다 실패한 것만으로는 전용 모델을 못 쓰는 기기로 적지 않음 (판정할 때 다시 봄)
+        assertFalse(customModelBroken)
     }
 }

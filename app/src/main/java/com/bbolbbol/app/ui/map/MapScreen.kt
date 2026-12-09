@@ -590,6 +590,15 @@ class MapViewModel : ViewModel() {
     fun celebrated() = _ui.update { it.copy(celebrate = false) }
 
     /**
+     * 카메라를 여는 순간에 부름: 이 장소의 임무를 판정할 모델을 미리 불러 둠 (MissionLabeler.warmUp).
+     * 사진을 찍는 동안 모델을 다 읽어서 첫 판정이 늦지 않게 함. 화면이 멈추지 않게 뒤에서 하고, 이미 불러 뒀으면 아무 일도 없음
+     */
+    fun warmUpMission() {
+        val mission = _ui.value.mission.current
+        viewModelScope.launch(Dispatchers.Default) { missionLabeler.warmUp(mission) }
+    }
+
+    /**
      * 카메라로 찍은 사진을 받음. photo = 카메라 앱이 저장한 JPEG 파일.
      * 이 장소의 임무가 판정하는 임무면 휴대폰에서 사진을 본 뒤 결과 창을 띄움(MissionUi.result). 올릴지는 그 창에서 정함 (uploadJudged).
      *   저절로 올리지 않는 까닭: 사진은 인증 하나에 한 번만 올릴 수 있어서, 올려 버리면 다시 찍어 임무를 해낼 기회가 사라짐
@@ -823,6 +832,7 @@ fun MapScreen(
     fun takePhoto() {
         if (cameraOpen) return
         cameraOpen = true
+        vm.warmUpMission() // 사진을 찍는 동안 임무 판정 모델을 미리 불러 둠
         // 카메라 앱이 없는 기기에서는 launch가 예외를 던짐
         runCatching { cameraLauncher.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", photoFile)) }
             .onFailure {
