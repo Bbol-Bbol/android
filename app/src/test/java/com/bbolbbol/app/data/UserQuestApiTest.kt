@@ -509,14 +509,22 @@ class UserQuestApiTest {
     }
 }
 
-/** 서버 대신 요청을 기록하고 정해 둔 응답을 돌려주는 가짜 호출 공장. MockWebServer 없이 Retrofit이 만든 요청의 모양을 확인함 */
-private class FakeCalls(private val status: Int, private val body: String) : Call.Factory {
+/**
+ * 서버 대신 요청을 기록하고 정해 둔 응답을 돌려주는 가짜 호출 공장. MockWebServer 없이 Retrofit이 만든 요청의 모양을 확인함.
+ * 다른 테스트(장소 임무의 사진 업로드: ui/mission/MissionUploadTest)도 같이 씀.
+ *   responses = (HTTP 상태, 본문)을 요청 순서대로. 요청이 더 오면 마지막 응답을 되풀이함
+ */
+internal class FakeCalls(private val responses: List<Pair<Int, String>>) : Call.Factory {
+    /** 모든 요청에 같은 응답을 돌려줌 */
+    constructor(status: Int, body: String) : this(listOf(status to body))
+
     val requests = mutableListOf<Request>()
 
     /** 요청 본문(글자). 본문은 한 번만 읽을 수 있어서 받자마자 바꿔 둠. 본문이 없으면 빈 글자 */
     val bodies = mutableListOf<String>()
 
     override fun newCall(request: Request): Call {
+        val (status, body) = responses[minOf(requests.size, responses.lastIndex)]
         requests += request
         bodies += request.body?.let { b -> Buffer().also { b.writeTo(it) }.readUtf8() }.orEmpty()
         return FakeCall(request, status, body)

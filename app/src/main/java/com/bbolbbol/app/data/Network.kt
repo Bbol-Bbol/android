@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import okhttp3.Authenticator
+import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -37,13 +38,21 @@ object Network {
         .build()
 
     // 서버 주소는 local.properties의 SERVER_URL. 안 적으면 에뮬레이터용 주소(http://10.0.2.2:8080/)를 씀 (README "실행하기" 참고)
-    val api: ApiService = Retrofit.Builder()
-        .baseUrl(BuildConfig.SERVER_URL)
-        .client(client)
-        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-        .build()
-        .create(ApiService::class.java)
+    val api: ApiService = createApiService(client, json)
 }
+
+/**
+ * 팀 API(ApiService)의 Retrofit을 만듦. Network.api가 이걸로 만들어짐.
+ * callFactory를 따로 받는 이유: 테스트가 서버 대신 가짜 호출(Call.Factory)을 끼워서 요청 모양을 확인하려고
+ * (createUserQuestApi와 같은 방식. OkHttpClient도 Call.Factory).
+ * json은 Network가 만들어지는 중에 부를 때 Network를 다시 찾지 않도록 받음 (테스트는 넘기지 않고 Network.json을 씀)
+ */
+internal fun createApiService(callFactory: Call.Factory, json: Json = Network.json): ApiService = Retrofit.Builder()
+    .baseUrl(BuildConfig.SERVER_URL)
+    .callFactory(callFactory)
+    .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+    .build()
+    .create(ApiService::class.java)
 
 /** 실패했을 때 화면에 그대로 보여줄 문구(message)와 서버 에러 코드(code) */
 class ApiException(val code: String, message: String, val data: JsonElement? = null) : Exception(message)

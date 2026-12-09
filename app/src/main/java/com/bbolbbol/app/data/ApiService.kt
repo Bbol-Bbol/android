@@ -145,7 +145,10 @@ data class CompletionRequest(
     val isMockLocation: Boolean, // 가짜 GPS면 서버가 거절함
 )
 
-/** 도착 인증 결과. 서버는 필드를 더 주지만 지금 쓰는 것만 적음 */
+/**
+ * 도착 인증 결과. 서버는 필드를 더 주지만 지금 쓰는 것만 적음.
+ * mission으로 시작하는 두 필드는 장소 임무(ui/mission/)가 씀. 임무를 모르는 옛 서버는 안 줘서 null이고, 그러면 임무 보상 칸과 도장을 숨김
+ */
 @Serializable
 data class CompletionResponse(
     val completionId: Long, // 사진 업로드에 사용
@@ -154,14 +157,17 @@ data class CompletionResponse(
     val earnedPoint: Int, // 이번에 받은 점수 (재방문이면 절반)
     val totalPoint: Long, // 받은 뒤 내 누적 점수
     val photoBonusPoint: Int, // 1시간 안에 사진을 올리면 더 받을 점수. 재방문이면 0
+    val missionBonusPoint: Int? = null, // 임무를 통과한 사진을 missionDeadline까지 올리면 더 받을 점수. 첫 방문·재방문 모두 같음
+    val missionDeadline: String? = null, // 임무 보너스 마감 = 인증 + 1시간. ISO-8601, 한국 시간 (예: 2026-12-09T15:05:00)
 )
 
 /** 인증 사진 업로드 결과 */
 @Serializable
 data class PhotoUploadResponse(
     val completionId: Long,
-    val bonusPoint: Int, // 이번에 받은 보너스. 재방문이면 0
-    val totalPoint: Long, // 받은 뒤 내 누적 점수
+    val bonusPoint: Int, // 이번에 받은 사진 보너스. 재방문이면 0
+    val totalPoint: Long, // 받은 뒤 내 누적 점수 (사진 보너스와 임무 보너스를 더한 뒤)
+    val missionBonusPoint: Int? = null, // 이번에 받은 임무 보너스. 임무를 모르는 옛 서버는 안 줘서 null
 )
 
 /**
@@ -189,7 +195,7 @@ data class CompletionLogItem(
     val placeName: String = "", // 장소 이름 (활동 일지 카드 제목, 마이페이지 최근 퀘스트)
     val category: String = "", // 장소 카테고리 코드. 화면에서는 GET place-categories로 받은 이름으로 바꿔 보여줌
     val address: String = "", // 장소 주소. 비어 있으면 화면에서 줄을 안 그림
-    val earnedPoint: Int = 0, // 이 방문으로 받은 점수 합계 = 기본 점수 + 사진 보너스
+    val earnedPoint: Int = 0, // 이 방문으로 받은 점수 합계 = 기본 점수 + 사진 보너스 + 임무 보너스
     val photoUrl: String? = null, // 사진을 아직 안 올렸으면 null
     val completedAt: String = "", // 인증 시각. ISO-8601 (예: 2026-11-29T18:05:00). formatDateTime()으로 화면용 변환
 )
@@ -352,7 +358,7 @@ data class PointHistoryPage(
 @Serializable
 data class PointHistoryItem(
     val historyId: Long,
-    val type: String, // QUEST_COMPLETE, PHOTO_BONUS, USER_QUEST_BONUS(같이 퀘스트 성공 보너스)
+    val type: String, // QUEST_COMPLETE, PHOTO_BONUS, MISSION_BONUS(장소 임무 보너스), USER_QUEST_BONUS(같이 퀘스트 성공 보너스)
     val point: Int,
     val completionId: Long? = null, // 같이 퀘스트 성공 보너스(USER_QUEST_BONUS) 줄은 null
     val placeId: Long? = null, // 같이 퀘스트 성공 보너스 줄은 null
@@ -445,13 +451,18 @@ interface ApiService {
 
     /**
      * 도착 인증에 사진을 붙임. 파트 이름은 photo, JPEG나 PNG만, 10MB 이하.
-     * 인증 하나에 한 번만 올릴 수 있고(COMPLETION4091), 첫 방문은 인증 후 1시간 안에 올려야 함(COMPLETION4004)
+     * 인증 하나에 한 번만 올릴 수 있고(COMPLETION4091), 첫 방문은 인증 후 1시간 안에 올려야 함(COMPLETION4004).
+     * missionCode, missionPassed = 장소 임무 결과를 같이 보낼 때의 폼 필드. 둘 다 보내거나 둘 다 뺌 (하나만 있거나 형식이 틀리면 COMMON400).
+     *   MultipartBody.Part.createFormData(이름, 값)으로 만든 글자 파트로 보냄. @Part String으로 선언하면
+     *   JSON 변환기가 값에 따옴표를 붙여서("CAFE_DRINK") 서버가 거절함. 부르는 곳은 ui/mission/MissionUpload.kt 하나
      */
     @Multipart
     @POST("completions/{completionId}/photo")
     suspend fun uploadPhoto(
         @Path("completionId") completionId: Long,
         @Part photo: MultipartBody.Part,
+        @Part missionCode: MultipartBody.Part? = null,
+        @Part missionPassed: MultipartBody.Part? = null,
     ): ApiResponse<PhotoUploadResponse>
 
     /** 내 도착 인증 기록, 최신순. from과 to는 날짜(2026-11-25). 한국 시간 기준이고 to는 그날 끝까지 포함 */
@@ -547,7 +558,7 @@ interface ApiService {
     @GET("users/me/points")
     suspend fun pointSummary(): ApiResponse<PointSummary>
 
-    /** 포인트 적립 내역, 최신순. cursor는 이전 응답의 nextCursor. type은 QUEST_COMPLETE 또는 PHOTO_BONUS (null이면 전체) */
+    /** 포인트 적립 내역, 최신순. cursor는 이전 응답의 nextCursor. type은 QUEST_COMPLETE, PHOTO_BONUS, MISSION_BONUS 중 하나 (null이면 전체) */
     @GET("users/me/point-histories")
     suspend fun pointHistories(
         @Query("cursor") cursor: Long? = null,
