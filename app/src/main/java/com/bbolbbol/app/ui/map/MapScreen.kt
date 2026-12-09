@@ -110,6 +110,7 @@ import com.bbolbbol.app.data.Badge
 import com.bbolbbol.app.data.Category
 import com.bbolbbol.app.data.CompletionRequest
 import com.bbolbbol.app.data.CompletionResponse
+import com.bbolbbol.app.data.MissionDoneStore
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.Place
@@ -142,7 +143,9 @@ import com.bbolbbol.app.ui.mission.PhotoUpload
 import com.bbolbbol.app.ui.mission.judged
 import com.bbolbbol.app.ui.mission.missionDeadlineAfter
 import com.bbolbbol.app.ui.mission.missionDialogText
+import com.bbolbbol.app.ui.mission.missionDone
 import com.bbolbbol.app.ui.mission.missionFor
+import com.bbolbbol.app.ui.mission.missionPassedPlaces
 import com.bbolbbol.app.ui.mission.missionReward
 import com.bbolbbol.app.ui.mission.openPoint
 import com.bbolbbol.app.ui.mission.parseServerTime
@@ -269,8 +272,6 @@ data class MapUiState(
     val review: QuestReviewUi = QuestReviewUi(),
     // 의뢰서에 붙는 장소 임무: 오늘의 임무, 임무 보너스 마감, 찍은 사진의 판정과 결과 창 (ui/mission/QuestMission.kt). 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
     val mission: MissionUi = MissionUi(),
-    // 오늘 사진 임무까지 해낸 장소들. 그 장소의 회색(오늘 완료) 핀에 보라 점을 붙임 (MapPin.kt). 시트와 상관없어서 withoutSheet()가 비우지 않음
-    val missionDone: MissionDonePlaces = MissionDonePlaces(),
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
@@ -313,8 +314,7 @@ class MapViewModel : ViewModel() {
     private var searchedAt: GeoPoint? = null // 마지막으로 장소를 검색한 자리. [이 지역 재검색]을 보여줄지 정할 때 씀
     // 마지막으로 검색한 뒤 처음 본 확대 정도. 확대·축소만 해도 [이 지역 재검색]을 보여주려고 씀 (null = 검색 뒤 아직 지도 이동 없음)
     private var searchedZoom: Int? = null
-    private var missionDoneJob: Job? = null
-    private var missionDoneLoadedOn: LocalDate? = null // 오늘 활동 일지에서 "사진 임무까지 해낸 장소"를 받아 둔 날짜 (loadMissionDone)
+    private var missionDoneJob: Job? = null // 오늘 활동 일지에서 "사진 임무까지 해낸 장소"를 받는 요청 (loadMissionDone)
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -343,18 +343,18 @@ class MapViewModel : ViewModel() {
     fun selectCategory(code: String?) = _ui.update { it.copy(category = code) }
 
     /**
-     * 지도 화면에 들어올 때 부름: 오늘 활동 일지에서 사진 임무까지 해낸 장소를 받아 둠 → 그 장소의 회색 핀에 보라 점 (MapPin.kt).
-     * 오늘 것을 이미 받았으면 아무것도 안 함 (그 뒤에 이 앱에서 해낸 임무는 upload가 바로 더함).
-     * 못 받으면 점만 안 보이고, 다음에 지도에 들어올 때 다시 받음
+     * 지도 화면에 들어올 때마다 부름: 오늘 활동 일지를 받아, 사진 임무까지 해낸 장소 목록을 서버 기준으로 바꿔 끼움
+     * (data/MissionDoneStore.kt → 그 장소의 회색 핀에 보라 점, MapPin.kt).
+     * 매번 다시 받는 까닭: 다른 기기에서 한 것, 날짜가 바뀐 것, 로그아웃 뒤 다른 계정으로 들어온 것을 따라잡으려고.
+     * 이 앱에서 방금 올린 임무 사진은 저장소가 따로 들고 있어서, 늦게 온 응답이 그 점을 지우지 않음.
+     * 앞 요청이 아직 안 끝났으면 또 보내지 않고, 못 받으면 전에 받은 목록을 그대로 둠
      */
     fun loadMissionDone() {
-        val today = seoulToday() // 서버의 "오늘"과 같게 한국 시간
-        if (missionDoneLoadedOn == today || missionDoneJob?.isActive == true) return
+        if (missionDoneJob?.isActive == true) return
         missionDoneJob = viewModelScope.launch {
-            apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }.onSuccess { log ->
-                missionDoneLoadedOn = today
-                _ui.update { it.withMissionDone(today, missionPassedPlaces(log.completions)) }
-            }
+            val today = seoulToday() // 서버의 "오늘"과 같게 한국 시간
+            apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }
+                .onSuccess { log -> MissionDoneStore.replaceServer(today, missionPassedPlaces(log.completions)) }
         }
     }
 
@@ -454,8 +454,8 @@ class MapViewModel : ViewModel() {
         QuestStore.remove(detail.placeId) // 다른 기기에서 완료했을 수도 있음. 오늘 인증한 곳은 진행 중에서 뺌
         val today = seoulToday() // 서버의 "오늘"은 한국 시간 기준
         apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }.onSuccess { log ->
-            // 받은 김에 오늘 사진 임무까지 해낸 장소도 다시 챙김 (지도 핀의 보라 점. 다른 기기에서 한 것도 여기서 따라잡음)
-            _ui.update { it.withMissionDone(today, missionPassedPlaces(log.completions)) }
+            // 받은 김에 오늘 사진 임무까지 해낸 장소 목록도 이 일지로 바꿔 끼움 (지도 핀의 보라 점. 다른 기기에서 한 것도 여기서 따라잡음)
+            MissionDoneStore.replaceServer(today, missionPassedPlaces(log.completions))
             val todays = log.completions.firstOrNull { it.placeId == detail.placeId }
             val target = todays?.takeIf { it.photoUrl == null }
             // 사진이 이미 올라가 있으면 올린 것으로 봄 (목표 줄 체크, [사진 올리기] 없음)
@@ -473,7 +473,7 @@ class MapViewModel : ViewModel() {
                 val earlier = earlierBonus(todays, histories)
                 _ui.update { if (it.detail?.placeId == detail.placeId) it.copy(mission = it.mission.copy(earlier = earlier)) else it }
                 // "임무 완료" 도장이 찍히는 인증이면 핀에도 보라 점 (옛 서버는 활동 일지에 임무 칸이 없어서 포인트 내역으로만 앎)
-                if (earlier.passed) _ui.update { it.withMissionDone(today, listOf(detail.placeId)) }
+                if (earlier.passed) MissionDoneStore.add(today, detail.placeId)
             }
         }
     }
@@ -690,9 +690,7 @@ class MapViewModel : ViewModel() {
             }
             _ui.update { it.afterUpload(completionId, result) }
             // 임무를 해낸 사진이었으면 그 장소의 회색 핀에 보라 점을 붙임 (MapPin.kt). 시트를 닫았어도 붙임
-            if (placeId != null && result.getOrNull()?.missionDone() == true) {
-                _ui.update { it.withMissionDone(seoulToday(), listOf(placeId)) }
-            }
+            if (placeId != null && result.getOrNull()?.missionDone() == true) MissionDoneStore.add(seoulToday(), placeId)
             // 사진이 이미 올라가 있었으면(앞서 올린 것이 서버에는 닿았는데 응답만 못 받음 등) 그때 받은 보너스를 모름.
             // 의뢰서의 "지금까지 모은 점수"가 낡은 값으로 남지 않게 누적 점수를 다시 받음. 못 받으면 그대로 둠
             if (photoAlreadyUploaded(result.exceptionOrNull())) {
@@ -918,21 +916,23 @@ fun MapScreen(
         onPauseOrDispose { client.removeLocationUpdates(callback) }
     }
 
-    // 지도에 들어오면 오늘 사진 임무까지 해낸 장소를 받아 둠 (회색 핀의 보라 점). 오늘 것을 이미 받았으면 아무것도 안 함
+    // 지도에 들어올 때마다 오늘 사진 임무까지 해낸 장소를 다시 받음 (회색 핀의 보라 점, data/MissionDoneStore.kt).
+    // 탭을 옮겼다 돌아오거나 다른 화면에서 돌아올 때도 다시 받아서, 로그아웃 뒤 다른 계정으로 들어와도 그 계정의 것으로 바뀜
     LaunchedEffect(Unit) { vm.loadMissionDone() }
+    val missionDonePlaces by MissionDoneStore.places.collectAsStateWithLifecycle()
+    // 오늘 것만 씀 (자정이 지나면 빈 목록). 장소 id 묶음이라, 다시 받아도 내용이 같으면 아래에서 마커를 다시 그리지 않음
+    val missionDone = missionDonePlaces.on(seoulToday())
     val missionDotColor = MaterialTheme.colorScheme.primary.toArgb() // 사진 임무 완료 점의 색 (테마 보라)
 
     // 지도가 준비됐을 때, 그리고 장소 목록·고른 카테고리·진행 중인 퀘스트·길잡이·사진 임무를 해낸 장소가 바뀔 때마다 마커를 다시 그림.
     // 길잡이 중에는 그 퀘스트의 핀만 그림 (다른 핀에 묻혀 어디인지 찾기 어렵지 않게. 길잡이를 닫으면 다시 다 보임)
-    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding, ui.focus, ui.selected, ui.missionDone) {
+    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding, ui.focus, ui.selected, missionDone) {
         // 상세를 연 장소의 핀은 검색 결과에 없거나 카테고리로 걸러져도 그림 (파티의 [지도에서 보기]처럼 먼 곳을 바로 열었을 때)
         val filtered = ui.places.filter { ui.category == null || it.category == ui.category }
         // 길잡이 중이면 그 퀘스트 핀만, 목록에서 장소를 열었으면 그 장소 핀만
         val only = ui.guiding ?: ui.focus
         val shown = onlyGuided(withSelected(filtered, ui.selected), only) { it.placeId }
-        map?.let {
-            showMarkers(it, shown, onlyGuided(accepted, only) { it.placeId }, ui.missionDone.on(seoulToday()), missionDotColor, density)
-        }
+        map?.let { showMarkers(it, shown, onlyGuided(accepted, only) { it.placeId }, missionDone, missionDotColor, density) }
     }
     // 내 위치가 바뀔 때마다 파란 점을 옮김
     LaunchedEffect(map, myLocation) {
@@ -1746,15 +1746,6 @@ internal fun MapUiState.markedCompleted(placeId: Long): MapUiState = copy(
     places = places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
     selected = selected?.let { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
 )
-
-/**
- * 오늘(today, 한국 시간) 사진 임무까지 해낸 장소를 더함 → 그 장소의 회색 핀에 보라 점 (MapPin.kt의 MissionDonePlaces).
- * 시트와 상관없이 지도에 남고, 날짜가 바뀌면 어제 것은 버림
- */
-internal fun MapUiState.withMissionDone(today: LocalDate, placeIds: Collection<Long>): MapUiState {
-    val added = missionDone.adding(today, placeIds)
-    return if (added === missionDone) this else copy(missionDone = added)
-}
 
 /** 다시 시도해도 사진을 올릴 수 없는 거절인지 (마감이 지났거나 이미 올림) */
 internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.code) {

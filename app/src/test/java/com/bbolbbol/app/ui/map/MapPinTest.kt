@@ -1,28 +1,21 @@
 package com.bbolbbol.app.ui.map
 
 import androidx.compose.ui.graphics.toArgb
-import com.bbolbbol.app.data.CompletionLogItem
-import com.bbolbbol.app.data.PhotoUploadResponse
+import com.bbolbbol.app.data.MissionDonePlaces
 import com.bbolbbol.app.data.Place
-import com.bbolbbol.app.ui.mission.MissionReport
-import com.bbolbbol.app.ui.mission.MissionUi
-import com.bbolbbol.app.ui.mission.PhotoUpload
 import com.bbolbbol.app.ui.theme.QuestDoneGray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
 /**
- * 지도 핀의 모양 규칙 (MapPin.kt): 장소 상태 → 핀 모양과 스타일 이름, 말풍선이 붙은 핀의 크기,
- * 오늘 사진 임무까지 해낸 장소 모으기 (활동 일지, 방금 올린 사진)와 그것을 화면 상태에 남기는 것 (MapScreen.kt의 withMissionDone)
+ * 지도 핀의 모양 규칙 (MapPin.kt): 장소 상태 → 핀 모양과 스타일 이름, 말풍선이 붙은 핀의 크기.
+ * 오늘 사진 임무까지 해낸 장소를 모으는 규칙은 data/MissionDoneStoreTest와 ui/mission/QuestMissionTest가 봄
  */
 class MapPinTest {
     private val cafeColor = 0xFFB07A56.toInt()
-    private val day = LocalDate.of(2026, 12, 10)
 
     private fun place(id: Long = 1, hot: Boolean = false, completed: Boolean = false) =
         Place(placeId = id, name = "뽈뽈 카페", lat = 37.57, lng = 126.97, isHot = hot, isCompleted = completed, category = "CAFE")
@@ -61,6 +54,17 @@ class MapPinTest {
         // 사진 임무까지 해낸 곳: 보라 점
         assertTrue(look(place(completed = true), missionDone = true).missionDone)
         assertFalse(pin.missionDone)
+    }
+
+    @Test
+    fun aCompletedPinGetsTheMissionDotFromTodaysMissionDonePlaces() {
+        val day = LocalDate.of(2026, 12, 10)
+        val done = MissionDonePlaces().withServer(day, listOf(7L))
+        fun pin(id: Long, on: LocalDate) =
+            pinLook(place(id = id, completed = true), accepted = false, missionDone = id in done.on(on), categoryColor = cafeColor)
+        assertEquals(PinLook(color = QuestDoneGray.toArgb(), completed = true, missionDone = true), pin(7, day))
+        assertFalse(pin(8, day).missionDone) // 인증만 하고 임무는 안 한 곳
+        assertFalse(pin(7, day.plusDays(1)).missionDone) // 자정이 지나면 어제 임무로는 점을 붙이지 않음
     }
 
     @Test
@@ -109,75 +113,13 @@ class MapPinTest {
         assertTrue(ALERT_RADIUS < 1f)
     }
 
-    // ---------------- 오늘 사진 임무까지 해낸 장소 ----------------
-
-    private fun logItem(id: Long, placeId: Long, passed: Boolean? = null, bonus: Int? = null, photo: Boolean = true) = CompletionLogItem(
-        completionId = id, placeId = placeId, photoUrl = if (photo) "/files/$id.jpg" else null,
-        missionCode = passed?.let { "CAFE_DRINK" }, missionPassed = passed, missionBonusPoint = bonus,
-    )
-
     @Test
-    fun theActivityLogGivesThePlacesWhoseMissionPassed() {
-        val log = listOf(
-            logItem(1, placeId = 10, passed = true, bonus = 30), // 통과 + 보너스
-            logItem(2, placeId = 11, passed = true, bonus = 0), // 통과했지만 1시간이 지나 보너스 없음: 임무는 해낸 것
-            logItem(3, placeId = 12, passed = false, bonus = 0), // 불통과로 올림
-            logItem(4, placeId = 13), // 임무 없이 사진만 올림
-            logItem(5, placeId = 14, photo = false), // 사진 전
-        )
-        assertEquals(setOf(10L, 11L), missionPassedPlaces(log))
-        // 임무를 모르는 옛 서버: 칸이 없어서(null) 아무 장소도 없음
-        assertEquals(emptySet<Long>(), missionPassedPlaces(listOf(logItem(1, placeId = 10), logItem(2, placeId = 11))))
-        assertEquals(emptySet<Long>(), missionPassedPlaces(emptyList()))
-    }
-
-    @Test
-    fun anUploadCountsOnlyWhenItWouldAlsoGetTheMissionStamp() {
-        fun upload(missionBonusPoint: Int?, reported: MissionReport?) =
-            PhotoUpload(PhotoUploadResponse(completionId = 41, bonusPoint = 50, totalPoint = 1380, missionBonusPoint = missionBonusPoint), reported)
-        val passed = MissionReport("CAFE_DRINK", passed = true)
-        assertTrue(upload(30, passed).missionDone())
-        assertTrue(upload(0, passed).missionDone()) // 통과했지만 시간이 지나 0점: 임무는 해냄
-        assertFalse(upload(0, MissionReport("CAFE_DRINK", passed = false)).missionDone()) // 불통과로 그냥 올림
-        assertFalse(upload(0, null).missionDone()) // 임무 없이 올림 (판정 못 함, 판정 없는 임무)
-        assertFalse(upload(null, passed).missionDone()) // 임무를 모르는 옛 서버: 도장도 점도 없음
-    }
-
-    @Test
-    fun missionDonePlacesAreKeptPerDayAndOnlyGrow() {
-        val empty = MissionDonePlaces()
-        assertEquals(emptySet<Long>(), empty.on(day))
-        assertSame(empty, empty.adding(day, emptyList())) // 오늘 해낸 임무가 없으면 그대로
-        val one = empty.adding(day, listOf(10L))
-        assertEquals(setOf(10L), one.on(day))
-        // 더하기만 함: 늦게 도착한 옛 활동 일지(방금 올린 것이 아직 없음)가 와도 지워지지 않음
-        val two = one.adding(day, listOf(11L))
-        assertEquals(setOf(10L, 11L), two.on(day))
-        assertEquals(setOf(10L, 11L), two.adding(day, emptyList()).on(day))
-        // 바뀐 것이 없으면 같은 값을 그대로 돌려줌 (지도 핀을 다시 그리지 않게)
-        assertSame(two, two.adding(day, listOf(10L)))
-        assertSame(two, two.adding(day, emptyList()))
-        // 자정이 지나면 어제 것은 쓰지 않고, 새로 더하면 그날 것만 남음
-        val tomorrow = day.plusDays(1)
-        assertEquals(emptySet<Long>(), two.on(tomorrow))
-        assertEquals(setOf(12L), two.adding(tomorrow, listOf(12L)).on(tomorrow))
-        assertEquals(emptySet<Long>(), two.adding(tomorrow, listOf(12L)).on(day))
-    }
-
-    @Test
-    fun missionDonePlacesStayOnTheMapWhenTheSheetCloses() {
-        val place = place(id = 7, completed = true)
-        val open = MapUiState(places = listOf(place), selected = place, photoFor = 41, mission = MissionUi())
-        val marked = open.withMissionDone(day, listOf(7L))
-        assertEquals(setOf(7L), marked.missionDone.on(day))
-        assertEquals(place, marked.selected) // 시트는 건드리지 않음
-        // 시트를 닫거나 다른 장소를 열어도 핀의 점은 남음
-        assertEquals(setOf(7L), marked.withoutSheet().missionDone.on(day))
-        // 이미 들어 있는 장소면 상태가 그대로 (같은 객체) → 화면을 다시 그리지 않음
-        assertSame(marked, marked.withMissionDone(day, listOf(7L)))
-        assertNotEquals(marked, marked.withMissionDone(day, listOf(8L)))
-        // 그 장소의 핀: 회색 체크 + 보라 점
-        val pin = pinLook(place, accepted = false, missionDone = 7L in marked.missionDone.on(day), categoryColor = cafeColor)
-        assertEquals(PinLook(color = QuestDoneGray.toArgb(), completed = true, missionDone = true), pin)
+    fun theInProgressPinHeightIsTheDrawnBitmapHeightInDp() {
+        // 진행 중인 핀 = 1.3배 + 말풍선. 화면 밀도 1(= dp)로 잰 그림 높이: 핀 49.4dp + 말풍선 24.2dp
+        val drawn = look(place(), accepted = true)
+        assertEquals(pinSize(drawn.scale, alert = drawn.inProgress).height, IN_PROGRESS_PIN_HEIGHT_DP, 0.001f)
+        assertEquals(73.58f, IN_PROGRESS_PIN_HEIGHT_DP, 0.01f)
+        // 화면 밀도가 달라도 dp로는 같은 높이 (그림은 밀도를 곱해 그림)
+        assertEquals(IN_PROGRESS_PIN_HEIGHT_DP * 3f, pinSize(drawn.scale * 3f, alert = true).height, 0.01f)
     }
 }

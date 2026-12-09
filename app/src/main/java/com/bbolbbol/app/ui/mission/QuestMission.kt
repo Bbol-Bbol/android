@@ -240,6 +240,19 @@ internal fun MissionResult.report(): MissionReport? = when (verdict) {
 internal fun missionStamped(photo: PhotoUploadResponse?, reported: MissionReport?, earlier: EarlierBonus? = null): Boolean =
     (photo?.missionBonusPoint != null && reported?.passed == true) || earlier?.passed == true
 
+/** 방금 올린 사진이 임무를 해낸 사진인지. "임무 완료" 도장을 찍는 규칙(missionStamped)과 같아서 의뢰서의 도장과 지도 핀의 점이 어긋나지 않음 */
+internal fun PhotoUpload.missionDone(): Boolean = missionStamped(response, reported)
+
+/**
+ * 활동 일지 한 줄(방문 하나)이 임무를 해낸 방문인지: 임무를 통과했다고 올렸거나(missionPassed) 임무 보너스를 받음.
+ * 다시 연 장소에 "임무 완료" 도장을 찍는 규칙(earlierBonus의 passed)을 그대로 씀. 임무를 모르는 옛 서버는 두 칸이 없어서(null) 늘 false
+ */
+internal fun passedMission(item: CompletionLogItem): Boolean = earlierBonus(item, histories = null).passed
+
+/** 활동 일지 줄들에서 임무를 해낸 방문의 장소를 고름. 지도는 오늘 줄로 핀의 보라 점을 정함 (data/MissionDoneStore.kt, ui/map/MapPin.kt) */
+internal fun missionPassedPlaces(completions: List<CompletionLogItem>): Set<Long> =
+    completions.filter(::passedMission).map { it.placeId }.toSet()
+
 /**
  * 사진을 올린 뒤 [사진 올리기] 자리에 보이는 글.
  *   "사진 보너스 50점과 임무 보너스 30점을 받아서 모두 1380점이 됐어요."  둘 다 받음

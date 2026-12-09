@@ -11,10 +11,12 @@ import com.bbolbbol.app.data.AcceptedQuest
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.ui.home.GeoPoint
 import com.bbolbbol.app.ui.home.distanceMeters
+import com.bbolbbol.app.ui.map.IN_PROGRESS_PIN_HEIGHT_DP
 import com.kakao.vectormap.KakaoMap
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.camera.CameraUpdateFactory
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 
 // =====================================================================================
@@ -87,8 +89,15 @@ internal const val GUIDE_MIN_METERS_PER_DP = 1.0
 /** 내 위치를 몰라 장소로만 옮길 때의 확대 정도 (화면 1dp가 이만큼(m). 360dp 폭 화면에 약 700m) */
 internal const val GUIDE_PLACE_ONLY_METERS_PER_DP = 2.0
 
-/** 두 점 둘레에 더 두는 여백(dp). 위 = 진행 중 핀의 높이, 아래 = 핀 아래의 장소 이름, 양옆 = 핀 폭과 이름 */
-private const val GUIDE_MARGIN_TOP_DP = 56
+/** 핀 그림 위로 더 띄우는 틈(dp). 핀의 맨 위("!" 말풍선)가 카테고리 버튼 줄에 딱 붙지 않게 */
+private const val GUIDE_PIN_GAP_DP = 7f
+
+/**
+ * 두 점 둘레에 더 두는 여백(dp). 위 = 진행 중 핀의 높이 + 틈, 아래 = 핀 아래의 장소 이름, 양옆 = 핀 폭과 이름.
+ * 핀은 뾰족한 끝이 좌표에 오고 그림은 그 위로 올라가므로, 위 여백은 진행 중 핀 그림의 높이에서 계산함
+ * (1.3배 핀 + "!" 말풍선 ≈ 74dp, ui/map/MapPin.kt. 말풍선이 생기기 전에는 핀만 ≈ 49dp라 56dp였음)
+ */
+internal val GUIDE_MARGIN_TOP_DP: Float = IN_PROGRESS_PIN_HEIGHT_DP + GUIDE_PIN_GAP_DP
 private const val GUIDE_MARGIN_BOTTOM_DP = 24
 private const val GUIDE_MARGIN_SIDE_DP = 48
 
@@ -170,6 +179,17 @@ internal class GuideLayout {
 }
 
 /**
+ * 길잡이가 두 점을 두지 않는 화면 가장자리(px): 가려지는 부분(layout의 top, bottom)에 핀과 이름이 들어갈 여백을 더함.
+ * 위쪽은 진행 중 핀 그림("!" 말풍선까지)이 통째로 카테고리 버튼 줄 아래에 오게 올림해서 잡음
+ */
+internal fun guideInsets(layout: GuideLayout, density: Float): ScreenInsets = ScreenInsets(
+    left = (GUIDE_MARGIN_SIDE_DP * density).toInt(),
+    top = layout.top + ceil(GUIDE_MARGIN_TOP_DP * density).toInt(),
+    right = (GUIDE_MARGIN_SIDE_DP * density).toInt(),
+    bottom = layout.bottom + (GUIDE_MARGIN_BOTTOM_DP * density).toInt(),
+)
+
+/**
  * 길잡이 지도를 맞춤: 내 위치(here)와 장소(target)가 위쪽 줄과 아래쪽 길잡이 카드 사이에 들어오게 함.
  * 내 위치를 모르거나 너무 멀면(guideFitPoint) 장소만 그 자리에 오게 함.
  * 돌려주는 값 = 맞춘 뒤의 화면 한가운데(그 주변 장소를 다시 불러오라고)와, 더 맞출 일이 없는지
@@ -178,12 +198,7 @@ internal class GuideLayout {
 internal fun fitGuideCamera(map: KakaoMap, target: GeoPoint, here: GeoPoint?, layout: GuideLayout, density: Float): Pair<GeoPoint, Boolean> {
     val settled = here != null
     val near = guideFitPoint(here, target)
-    val insets = ScreenInsets(
-        left = (GUIDE_MARGIN_SIDE_DP * density).toInt(),
-        top = layout.top + (GUIDE_MARGIN_TOP_DP * density).toInt(),
-        right = (GUIDE_MARGIN_SIDE_DP * density).toInt(),
-        bottom = layout.bottom + (GUIDE_MARGIN_BOTTOM_DP * density).toInt(),
-    )
+    val insets = guideInsets(layout, density)
     val minMetersPerPx = (if (near != null) GUIDE_MIN_METERS_PER_DP else GUIDE_PLACE_ONLY_METERS_PER_DP) / density
     val box = guideCameraBox(near ?: target, target, layout.width, layout.height, insets, minMetersPerPx)
     if (box == null) {

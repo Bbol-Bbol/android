@@ -1,12 +1,8 @@
 package com.bbolbbol.app.ui.map
 
 import androidx.compose.ui.graphics.toArgb
-import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Place
-import com.bbolbbol.app.ui.mission.PhotoUpload
-import com.bbolbbol.app.ui.mission.missionStamped
 import com.bbolbbol.app.ui.theme.QuestDoneGray
-import java.time.LocalDate
 
 // ======================================================================
 // 지도 핀의 모양 규칙. 그리기는 MapScreen.kt(showMarkers, pinBitmap)가 하고, 여기는 화면 없이 테스트함 (MapPinTest)
@@ -16,9 +12,9 @@ import java.time.LocalDate
 //   오늘 완료    회색(QuestDoneGray) + 체크. 사진 임무까지 해냈으면 오른쪽 위에 보라 점
 //   뽈뽈 추천    오른쪽 위에 노란 점 (오늘 완료한 곳에는 안 붙임)
 //
-// "사진 임무까지 해냈는지"는 서버의 장소 목록(GET /places)에 없어서 앱이 아는 만큼만 표시함 (MissionDonePlaces):
-//   - 이 앱에서 방금 올린 임무 사진 (의뢰서에 "임무 완료" 도장이 찍히는 것과 같은 규칙)
-//   - 오늘 활동 일지(GET users/me/completions)의 임무 결과 (다른 기기에서 했거나 앱을 껐다 켠 뒤)
+// "사진 임무까지 해냈는지"는 서버의 장소 목록(GET /places)에 없어서 앱이 아는 만큼만 표시함 (data/MissionDoneStore.kt):
+//   - 오늘 활동 일지(GET users/me/completions)의 임무 결과. 지도에 들어올 때마다 다시 받음 (ui/mission의 missionPassedPlaces)
+//   - 이 앱에서 방금 올린 임무 사진 (의뢰서에 "임무 완료" 도장이 찍히는 것과 같은 규칙, PhotoUpload.missionDone)
 // ======================================================================
 
 /** 진행 중인 핀을 키우는 배율 */
@@ -61,7 +57,7 @@ internal data class PinLook(
 /**
  * 장소의 핀 모양을 정함.
  *   accepted      = 수락해서 진행 중인 퀘스트의 장소인지 (QuestStore). 오늘 이미 인증했으면 진행 중으로 그리지 않음
- *   missionDone   = 오늘 사진 임무까지 해낸 장소인지 (MissionDonePlaces). 오늘 완료한(회색) 핀에만 점을 붙임
+ *   missionDone   = 오늘 사진 임무까지 해낸 장소인지 (MissionDoneStore). 오늘 완료한(회색) 핀에만 점을 붙임
  *   categoryColor = 그 장소 카테고리의 색(ARGB)
  */
 internal fun pinLook(place: Place, accepted: Boolean, missionDone: Boolean, categoryColor: Int): PinLook = PinLook(
@@ -100,30 +96,7 @@ internal fun pinSize(density: Float, alert: Boolean): PinSize {
 }
 
 /**
- * 오늘 사진 임무까지 해낸 장소들 (MapUiState.missionDone). 시트를 닫아도 지도에 남음.
- *   date = 이 목록이 어느 날의 것인지 (한국 시간). 자정이 지나면 어제 것은 쓰지 않음: 인증과 임무는 날마다 새로 함
+ * 진행 중인 핀 그림의 높이(dp): 1.3배 핀 + 그 위의 "!" 말풍선 (약 74dp).
+ * 길잡이가 지도를 맞출 때 핀 위쪽이 카테고리 버튼 줄에 가리지 않게 두는 여백의 기준 (ui/guide/QuestGuide.kt의 GUIDE_MARGIN_TOP_DP)
  */
-data class MissionDonePlaces(val date: LocalDate? = null, val placeIds: Set<Long> = emptySet()) {
-    /** today에 사진 임무까지 해낸 장소. 날짜가 바뀌었으면 빈 목록 */
-    fun on(today: LocalDate): Set<Long> = if (date == today) placeIds else emptySet()
-
-    /**
-     * today에 해낸 장소를 더함. 한번 넣은 장소는 빼지 않음 (늦게 도착한 옛 응답이 방금 올린 것을 지우지 않게).
-     * 바뀌는 것이 없으면 this를 그대로 돌려줌 (지도 핀을 괜히 다시 그리지 않게)
-     */
-    fun adding(today: LocalDate, more: Collection<Long>): MissionDonePlaces {
-        val merged = on(today) + more
-        val same = merged == placeIds && (date == today || merged.isEmpty())
-        return if (same) this else MissionDonePlaces(today, merged)
-    }
-}
-
-/**
- * 활동 일지(오늘 줄)에서 사진 임무까지 해낸 장소를 고름: 임무를 통과했다고 올렸거나(missionPassed) 임무 보너스를 받은 줄.
- * 임무를 모르는 옛 서버는 두 칸이 없어서(null) 아무 장소도 안 나옴
- */
-internal fun missionPassedPlaces(todays: List<CompletionLogItem>): Set<Long> =
-    todays.filter { it.missionPassed == true || (it.missionBonusPoint ?: 0) > 0 }.map { it.placeId }.toSet()
-
-/** 방금 올린 사진이 임무를 해낸 사진인지. 의뢰서에 "임무 완료" 도장을 찍는 규칙(missionStamped)과 같아서 도장과 핀의 점이 어긋나지 않음 */
-internal fun PhotoUpload.missionDone(): Boolean = missionStamped(response, reported)
+internal val IN_PROGRESS_PIN_HEIGHT_DP: Float = pinSize(IN_PROGRESS_SCALE, alert = true).height

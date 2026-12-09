@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.guide
 
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.ui.home.GeoPoint
+import com.bbolbbol.app.ui.map.IN_PROGRESS_PIN_HEIGHT_DP
 import kotlin.math.cos
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -127,6 +128,28 @@ class QuestGuideTest {
         // 위아래 합을 1920의 3/4(1440)으로 줄임: 위 800 → 523.6, 아래 1400 → 916.4
         assertEquals(523.6, box.screenY(palace), 0.5)
         assertEquals(1003.6, box.screenY(cityHall), 0.5)
+    }
+
+    // 위쪽 여백은 진행 중 핀 그림("!" 말풍선까지 약 74dp)보다 커서, 장소가 맨 위에 와도 핀이 카테고리 버튼 줄에 가리지 않음
+    @Test
+    fun theTopMarginKeepsTheWholeInProgressPinBelowTheTopRow() {
+        val density = 3f
+        // 위쪽 줄 240px(80dp), 아래쪽(버튼 줄 + 길잡이 카드) 700px
+        val layout = GuideLayout().apply { width = this@QuestGuideTest.width; height = this@QuestGuideTest.height; top = 240; bottom = 700 }
+        val pinHeight = IN_PROGRESS_PIN_HEIGHT_DP * density // 지도에 그려지는 진행 중 핀 그림의 높이(px). 뾰족한 끝이 장소 좌표, 그림은 그 위로
+        val margins = guideInsets(layout, density)
+        // 위 = 가려지는 240 + 올림(80.58dp x 3 = 241.74) 242, 아래 = 700 + 24dp, 양옆 = 48dp
+        assertEquals(ScreenInsets(left = 144, top = 482, right = 144, bottom = 772), margins)
+        assertTrue(margins.top - layout.top >= pinHeight)
+        // 말풍선이 생기기 전의 여백(56dp)으로는 핀 위쪽이 가렸음
+        assertTrue(56 * density < pinHeight)
+        // 북쪽에 있는 장소가 가장 위에 오는 경우: 핀의 맨 위(말풍선)가 위쪽 줄보다 아래
+        val box = guideCameraBox(cityHall, palace, width, height, margins, minMetersPerPx = 0.1)!!
+        assertEquals(482.0, box.screenY(palace), 0.5)
+        assertTrue(box.screenY(palace) - pinHeight >= layout.top)
+        // 화면 밀도가 달라도 (2.625 = 흔한 FHD+ 휴대폰)
+        val other = guideInsets(layout, 2.625f)
+        assertTrue(other.top - layout.top >= IN_PROGRESS_PIN_HEIGHT_DP * 2.625f)
     }
 
     // 화면 크기를 아직 모르면 계산하지 않음 (지도는 장소로만 옮김)

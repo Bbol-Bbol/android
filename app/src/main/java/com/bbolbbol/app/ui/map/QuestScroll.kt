@@ -128,7 +128,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 //           / 목표 2줄(연보라 칸, 점선 동그라미) / 보상 칸 2개(분홍) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
 //   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지, 맨 아래에 "행사 정보 보기"와 출처가 더 붙음 (QuestEvent.kt)
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
-//   오늘 인증을 마친 곳은 분류 칩 줄 끝에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
+//   오늘 인증을 마친 곳은 분류 칩 줄 맨 앞에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
 //   사진까지 올려 다 끝나면 보상 칸 두 개가 "받은 점수" 한 칸이 됨 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 두고 키움)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
@@ -461,12 +461,13 @@ private fun QuestPaperContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    // 오늘 인증을 마친 곳: 지도의 완료 핀과 같은 회색 칩. 도장을 못 보고 지나쳐도 오늘 끝낸 곳인지 칩 줄에서 바로 앎.
+                    // 맨 앞에 둠: 줄 끝에 두면 칩이 많을 때 종이 오른쪽 위의 CLEAR 도장(위 72dp, 오른쪽 24dp, 90dp) 밑에 깔릴 수 있음
+                    if (doneTodayChip(detail, ui.checkIn)) DoneTodayChip()
                     QuestChip(detail.categoryName, MaterialTheme.colorScheme.primaryContainer)
                     if (detail.isHot) QuestChip(HOT_LABEL, MaterialTheme.colorScheme.tertiaryContainer)
                     detailBadgeTags(detail).forEach { QuestChip(it.text, it.kind.color()) }
                     if (accepted) QuestChip("진행 중", MaterialTheme.colorScheme.primary)
-                    // 오늘 인증을 마친 곳: 지도의 완료 핀과 같은 회색 칩. 도장을 못 보고 지나쳐도 오늘 끝낸 곳인지 칩 줄에서 바로 앎
-                    if (doneTodayChip(detail, ui.checkIn)) DoneTodayChip()
                 }
                 when {
                     error != null -> Text(error, color = MaterialTheme.colorScheme.error)
