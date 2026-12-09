@@ -131,7 +131,7 @@ internal fun MissionReward?.openPoint(): Int = (this as? MissionReward.Open)?.po
 
 // ---------------- 판정 결과 창 ----------------
 
-/** 결과 창 버튼이 하는 일. UPLOAD = 이 사진을 올림, RETAKE = 카메라를 다시 엶, LATER = 창만 닫음(사진을 올리지 않음) */
+/** 결과 창 버튼이 하는 일. UPLOAD = 이 사진을 올림, RETAKE = 카메라를 다시 엶(새로 찍기 전까지 창과 사진은 그대로), LATER = 창만 닫음(사진을 올리지 않음) */
 internal enum class MissionDialogAction { UPLOAD, RETAKE, LATER }
 
 internal data class MissionDialogButton(val label: String, val action: MissionDialogAction)

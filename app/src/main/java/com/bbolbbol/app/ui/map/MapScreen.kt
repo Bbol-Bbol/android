@@ -557,7 +557,7 @@ class MapViewModel : ViewModel() {
     fun photoTaken(completionId: Long, photo: File) {
         val mission = _ui.value.mission.current
         if (mission?.judged != true) return uploadPhoto(completionId, photo)
-        dropMissionPhoto()
+        dropMissionPhoto() // 결과 창에서 [다시 찍기]로 새로 찍었으면 앞 사진을 여기서 버림 (결과 창은 아래에서 닫음)
         _ui.update { it.copy(photoError = null, mission = it.mission.copy(judging = true, result = null)) }
         judgeJob = viewModelScope.launch {
             // 사진을 줄이면서 만든 비트맵을 판정에 그대로 씀 (원본 해상도로 다시 읽지 않음). 판정은 5초 안에 끝나거나 "판정 못 함"이 됨
@@ -582,7 +582,11 @@ class MapViewModel : ViewModel() {
         if (photo != null) upload(photo.completionId, result.report()) { photo.jpeg }
     }
 
-    /** 결과 창의 [다시 찍기]·[잠시 뒤 다시]·뒤로 가기: 창을 닫고 찍은 사진을 버림. 올리지 않았으니 다시 찍을 수 있음 */
+    /**
+     * 결과 창의 [잠시 뒤 다시]·뒤로 가기: 창을 닫고 찍은 사진을 버림. 올리지 않았으니 다시 찍을 수 있음.
+     * [다시 찍기]는 이걸 부르지 않고 카메라만 엶: 새 사진을 찍어야 앞 사진이 바뀜 (photoTaken).
+     * 카메라에서 찍지 않고 돌아오면 결과 창과 앞 사진이 그대로라서 [그냥 올리기]를 할 수 있음
+     */
     fun dismissMissionResult() {
         judgedPhoto = null
         _ui.update { it.copy(mission = it.mission.copy(result = null)) }
@@ -766,16 +770,24 @@ fun MapScreen(
     // 인증 사진: 카메라 앱을 열어서 찍고, 저장되면 바로 올림. 카메라 앱에 맡기므로 카메라 권한은 필요 없음
     // 판정하는 장소 임무가 걸려 있으면 올리기 전에 휴대폰에서 사진을 보고 결과 창을 띄움 (vm.photoTaken, 아래 MissionResultDialog)
     val photoFile = remember { File(context.cacheDir, "photos/checkin.jpg").apply { parentFile?.mkdirs() } }
+    // 카메라 앱을 열어 둔 동안 true. 결과 창의 [다시 찍기]는 창이 남아 있어서, 연달아 눌러도 카메라를 한 번만 열게 함
+    var cameraOpen by remember { mutableStateOf(false) }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        cameraOpen = false
         val completionId = ui.photoFor
         if (saved && completionId != null) vm.photoTaken(completionId, photoFile)
     }
     // 방금 인증한 곳을 카드로 공유 (ui/share/ShareCard.kt). null이 아니면 공유 창이 떠 있음
     var shareCard by remember { mutableStateOf<ShareCardData?>(null) }
     fun takePhoto() {
+        if (cameraOpen) return
+        cameraOpen = true
         // 카메라 앱이 없는 기기에서는 launch가 예외를 던짐
         runCatching { cameraLauncher.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", photoFile)) }
-            .onFailure { vm.photoFailed("카메라를 열 수 없어요.") }
+            .onFailure {
+                cameraOpen = false
+                vm.photoFailed("카메라를 열 수 없어요.")
+            }
     }
 
     // 시스템 권한 창을 더 띄울 수 없으면(두 번 거부한 뒤 등) [허용] 대신 [설정 열기]를 보여줌.
@@ -1146,16 +1158,15 @@ fun MapScreen(
         )
     }
 
-    // 장소 임무: 찍은 사진의 판정 결과 창 (ui/mission/). 올릴지 다시 찍을지 여기서 정함. 뒤로 가기는 창만 닫음
+    // 장소 임무: 찍은 사진의 판정 결과 창 (ui/mission/). 올릴지 다시 찍을지 여기서 정함. 뒤로 가기는 창만 닫음.
+    // [다시 찍기]는 창과 판정해 둔 사진을 그대로 두고 카메라만 엶 → 새로 찍으면 vm.photoTaken이 창을 닫고 새 사진을 판정함,
+    // 찍지 않고 돌아오면 이 창으로 돌아와서 앞 사진을 그대로 올릴 수 있음
     ui.mission.result?.let { result ->
         val reward = missionReward(ui.mission, ui.checkIn, ui.photo, completedToday = ui.detail?.isCompleted == true, now = seoulNow())
         MissionResultDialog(missionDialogText(result, reward)) { action ->
             when (action) {
                 MissionDialogAction.UPLOAD -> vm.uploadJudged()
-                MissionDialogAction.RETAKE -> {
-                    vm.dismissMissionResult()
-                    takePhoto()
-                }
+                MissionDialogAction.RETAKE -> takePhoto()
                 MissionDialogAction.LATER -> vm.dismissMissionResult()
             }
         }
