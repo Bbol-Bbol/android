@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.title
 
 import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.Place
+import com.bbolbbol.app.data.TitleDoneStore
 import com.bbolbbol.app.ui.course.CourseProgress
 import com.bbolbbol.app.ui.course.PALACE_TOUR
 import com.bbolbbol.app.ui.course.courseProgress
@@ -364,9 +365,42 @@ class MyTitlesTest {
         assertEquals("받았어요! 지금까지 궁궐 5곳", titleInfo(done.of(TitleCode.PALACE_KEEPER)).status)
         assertEquals("받았어요! 지금까지 사진 임무 12번", titleInfo(done.of(TitleCode.MISSION_SOLVER)).status)
 
-        val unknown = titleInfo(titles(log = null, progress = null).of(TitleCode.CAFE_EXPLORER))
-        assertEquals("카페 탐험가", unknown.title)
-        assertEquals("진행 상황을 확인하지 못했어요. 마이 탭에 다시 들어와 주세요.", unknown.status)
+        // 아직 받는 중이면 확인하는 중, 요청이 실패했으면 확인하지 못했다고 알림
+        val loading = titleInfo(titles(log = null, progress = null).of(TitleCode.CAFE_EXPLORER))
+        assertEquals("카페 탐험가", loading.title)
+        assertEquals("진행 상황을 확인하는 중이에요.", loading.status)
+        val failed = titleInfo(earnedTitles(null, null, logFailed = true).of(TitleCode.CAFE_EXPLORER))
+        assertEquals("진행 상황을 확인하지 못했어요. 마이 탭에 다시 들어와 주세요.", failed.status)
+    }
+
+    // 모르는 칭호는 받는 중이면 "확인 중", 요청이 실패했으면 "모름" (카드 아래의 "불러오지 못했어요"와 같은 때).
+    // 활동 일지와 코스 진행률은 따로 받아서 실패도 따로 봄
+    @Test
+    fun unknownTitlesTellLoadingFromFailure() {
+        val loading = earnedTitles(null, null)
+        assertEquals(List(4) { "확인 중" }, loading.map(::titleCaption))
+
+        val logFailed = earnedTitles(null, null, logFailed = true)
+        assertEquals(listOf("모름", "확인 중", "모름", "모름"), logFailed.map(::titleCaption))
+        val courseFailed = earnedTitles(null, null, courseFailed = true)
+        assertEquals(listOf("확인 중", "모름", "확인 중", "확인 중"), courseFailed.map(::titleCaption))
+        assertEquals("진행 상황을 확인하지 못했어요. 마이 탭에 다시 들어와 주세요.", titleInfo(courseFailed.of(TitleCode.PALACE_KEEPER)).status)
+        assertEquals("진행 상황을 확인하는 중이에요.", titleInfo(loading.of(TitleCode.PALACE_KEEPER)).status)
+
+        // 받은 값이 있으면 실패 표시는 뜻이 없음 (다시 받기 시작하면 표시를 지우지만, 남아 있어도 받은 값을 보임)
+        val known = earnedTitles(cafes(3), course(visited = setOf(1)), logFailed = true, courseFailed = true)
+        assertEquals(listOf("Lv.1", "1/5", "0/1", "0/10"), known.map(::titleCaption))
+        assertTrue(known.none { it.failed })
+    }
+
+    // 남은 칭호를 모를 때: 받는 중이면 확인하는 중, 모두 요청 실패면 확인하지 못했다고 알림
+    @Test
+    fun nextTextTellsLoadingFromFailure() {
+        val everything = cafes(30) + missions(10) + visit(9, at = "2026-12-01T05:00:00")
+        assertEquals("다음 칭호를 확인하는 중…", nextTitleText(earnedTitles(everything, null)))
+        assertEquals("다음 칭호를 확인하지 못했어요", nextTitleText(earnedTitles(everything, null, courseFailed = true)))
+        // 아는 칭호 중에 권할 것이 있으면 그것을 권함
+        assertEquals("다음 칭호까지: 카페 2곳 더", nextTitleText(earnedTitles(cafes(1), null, courseFailed = true)))
     }
 
     // ---------------- 방금 한 인증으로 새로 받은 칭호 ----------------
@@ -451,27 +485,86 @@ class MyTitlesTest {
     fun logIsFetchedOnlyWhenATitleMayBeGained() {
         val noon = LocalDateTime.parse("2026-12-10T12:00:00")
         // 한낮에 공원을 인증함: 받을 칭호가 없음
-        assertFalse(mayGainTitle("PARK", noon, null, null))
-        assertFalse(mayGainTitle(null, noon, null, null))
+        assertFalse(mayGainTitle("PARK", noon, noon, null, null))
+        assertFalse(mayGainTitle(null, noon, noon, null, null))
         // 카페
-        assertTrue(mayGainTitle("CAFE", noon, null, null))
-        assertFalse(mayGainTitle("STUDY_CAFE", noon, null, null))
-        // 새벽: 7시대까지는 받아 봄 (서버가 적은 시각이 6시 59분일 수 있음). 8시부터는 받지 않음
-        assertTrue(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T06:30:00"), null, null))
-        assertTrue(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T07:59:59"), null, null))
-        assertFalse(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T08:00:00"), null, null))
+        assertTrue(mayGainTitle("CAFE", noon, noon, null, null))
+        assertFalse(mayGainTitle("STUDY_CAFE", noon, noon, null, null))
         // 코스: 이번 인증으로 완주했을 때만
         val four = course(visited = setOf(1, 2, 3, 4))
-        assertTrue(mayGainTitle("HERITAGE", noon, four, four.afterVisit(5)))
+        assertTrue(mayGainTitle("HERITAGE", noon, noon, four, four.afterVisit(5)))
         val two = course(visited = setOf(1, 2))
-        assertFalse(mayGainTitle("HERITAGE", noon, two, two.afterVisit(3)))
+        assertFalse(mayGainTitle("HERITAGE", noon, noon, two, two.afterVisit(3)))
         val done = course(visited = allPalaces)
-        assertFalse(mayGainTitle("HERITAGE", noon, done, done.afterVisit(5)))
+        assertFalse(mayGainTitle("HERITAGE", noon, noon, done, done.afterVisit(5)))
     }
 
+    // 새벽인지는 서버가 적은 인증 시각으로 정확히 봄 (활동 일지에 적히는 시각과 같음): 06:59까지만. 휴대폰 시각은 보지 않음
+    @Test
+    fun dawnIsJudgedByTheServerTimeWhenGiven() {
+        val phoneNoon = LocalDateTime.parse("2026-12-10T12:00:00")
+        val phoneDawn = LocalDateTime.parse("2026-12-10T06:59:59")
+        assertTrue(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T06:59:59.999"), phoneNoon, null, null))
+        assertTrue(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T00:00:00"), phoneNoon, null, null))
+        // 휴대폰은 6시 59분인데 서버가 7시 정각으로 적음: 새벽이 아니므로 일지를 받지 않음
+        assertFalse(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T07:00:00"), phoneDawn, null, null))
+        assertFalse(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T07:30:00"), phoneDawn, null, null))
+    }
+
+    // 서버가 인증 시각을 안 주면(옛 서버) 휴대폰 시각으로 넉넉히: 7시대까지는 받아 보고 8시부터는 받지 않음
+    @Test
+    fun dawnFallsBackToThePhoneClock() {
+        assertTrue(mayGainTitle("PARK", null, LocalDateTime.parse("2026-12-10T06:30:00"), null, null))
+        assertTrue(mayGainTitle("PARK", null, LocalDateTime.parse("2026-12-10T07:59:59"), null, null))
+        assertFalse(mayGainTitle("PARK", null, LocalDateTime.parse("2026-12-10T08:00:00"), null, null))
+    }
+
+    // 이미 다 받은 것을 아는 칭호는 다시 확인하지 않음: 카페 탐험가 Lv.3이면 카페 인증으로, 새벽 산책자를 받았으면 새벽 인증으로 일지를 받지 않음
+    @Test
+    fun knownDoneTitlesAreNotCheckedAgain() {
+        val noon = LocalDateTime.parse("2026-12-10T12:00:00")
+        val dawn = LocalDateTime.parse("2026-12-10T06:00:00")
+        assertFalse(mayGainTitle("CAFE", noon, noon, null, null, done = setOf(TitleCode.CAFE_EXPLORER)))
+        assertFalse(mayGainTitle("PARK", dawn, dawn, null, null, done = setOf(TitleCode.DAWN_WALKER)))
+        assertFalse(mayGainTitle("PARK", null, dawn, null, null, done = setOf(TitleCode.DAWN_WALKER)))
+        // 다른 칭호는 그대로 확인함: 새벽에 간 카페(카페만 다 받음), 한낮의 카페(새벽만 받음)
+        assertTrue(mayGainTitle("CAFE", dawn, dawn, null, null, done = setOf(TitleCode.CAFE_EXPLORER)))
+        assertTrue(mayGainTitle("CAFE", noon, noon, null, null, done = setOf(TitleCode.DAWN_WALKER)))
+        assertFalse(mayGainTitle("CAFE", dawn, dawn, null, null, done = setOf(TitleCode.CAFE_EXPLORER, TitleCode.DAWN_WALKER)))
+        // 코스 완주는 진행률로 따로 봄
+        val four = course(visited = setOf(1, 2, 3, 4))
+        assertTrue(mayGainTitle("HERITAGE", noon, noon, four, four.afterVisit(5), done = TitleCode.entries.toSet()))
+    }
+
+    // 받은 활동 일지로 다 받은 칭호를 기억해 둠 (data/TitleDoneStore.kt). 단계가 남은 칭호(카페 Lv.2)는 넣지 않음. 로그아웃하면 비움
+    @Test
+    fun doneTitlesAreRememberedFromTheLog() {
+        TitleDoneStore.clear()
+        try {
+            assertEquals(emptySet<TitleCode>(), doneTitles()) // 받은 적이 없으면 모름
+            rememberDoneTitles(cafes(10) + visit(9, at = "2026-12-01T05:00:00"))
+            assertEquals(setOf(TitleCode.DAWN_WALKER), doneTitles())
+            rememberDoneTitles(cafes(30) + missions(10))
+            assertEquals(setOf(TitleCode.CAFE_EXPLORER, TitleCode.MISSION_SOLVER), doneTitles()) // 받을 때마다 통째로 바꿈
+            rememberDoneTitles(emptyList())
+            assertEquals(emptySet<TitleCode>(), doneTitles())
+            rememberDoneTitles(cafes(30))
+            TitleDoneStore.clear() // TokenStore.clear()가 부름: 다음 계정은 앞 사람의 칭호를 모름
+            assertEquals(emptySet<TitleCode>(), doneTitles())
+        } finally {
+            TitleDoneStore.clear()
+        }
+    }
+
+    // 축하 창의 새 칭호 줄은 늘 0줄이거나 1줄: 받을 수 없는 인증이면 없고, 받을 수도 있는 인증이면 처음부터 한 줄 자리를 잡아 둠
     @Test
     fun celebrationLines() {
-        assertEquals(listOf("새 칭호: 카페 탐험가 Lv.1", "새 칭호: 새벽 산책자"), newTitleLines(listOf("카페 탐험가 Lv.1", "새벽 산책자")))
-        assertEquals(emptyList<String>(), newTitleLines(emptyList()))
+        assertEquals(emptyList<String>(), newTitleLines(null))
+        // 확인하는 중이거나 새 칭호가 없음: 보이지 않는 한 글자로 한 줄 높이만 차지함
+        assertEquals(listOf(TITLE_LINE_PLACEHOLDER), newTitleLines(emptyList()))
+        assertTrue(TITLE_LINE_PLACEHOLDER.isNotEmpty() && TITLE_LINE_PLACEHOLDER.isBlank())
+        assertEquals(listOf("새 칭호: 카페 탐험가 Lv.1"), newTitleLines(listOf("카페 탐험가 Lv.1")))
+        // 둘을 같이 받아도 한 줄 (잡아 둔 자리가 한 줄)
+        assertEquals(listOf("새 칭호: 카페 탐험가 Lv.1 · 새벽 산책자"), newTitleLines(listOf("카페 탐험가 Lv.1", "새벽 산책자")))
     }
 }

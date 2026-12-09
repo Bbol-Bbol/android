@@ -173,9 +173,11 @@ import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
 import com.bbolbbol.app.ui.theme.PlaceIcon
 import com.bbolbbol.app.ui.theme.categoryColor
+import com.bbolbbol.app.ui.title.doneTitles
 import com.bbolbbol.app.ui.title.loadAllCompletions
 import com.bbolbbol.app.ui.title.mayGainTitle
 import com.bbolbbol.app.ui.title.newTitleLines
+import com.bbolbbol.app.ui.title.rememberDoneTitles
 import com.bbolbbol.app.ui.title.titlesGainedBy
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -285,9 +287,12 @@ data class MapUiState(
     // 의뢰서에 붙는 연작 퀘스트 띠 "궁궐 순례 2/5 · 다음: 창경궁 ›" (ui/course/, QuestCourseStrip.kt). 코스 장소의 의뢰서에만 있음.
     // 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
     val course: CourseUi = CourseUi(),
-    // 이 시트에서 방금 한 도착 인증으로 새로 받은 칭호의 이름 ("카페 탐험가 Lv.1"). 축하 창에 "새 칭호: …" 한 줄로 보임 (ui/title/).
-    // 인증한 뒤 활동 일지를 받아 견주므로 축하 창이 뜬 조금 뒤에 채워짐. 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
-    val newTitles: List<String> = emptyList(),
+    // 이 시트에서 방금 한 도착 인증으로 새로 받은 칭호의 이름 ("카페 탐험가 Lv.1"). 축하 창에 "새 칭호: …" 한 줄로 보임 (ui/title/의 newTitleLines).
+    //   null    = 칭호를 받을 수 없는 인증 (또는 인증 전) → 축하 창에 줄이 없음
+    //   빈 목록 = 칭호를 받을 수도 있는 인증: 축하 창이 뜰 때부터 줄 자리를 잡아 둠. 인증한 뒤 활동 일지를 받아 견주므로 이름은 조금 뒤에 채워지고,
+    //            새 칭호가 없으면 빈 자리로 남음 (늦게 온 줄이 아래의 키워드 칩과 버튼을 밀어 내지 않게)
+    // 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
+    val newTitles: List<String>? = null,
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
@@ -297,7 +302,7 @@ data class MapUiState(
         review = review.cleared(), // 띠와 쓰기 시트를 비움. 받아 둔 키워드 목록만 남김
         mission = MissionUi(), // 임무, 마감, 판정 결과 창을 비움. 하던 판정은 MapViewModel.dropMissionPhoto가 그만둠
         course = CourseUi(), // 연작 퀘스트 띠를 비움. 받던 진행률은 detailJob과 같이 취소됨
-        newTitles = emptyList(), // 축하 창의 "새 칭호" 줄을 비움. 받던 활동 일지의 늦은 응답은 인증 id로 걸러 냄 (loadNewTitles)
+        newTitles = null, // 축하 창의 "새 칭호" 줄을 비움. 받던 활동 일지의 늦은 응답은 인증 id로 걸러 냄 (loadNewTitles)
     )
 
     /** 장소 상세를 열 때: 길잡이 장소가 아닌 다른 장소를 열면 길잡이를 닫음 (guideAfterOpening) */
@@ -307,6 +312,9 @@ data class MapUiState(
     /** 이 인증에 사진이 올라가 있는지: 이 시트에서 방금 올렸거나, 올리려 했더니 이미 올라가 있었음. 의뢰서의 둘째 목표 줄을 체크함 */
     val photoDone: Boolean get() = photo != null || photoAlready
 }
+
+/** 방금 한 도착 인증으로 새 칭호를 받았는지 견줄 값 (MapViewModel.titleCheckFor → loadNewTitles): 인증 id와 인증 전·후의 연작 퀘스트 진행률 */
+private class TitleCheck(val completionId: Long, val courseBefore: CourseProgress?, val courseAfter: CourseProgress?)
 
 class MapViewModel : ViewModel() {
     private val _ui = MutableStateFlow(MapUiState())
@@ -623,8 +631,10 @@ class MapViewModel : ViewModel() {
                 )
                 apiCall { Network.api.complete(placeId, body) }
             }
-            // 새 칭호를 견줄 인증 전 값: 이 장소의 시트가 떠 있을 때만 (아니면 축하 창도 뜨지 않음). 아래 update가 진행률을 바꾸기 전에 읽어 둠
+            // 새 칭호 (ui/title/): 칭호를 받을 수도 있는 인증이면 견줄 값을 만들어 둠. 이 장소의 시트가 떠 있을 때만 (아니면 축하 창도 뜨지 않음).
+            // 아래 update가 연작 퀘스트 진행률을 바꾸기 전의 값(인증 전)을 읽음
             val before = _ui.value.takeIf { it.selected?.placeId == placeId }
+            val titleCheck = result.getOrNull()?.let { done -> before?.let { titleCheckFor(done, it) } }
             if (result.isSuccess) {
                 AppIcon.onProgress() // 아이콘의 발바닥이 다시 기운을 차림
                 QuestStore.remove(placeId) // 진행 중 → 완료
@@ -648,34 +658,44 @@ class MapViewModel : ViewModel() {
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
                         it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
                     },
+                    // 칭호를 받을 수도 있는 인증이면 축하 창이 뜨는 순간부터 새 칭호 줄의 자리를 잡아 둠 (이름은 loadNewTitles가 채움)
+                    newTitles = if (titleCheck != null) emptyList() else null,
                 )
             }
             // 축하 창 안에서 바로 키워드를 고를 수 있게 방금 한 방문의 쓰기 초안을 열어 둠 (그 사이 시트를 닫았으면 아무것도 안 함)
             if (result.isSuccess) reviewActions.startWrite()
-            // 이번 인증으로 새로 받은 칭호가 있으면 축하 창에 한 줄을 더함
-            val done = result.getOrNull()
-            if (done != null && before != null) {
-                loadNewTitles(done.completionId, placeId, before.detail?.category ?: before.selected?.category, before.course.progress)
-            }
+            // 이번 인증으로 새로 받은 칭호가 있으면 잡아 둔 자리에 이름을 채움
+            titleCheck?.let(::loadNewTitles)
         }
     }
 
     /**
+     * 방금 한 도착 인증(done)이 칭호를 새로 받을 수도 있는 인증이면 견줄 값을, 아니면 null (ui/title/의 mayGainTitle).
+     * null이면 활동 일지를 받지 않고 축하 창에 새 칭호 줄의 자리도 잡지 않음.
+     *   before = 인증 직전의 화면 상태: 장소의 카테고리, 연작 퀘스트 진행률(코스 장소의 의뢰서가 아니거나 아직 못 받았으면 없음 → 완주 칭호는 알리지 않음)
+     * 새벽인지는 서버가 준 인증 시각으로 보고(안 주는 서버면 휴대폰 시각으로 넉넉히), 이미 다 받은 것을 아는 칭호는 뺌 (doneTitles)
+     */
+    private fun titleCheckFor(done: CompletionResponse, before: MapUiState): TitleCheck? {
+        val courseBefore = before.course.progress
+        val courseAfter = courseBefore?.afterVisit(done.placeId)
+        val category = before.detail?.category ?: before.selected?.category
+        val may = mayGainTitle(category, parseServerTime(done.completedAt), seoulNow(), courseBefore, courseAfter, doneTitles())
+        return if (may) TitleCheck(done.completionId, courseBefore, courseAfter) else null
+    }
+
+    /**
      * 방금 한 도착 인증으로 새로 받은 칭호를 찾아 축하 창에 "새 칭호: 카페 탐험가 Lv.1" 한 줄로 보임 (ui/title/MyTitles.kt).
-     * 인증한 뒤의 활동 일지 전체를 받아, 그 인증을 뺀 것과 넣은 것의 칭호를 견줌 (titlesGainedBy). 못 받으면 아무것도 안 함.
-     *   category     = 인증한 장소의 카테고리
-     *   courseBefore = 인증 전의 연작 퀘스트 진행률. 코스 장소의 의뢰서가 아니거나 아직 못 받았으면 null (그러면 완주 칭호는 알리지 않음)
-     * 칭호를 받을 수 없는 인증(카페도, 새벽도, 코스의 마지막 장소도 아님)이면 일지를 받지 않음 (mayGainTitle).
+     * 인증한 뒤의 활동 일지 전체를 받아, 그 인증을 뺀 것과 넣은 것의 칭호를 견줌 (titlesGainedBy).
+     * 못 받았거나 새 칭호가 없으면 잡아 둔 자리를 빈 채로 둠.
      * 사진 임무로 받는 임무 해결사는 사진을 올릴 때 정해져서 여기서는 나오지 않음 (마이페이지의 내 칭호 카드에서 보임).
      * 받는 사이에 시트를 닫았거나 다른 장소를 열었으면 버림 (인증 id로 확인)
      */
-    private fun loadNewTitles(completionId: Long, placeId: Long, category: String?, courseBefore: CourseProgress?) {
-        val courseAfter = courseBefore?.afterVisit(placeId)
-        if (!mayGainTitle(category, seoulNow(), courseBefore, courseAfter)) return
+    private fun loadNewTitles(check: TitleCheck) {
         viewModelScope.launch {
             val log = loadAllCompletions().getOrNull() ?: return@launch
-            val names = titlesGainedBy(log, completionId, courseBefore, courseAfter)
-            if (names.isNotEmpty()) _ui.update { if (it.checkIn?.completionId == completionId) it.copy(newTitles = names) else it }
+            rememberDoneTitles(log) // 이번에 마지막 단계까지 받았으면 다음 인증부터는 일지를 받지 않음
+            val names = titlesGainedBy(log, check.completionId, check.courseBefore, check.courseAfter)
+            if (names.isNotEmpty()) _ui.update { if (it.checkIn?.completionId == check.completionId) it.copy(newTitles = names) else it }
         }
     }
 
@@ -1314,7 +1334,7 @@ fun MapScreen(
         Celebration(
             title = "퀘스트 달성!",
             // 임무 보너스를 받을 수 있으면(판정하는 임무 + 임무를 아는 서버) 같이 알려줌.
-            // 이번 인증으로 새로 받은 칭호가 있으면 맨 아래에 "새 칭호: 카페 탐험가 Lv.1" (ui/title/)
+            // 칭호를 받을 수도 있는 인증이면 맨 아래에 한 줄 자리를 처음부터 잡아 두고, 새로 받았으면 "새 칭호: 카페 탐험가 Lv.1" (ui/title/)
             lines = celebrationLines(done, missionReward(ui.mission, done, ui.photo, completedToday = true, now = seoulNow()).openPoint()) +
                 newTitleLines(ui.newTitles),
             onDismiss = skip,

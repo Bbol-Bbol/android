@@ -159,6 +159,9 @@ data class CompletionResponse(
     val photoBonusPoint: Int, // 1시간 안에 사진을 올리면 더 받을 점수. 재방문이면 0
     val missionBonusPoint: Int? = null, // 임무를 통과한 사진을 missionDeadline까지 올리면 더 받을 점수. 첫 방문·재방문 모두 같음
     val missionDeadline: String? = null, // 임무 보너스 마감 = 인증 + 1시간. ISO-8601, 한국 시간 (예: 2026-12-09T15:05:00)
+    // 서버가 적은 인증 시각. ISO-8601, 한국 시간 (활동 일지의 completedAt과 같은 값). 새 칭호(새벽 산책자) 확인에 씀 (ui/title/).
+    // 안 주는 서버면 null. 위치 인자로 만드는 곳이 그대로 돌게 맨 뒤에 둠
+    val completedAt: String? = null,
 )
 
 /** 인증 사진 업로드 결과 */

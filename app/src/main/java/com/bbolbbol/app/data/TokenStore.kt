@@ -54,10 +54,11 @@ object TokenStore {
         }
     }
 
-    /** 로그아웃·탈퇴 시. 토큰과 "온보딩 중" 표시, 진행 중인 퀘스트, 오늘 사진 임무를 해낸 장소(지도 핀의 점)까지 모두 지움 */
+    /** 로그아웃·탈퇴 시. 토큰과 "온보딩 중" 표시, 진행 중인 퀘스트, 오늘 사진 임무를 해낸 장소(지도 핀의 점), 다 받은 것으로 아는 칭호까지 모두 지움 */
     suspend fun clear() {
         store.edit { it.clear() }
         QuestStore.clear()
         MissionDoneStore.clear()
+        TitleDoneStore.clear()
     }
 }

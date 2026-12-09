@@ -64,6 +64,7 @@ import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
 import com.bbolbbol.app.ui.title.earnedTitles
 import com.bbolbbol.app.ui.title.loadAllCompletions
+import com.bbolbbol.app.ui.title.rememberDoneTitles
 import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
@@ -421,6 +422,8 @@ class MyPageViewModel : ViewModel() {
         _ui.update { it.copy(titleFailed = false) }
         titleJob = viewModelScope.launch {
             val result = loadAllCompletions()
+            // 다 받은 칭호를 기억해 둠 → 지도가 도착 인증 뒤에 일지를 또 받을지 정할 때 씀 (ui/title/의 mayGainTitle)
+            result.getOrNull()?.let(::rememberDoneTitles)
             _ui.update { it.copy(titleFailed = result.isFailure, titleLog = result.getOrNull()) }
         }
     }
@@ -608,7 +611,10 @@ fun MyPageScreen(
 
     // 내 칭호: 활동 일지 전체와 연작 퀘스트 진행률로 셈 (ui/title/의 earnedTitles). 둘 중 하나가 새로 올 때만 다시 셈.
     // 아직 못 받은 쪽의 칭호는 "모름"으로 들어 있어서 배지 네 칸은 처음부터 그려짐
-    val titles = remember(ui.titleLog, ui.courseProgress) { earnedTitles(ui.titleLog, ui.courseProgress) }
+    // 실패 표시도 같이 넘겨서, 모르는 칭호가 "확인 중"(받는 중)인지 "모름"(요청 실패)인지 가름
+    val titles = remember(ui.titleLog, ui.courseProgress, ui.titleFailed, ui.courseFailed) {
+        earnedTitles(ui.titleLog, ui.courseProgress, logFailed = ui.titleFailed, courseFailed = ui.courseFailed)
+    }
 
     // 프로필 사진 고르기: 안드로이드 사진 선택기 (이미지만). 사진 선택기는 권한을 묻지 않음.
     // 고르지 않고 돌아오면 uri가 null이라 아무것도 안 함

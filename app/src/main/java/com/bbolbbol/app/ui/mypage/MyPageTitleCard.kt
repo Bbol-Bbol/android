@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +48,8 @@ import com.bbolbbol.app.ui.title.titleInfo
 //   다음 칭호까지: 사진 임무 1번 더
 //
 // - 배지: 받은 칭호 = 보라로 채운 원 + 흰 글자(바깥에 연보라 테), 못 받았거나 아직 모르는 칭호 = 옅은 원 + 흐린 글자
-// - 배지 아래 둘째 줄: 받았으면 "Lv.2"나 "획득", 못 받았으면 진행 "7/10", 모르면 "확인 중"
+// - 배지 아래 둘째 줄: 받았으면 "Lv.2"나 "획득", 못 받았으면 진행 "7/10", 받는 중이면 "확인 중", 요청이 실패했으면 "모름"
+// - "받은 칭호 2/4"는 네 칭호를 모두 알 때만 보임 (활동 일지와 코스 진행률이 따로 와서, 한쪽만 온 수를 보였다가 바뀌지 않게)
 // - 배지를 누르면 받는 조건과 지금 진행을 알려 주는 작은 창 (TitleInfoDialog)
 // - 맨 아래 한 줄: 가장 가까운 다음 칭호 하나 "다음 칭호까지: 카페 2곳 더"
 // - 쓰는 값: MyPageUiState.titleLog / titleFailed (마이 탭에 들어올 때마다 활동 일지 전체), courseProgress (연작 퀘스트 카드와 같은 값)
@@ -69,6 +71,13 @@ internal fun titleCardText(titles: List<TitleState>, loaded: Boolean, failed: Bo
 }
 
 /**
+ * 제목 줄 오른쪽의 "받은 칭호 2/4". 네 칭호를 모두 알 때만 보이고, 하나라도 모르면 null(숨김):
+ * 활동 일지와 코스 진행률이 따로 와서, 한쪽만 온 수를 보였다가 바뀌거나 모르는 칭호를 못 받은 것으로 세지 않게
+ */
+internal fun titleCountText(titles: List<TitleState>): String? =
+    if (titles.all { it.count != null }) "받은 칭호 ${titles.count { it.earned }}/${titles.size}" else null
+
+/**
  * 내 칭호 카드.
  *   titles = 칭호 네 개의 상태 (ui/title/의 earnedTitles). 아직 모르는 칭호도 들어 있어서 배지 네 칸은 늘 그림 (받아 오면서 카드 높이가 바뀌지 않음)
  *   loaded = 활동 일지를 받았는지, failed = 그 요청이 실패했는지
@@ -83,9 +92,7 @@ internal fun TitleCard(titles: List<TitleState>, loaded: Boolean, failed: Boolea
             // 제목 줄: 내 칭호 ........ 받은 칭호 2/4
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 OneLineText("내 칭호", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
-                if (loaded) {
-                    OneLineText("받은 칭호 ${titles.count { it.earned }}/${titles.size}", style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                }
+                titleCountText(titles)?.let { OneLineText(it, style = MaterialTheme.typography.labelLarge, color = colors.primary) }
             }
             Spacer(Modifier.height(14.dp))
             // 배지 네 칸. 칸마다 같은 폭이라 이름이 원 바로 아래 가운데에 옴
@@ -142,19 +149,21 @@ private fun TitleBadgeCell(title: TitleState, onClick: () -> Unit, modifier: Mod
     ) {
         TitleBadge(title)
         Spacer(Modifier.height(6.dp))
-        // 네 칸으로 나눈 폭에 이름("카페 탐험가")이 들어갈 때까지 글자를 줄임 (큰 글자 설정에서도 "…"으로 잘리지 않게)
+        // 이름("카페 탐험가")은 보통 한 줄. 큰 글자 설정처럼 네 칸으로 나눈 폭에 안 들어가면 띄어쓰기에서 두 줄("카페 / 탐험가")로 넘기고,
+        // 그래도 넘치면 글자를 줄임. 네 이름의 글자 수와 띄어쓰기 자리가 같아서 줄 수가 칸마다 같음. 끝까지 안 들어가면 "…"
         Text(
             title.name,
             modifier = Modifier.padding(horizontal = 2.dp),
             style = MaterialTheme.typography.labelMedium,
             color = if (title.earned) colors.onSurface else colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            maxLines = 1,
-            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp),
         )
         Spacer(Modifier.height(2.dp))
         OneLineText(
-            titleCaption(title), // "Lv.2" / "획득" / "7/10" / "확인 중"
+            titleCaption(title), // "Lv.2" / "획득" / "7/10" / "확인 중" / "모름"
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (title.earned) FontWeight.SemiBold else FontWeight.Normal),
             color = if (title.earned) colors.primary else colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
