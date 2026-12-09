@@ -266,6 +266,41 @@ class QuestScrollMissionTest {
     }
 
     @Test
+    fun aPhotoThatWasAlreadyUploadedCountsAsDoneWithoutMissionRewards() {
+        // 앞서 올린 것이 서버에는 닿았는데 응답만 못 받고 다시 올리면 "이미 올렸음"(COMPLETION4091)이 옴
+        val checkedIn = uploading.copy(checkIn = checkIn(), mission = MissionUi(current = cafeMission, deadline = LocalDateTime.of(2026, 12, 9, 15, 5)))
+        assertEquals(MissionReward.Open(30), missionReward(checkedIn.mission, checkedIn.checkIn, null, completedToday = true, now = now)) // 올리기 전에는 +30점
+        val already = checkedIn.afterUpload(41, Result.failure(ApiException("COMPLETION4091", "이미 사진을 올렸습니다.")))
+        assertTrue(already.photoAlready)
+        assertTrue(already.photoDone) // 사진을 올린 것으로 봄 → 둘째 목표 줄 체크
+        assertNull(already.photoFor) // [사진 올리기]를 치움
+        assertFalse(already.uploadingPhoto)
+        assertEquals("이 인증에는 이미 사진을 올렸어요.", already.photoError)
+        // 그때 받은 보너스를 몰라서 "임무 완료" 도장도 임무 칸("+30점")도 보이지 않음
+        assertNull(already.photo)
+        assertFalse(missionStamped(already.photo, already.mission.reported))
+        assertNull(missionReward(already.mission, already.checkIn, already.photo, completedToday = true, now = now, photoAlready = already.photoAlready))
+        assertEquals(
+            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점")),
+            rewardCells(detail("CAFE", completed = true), already.checkIn, null),
+        )
+        // 다시 받은 누적 점수를 인증 결과 글에 넣음. 다른 인증의 시트나 점수 글이 없는 시트는 그대로
+        assertEquals(1380L, already.withTotalPoint(41, 1380).checkIn?.totalPoint)
+        assertEquals(already, already.withTotalPoint(52, 1380))
+        assertEquals(uploading, uploading.withTotalPoint(41, 1380))
+        // 다른 거절과 실패는 올린 것으로 보지 않음
+        assertFalse(uploading.afterUpload(41, Result.failure(ApiException("COMPLETION4004", "사진 업로드 마감 시각이 지났습니다."))).photoDone)
+        assertFalse(uploading.afterUpload(41, Result.failure(ApiException("NETWORK", "인터넷 연결을 확인해 주세요."))).photoDone)
+        // 올린 것이 성공했으면 그 응답으로 봄 (photoAlready가 아님)
+        val uploadedNow = uploading.afterUpload(41, uploaded(30, MissionReport(cafeMission.code, passed = true)))
+        assertTrue(uploadedNow.photoDone)
+        assertFalse(uploadedNow.photoAlready)
+        // 시트를 닫으면 비움
+        assertFalse(already.withoutSheet().photoAlready)
+        assertFalse(already.withoutSheet().photoDone)
+    }
+
+    @Test
     fun anUploadThatFinishesAfterTheSheetClosedDoesNotTouchTheNewSheet() {
         val passed = MissionReport(cafeMission.code, passed = true)
         val closed = uploading.withoutSheet()

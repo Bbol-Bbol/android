@@ -243,6 +243,9 @@ data class MapUiState(
     val uploadingPhoto: Boolean = false,
     val photo: PhotoUploadResponse? = null, // 이 시트에서 방금 올린 사진
     val photoError: String? = null,
+    // 올리려 했더니 이 인증에 사진이 이미 올라가 있었음(COMPLETION4091): 앞서 올린 것이 서버에는 닿았는데 응답만 못 받았거나, 다른 기기에서 올림.
+    // 사진은 올린 것으로 보지만(목표 줄 체크, photoDone) 그때 받은 보너스는 몰라서 임무 칸과 "임무 완료" 도장은 보이지 않음
+    val photoAlready: Boolean = false,
     val categories: List<Category> = emptyList(), // 지도 위 카테고리 버튼. 못 받았으면 버튼 없이 전체를 보여줌
     val category: String? = null, // 마커를 보여줄 카테고리 코드. null = 전체
     val showRecommended: Boolean = false, // 추천 장소 목록 시트를 띄움
@@ -263,7 +266,7 @@ data class MapUiState(
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
         checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
-        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, focus = null,
+        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, photoAlready = false, focus = null,
         review = review.cleared(), // 띠와 쓰기 시트를 비움. 받아 둔 키워드 목록만 남김
         mission = MissionUi(), // 임무, 마감, 판정 결과 창을 비움. 하던 판정은 MapViewModel.dropMissionPhoto가 그만둠
     )
@@ -271,6 +274,9 @@ data class MapUiState(
     /** 장소 상세를 열 때: 길잡이 장소가 아닌 다른 장소를 열면 길잡이를 닫음 (guideAfterOpening) */
     fun closingGuideUnless(placeId: Long) =
         if (guideAfterOpening(guiding, placeId) == guiding) this else copy(guiding = null, guideCamera = GuideCamera.DONE)
+
+    /** 이 인증에 사진이 올라가 있는지: 이 시트에서 방금 올렸거나, 올리려 했더니 이미 올라가 있었음. 의뢰서의 둘째 목표 줄을 체크함 */
+    val photoDone: Boolean get() = photo != null || photoAlready
 }
 
 class MapViewModel : ViewModel() {
@@ -604,6 +610,12 @@ class MapViewModel : ViewModel() {
                 uploadPhotoWithMission(Network.api, completionId, bytes, report)
             }
             _ui.update { it.afterUpload(completionId, result) }
+            // 사진이 이미 올라가 있었으면(앞서 올린 것이 서버에는 닿았는데 응답만 못 받음 등) 그때 받은 보너스를 모름.
+            // 의뢰서의 "지금까지 모은 점수"가 낡은 값으로 남지 않게 누적 점수를 다시 받음. 못 받으면 그대로 둠
+            if (photoAlreadyUploaded(result.exceptionOrNull())) {
+                apiCall { Network.api.pointSummary() }
+                    .onSuccess { point -> _ui.update { it.withTotalPoint(completionId, point.totalPoint) } }
+            }
         }
     }
 
@@ -638,9 +650,20 @@ internal fun MapUiState.afterUpload(completionId: Long, result: Result<PhotoUplo
         photoError = rejectMessage(error),
         // 올렸거나, 다시 해도 안 되는 거절(마감이 지남, 이미 올림)이면 버튼을 치움
         photoFor = if (result.isSuccess || photoClosed(error)) null else completionId,
+        // 이미 올라가 있었으면 올린 것으로 봄 (목표 줄 체크). 받은 보너스는 몰라서 임무 칸과 도장은 없음
+        photoAlready = photoAlreadyUploaded(error),
         // 서버에 전한 임무 결과. "임무 완료" 도장과 올린 뒤 문구가 씀 (임무 없이 올렸으면 null)
         mission = mission.copy(reported = result.getOrNull()?.reported),
     )
+}
+
+/**
+ * 다시 받은 누적 점수를 방금 한 인증의 결과 글("지금까지 모은 점수는 N점이에요")에 넣음 (MapViewModel.upload).
+ * 그 인증(completionId)의 시트가 떠 있을 때만. 오늘 인증해 둔 장소를 다시 연 시트에는 점수 글이 없어서 그대로 둠
+ */
+internal fun MapUiState.withTotalPoint(completionId: Long, totalPoint: Long): MapUiState {
+    val done = checkIn?.takeIf { it.completionId == completionId } ?: return this
+    return copy(checkIn = done.copy(totalPoint = totalPoint))
 }
 
 /** 판정을 마치고 결과 창이 떠 있는 동안 들고 있는 사진. completionId = 올릴 도착 인증, jpeg = 올릴 줄인 JPEG */
@@ -1609,6 +1632,12 @@ internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.c
     "COMPLETION4004", "COMPLETION4091" -> true
     else -> false
 }
+
+/**
+ * 이 인증에 사진이 이미 올라가 있어서 거절된 것인지 (COMPLETION4091).
+ * 앞서 올린 것이 서버에는 닿았는데 응답만 못 받고 다시 올렸을 때 옴 → 실패가 아니라 "올린 것"으로 봄 (MapUiState.photoAlready)
+ */
+internal fun photoAlreadyUploaded(e: Throwable?): Boolean = (e as? ApiException)?.code == "COMPLETION4091"
 
 /** 지도 위에 띄울 위치 안내 문구. 안내할 게 없으면 null */
 internal fun locationNotice(coarse: Boolean, fine: Boolean, gpsOn: Boolean): String? = when {

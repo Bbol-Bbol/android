@@ -82,9 +82,11 @@ internal sealed interface MissionReward {
  *   photo = 이 시트에서 방금 올린 사진 (없으면 null)
  *   completedToday = 오늘 인증한 장소인지 (PlaceDetail.isCompleted)
  *   now   = 지금 시각 (한국 시간)
+ *   photoAlready = 올리려 했더니 이 인증에 사진이 이미 올라가 있었는지 (MapUiState.photoAlready)
  *
  * 숨기는 경우
  *   - 판정 없는 임무("사진 주제")
+ *   - 사진이 이미 올라가 있었음(photoAlready): 더 올릴 수 없고, 그때 임무 보너스를 받았는지도 모름
  *   - 임무를 모르는 옛 서버: 방금 한 인증이나 올린 사진의 응답에 missionBonusPoint가 없음(null)
  *   - 오늘 인증해 둔 장소를 다시 열었는데 사진을 올릴 인증이 없음 (이미 올림): 임무를 해냈는지 활동 일지로는 알 수 없음
  * 인증 전에는 서버가 점수를 주지 않아서 정해 둔 값(MISSION_BONUS_POINT)을 보임
@@ -95,8 +97,9 @@ internal fun missionReward(
     photo: PhotoUploadResponse?,
     completedToday: Boolean,
     now: LocalDateTime,
+    photoAlready: Boolean = false,
 ): MissionReward? {
-    if (mission.current?.judged != true) return null
+    if (mission.current?.judged != true || photoAlready) return null
     if (photo != null) {
         val earned = photo.missionBonusPoint ?: return null
         return when {

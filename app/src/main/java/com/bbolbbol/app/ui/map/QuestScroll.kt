@@ -419,7 +419,7 @@ private fun QuestPaperContent(
                         // 장소 임무의 보상 (ui/mission/QuestMission.kt). 판정 없는 임무와 임무를 모르는 옛 서버에서는 null이라 임무 칸이 없음.
                         // 시각을 30초마다 다시 읽어서, 열어 둔 채 임무 보너스 마감(인증 + 1시간)이 지나면 "시간 지남"으로 바뀜
                         val now by rememberSeoulNow()
-                        val missionBonus = missionReward(ui.mission, done, ui.photo, completedToday = detail.isCompleted, now = now)
+                        val missionBonus = missionReward(ui.mission, done, ui.photo, completedToday = detail.isCompleted, now = now, photoAlready = ui.photoAlready)
                         // 주소 · 거리 한 줄. 거리는 위치를 알고 아직 도착 인증 전일 때만 붙임 (distanceText: MapScreen.kt)
                         val address = detail.roadAddress ?: detail.address
                         Column(
@@ -439,7 +439,8 @@ private fun QuestPaperContent(
                         // ---- 목표 두 줄 (연보라 둥근 칸) ----
                         // "목표"/"보상" 칸 이름과 구분선은 없애고 칸 모양만으로 구분
                         // 둘째 줄은 이 장소의 오늘 임무 문장 (ui/mission/PlaceMission.kt)
-                        questGoals(arrived, photoDone = ui.photo != null, accepted, distance, detail.radius, photoGoal = ui.mission.current?.goal)
+                        // 체크는 사진이 올라가 있는지 (ui.photoDone: 방금 올렸거나, 올리려 했더니 이미 올라가 있었음)
+                        questGoals(arrived, photoDone = ui.photoDone, accepted, distance, detail.radius, photoGoal = ui.mission.current?.goal)
                             .forEach { GoalRow(it) }
 
                         // ---- 보상 칸 두 개 (판정하는 임무가 있으면 임무 칸까지 세 개) ----
@@ -530,7 +531,8 @@ private fun QuestPaperContent(
                             }
                             // 버튼을 치운 뒤에도(마감이 지남, 이미 올림) 왜 못 올렸는지는 보여줌
                             if (ui.photoError != null) {
-                                Text(ui.photoError, color = MaterialTheme.colorScheme.error)
+                                // 이미 올라가 있었던 것(photoAlready)은 실패가 아니라서 빨간색 대신 안내 글 색으로 보임
+                                Text(ui.photoError, color = if (ui.photoAlready) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                             } else if (ui.photoFor != null) {
                                 Text(photoHint(done, missionBonus.openPoint()), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 // 올린 사진이 임무 인식을 다듬는 데 쓰일 수 있다는 안내. 판정하는 임무는 판정 결과 창 아래에 있고,
