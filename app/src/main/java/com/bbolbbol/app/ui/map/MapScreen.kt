@@ -119,6 +119,11 @@ import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.course.CourseUi
+import com.bbolbbol.app.ui.course.acceptedQuestOf
+import com.bbolbbol.app.ui.course.courseCandidate
+import com.bbolbbol.app.ui.course.courseUiOf
+import com.bbolbbol.app.ui.course.loadCourseProgress
 import com.bbolbbol.app.ui.guide.GiveUpDialog
 import com.bbolbbol.app.ui.guide.GuideCamera
 import com.bbolbbol.app.ui.guide.GuideCameraEffect
@@ -272,6 +277,9 @@ data class MapUiState(
     val review: QuestReviewUi = QuestReviewUi(),
     // 의뢰서에 붙는 장소 임무: 오늘의 임무, 임무 보너스 마감, 찍은 사진의 판정과 결과 창 (ui/mission/QuestMission.kt). 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
     val mission: MissionUi = MissionUi(),
+    // 의뢰서에 붙는 연작 퀘스트 띠 "궁궐 순례 2/5 · 다음: 창경궁 ›" (ui/course/, QuestCourseStrip.kt). 코스 장소의 의뢰서에만 있음.
+    // 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
+    val course: CourseUi = CourseUi(),
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
@@ -280,6 +288,7 @@ data class MapUiState(
         photoFor = null, uploadingPhoto = false, photo = null, photoError = null, photoAlready = false, todayEarned = null, focus = null,
         review = review.cleared(), // 띠와 쓰기 시트를 비움. 받아 둔 키워드 목록만 남김
         mission = MissionUi(), // 임무, 마감, 판정 결과 창을 비움. 하던 판정은 MapViewModel.dropMissionPhoto가 그만둠
+        course = CourseUi(), // 연작 퀘스트 띠를 비움. 받던 진행률은 detailJob과 같이 취소됨
     )
 
     /** 장소 상세를 열 때: 길잡이 장소가 아닌 다른 장소를 열면 길잡이를 닫음 (guideAfterOpening) */
@@ -413,7 +422,8 @@ class MapViewModel : ViewModel() {
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(place.placeId) }
                 .onSuccess { data ->
-                    _ui.update { it.copy(detail = data, mission = it.mission.copy(current = todayMission(data))) }
+                    _ui.update { it.copy(detail = data, mission = it.mission.copy(current = todayMission(data)), course = courseSlot(data)) }
+                    launch { loadCourse(data) } // 연작 퀘스트 띠는 아래 일(사진 올릴 인증 찾기)을 기다리게 하지 않고 따로 받음
                     findPhotoTarget(data)
                 }
                 .onFailure { e ->
@@ -425,6 +435,28 @@ class MapViewModel : ViewModel() {
 
     /** 이 장소의 오늘 임무 (ui/mission/PlaceMission.kt). 장소 상세를 받을 때 정해 두고 시트가 떠 있는 동안 그대로 씀. 날짜는 서버의 "오늘"과 같게 한국 시간 */
     private fun todayMission(detail: PlaceDetail) = missionFor(detail.category, detail.placeId, seoulToday())
+
+    /**
+     * 장소 상세를 받을 때 연작 퀘스트 띠의 자리를 잡아 둠 (ui/course/): 이름과 자리가 코스 장소(다섯 궁)면 그 코스, 아니면 띠 없음.
+     * 상세와 같은 순간에 넣어야 의뢰서가 처음 그려질 때부터 띠 높이가 들어가 있어서, 펼쳐지는 중에 종이 높이가 바뀌지 않음
+     */
+    private fun courseSlot(detail: PlaceDetail) = CourseUi(courseCandidate(detail.name, detail.lat, detail.lng))
+
+    /**
+     * 연작 퀘스트 띠의 진행률을 한 번 받음 (GET /places 한 번, 캐시 없음). 코스 장소가 아니면 아무것도 안 함.
+     * detailJob 안에서 부름 → 시트를 닫거나 다른 장소를 열면 같이 취소되고, 늦은 응답은 장소 id로 한 번 더 걸러 냄.
+     * 못 받았거나, 연 장소가 코스에서 찾은 장소가 아니면(이름만 같은 다른 곳) 띠를 치움.
+     * 받는 사이에 이 장소의 도착 인증이 끝났으면(상세의 visitedBefore) 받은 값을 인증한 것으로 맞춤 (courseUiOf)
+     */
+    private suspend fun loadCourse(detail: PlaceDetail) {
+        val course = _ui.value.course.course ?: return
+        val progress = loadCourseProgress(course).getOrNull()
+        _ui.update {
+            val open = it.detail
+            if (open == null || open.placeId != detail.placeId) it
+            else it.copy(course = if (progress == null) CourseUi() else courseUiOf(course, progress, open.placeId, visited = open.visitedBefore))
+        }
+    }
 
     /** 시트를 닫거나 다른 장소를 열 때: 하던 사진 판정을 그만두고 결과 창에 걸어 둔 사진을 버림. 상태(MapUiState.mission)는 withoutSheet()가 비움 */
     private fun dropMissionPhoto() {
@@ -506,8 +538,10 @@ class MapViewModel : ViewModel() {
                         it.copy(
                             selected = place, detail = detail, moveTo = if (moveCamera) place else it.moveTo,
                             mission = it.mission.copy(current = todayMission(detail)),
+                            course = courseSlot(detail),
                         )
                     }
+                    launch { loadCourse(detail) } // 연작 퀘스트 띠 (selectPlace와 같음)
                     if (checkInWith != null && !detail.isCompleted) checkIn(placeId, checkInWith)
                     findPhotoTarget(detail)
                 }
@@ -587,8 +621,9 @@ class MapViewModel : ViewModel() {
                 reviewActions.reload(placeId)
             }
             _ui.update { ui ->
-                // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
-                val marked = if (result.isFailure) ui else ui.markedCompleted(placeId)
+                // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꾸고, 연작 퀘스트 띠도 그 장소를 가 본 곳으로 다시 셈
+                // (이미 가 본 곳이면 그대로. 서버를 다시 부르지 않음)
+                val marked = if (result.isFailure) ui else ui.afterCheckIn(placeId)
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
                 if (ui.selected?.placeId != placeId) return@update marked
                 marked.copy(
@@ -1215,6 +1250,15 @@ fun MapScreen(
                     // 한줄평 띠 → 그 장소의 한줄평 화면. 의뢰서는 닫지 않고 넘어가서 돌아오면 그대로 있고, 띠만 다시 받음 (아래 ON_RESUME)
                     onOpenReviews = { onOpenReviews(place.placeId, place.name) },
                     onWriteReview = vm.reviewActions::startWrite, // 인증 뒤 [한줄평 남기기] → 아래 QuestReviewEditor
+                    // 연작 퀘스트 띠의 "다음: ○○ ›": 다음 목적지를 진행 중인 퀘스트로 수락하고(이미 수락한 곳이면 그대로 둠) 그 길잡이를 엶.
+                    // 수락이 먼저여야 함: 길잡이는 진행 중인 퀘스트에만 떠 있고, 진행 중이 아니면 바로 닫힘 (shouldCloseGuide).
+                    // openGuide가 이 의뢰서를 스스로 닫음
+                    onCourseNext = {
+                        ui.course.progress?.nextPlace?.let { next ->
+                            if (QuestStore.accepted.value.none { it.placeId == next.placeId }) QuestStore.accept(acceptedQuestOf(next))
+                            vm.openGuide(next.placeId)
+                        }
+                    },
                 )
             }
         }
@@ -1746,6 +1790,12 @@ internal fun MapUiState.markedCompleted(placeId: Long): MapUiState = copy(
     places = places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
     selected = selected?.let { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
 )
+
+/**
+ * 도착 인증에 성공했을 때 지도 화면에 바로 반영할 것: 그 장소의 회색 핀(markedCompleted)과,
+ * 떠 있는 의뢰서의 연작 퀘스트 띠 진행률(그 장소가 코스 장소면 가 본 곳으로. ui/course/의 CourseProgress.afterVisit)
+ */
+internal fun MapUiState.afterCheckIn(placeId: Long): MapUiState = markedCompleted(placeId).let { it.copy(course = it.course.afterVisit(placeId)) }
 
 /** 다시 시도해도 사진을 올릴 수 없는 거절인지 (마감이 지났거나 이미 올림) */
 internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.code) {

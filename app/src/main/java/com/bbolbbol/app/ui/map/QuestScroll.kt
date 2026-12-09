@@ -130,6 +130,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
 //   오늘 인증을 마친 곳은 분류 칩 줄 맨 앞에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
 //   사진까지 올려 다 끝나면 보상 칸 두 개가 "받은 점수" 한 칸이 됨 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 두고 키움)
+//   연작 퀘스트 코스의 장소(궁궐 순례의 다섯 궁)면 한줄평 띠 바로 위에 "궁궐 순례 2/5 · 다음: 창경궁 ›" 띠가 붙음 (QuestCourseStrip.kt, 규칙은 ui/course/)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
 //
@@ -307,6 +308,7 @@ internal fun photoMissionText(photoBonus: Int, mission: MissionReward): String =
  *   onShareCard = 방금 인증한 곳을 [카드로 공유] (ui/share/ShareCard.kt). 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감
  *   onOpenReviews = 한줄평 띠를 누름 → 이 장소의 한줄평 화면 (ui/review/). 띠에 보일 내용은 ui.review
  *   onWriteReview = 인증 뒤 [한줄평 남기기] → 화면을 옮기지 않고 지도 화면 위에 쓰기 시트를 띄움
+ *   onCourseNext  = 연작 퀘스트 띠의 "다음: ○○ ›"를 누름 → 다음 목적지를 수락하고 길잡이를 엶. 띠에 보일 내용은 ui.course
  *   나머지 on... = 버튼을 눌렀을 때 (예전 PlaceSheet와 같음)
  */
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
@@ -328,6 +330,7 @@ internal fun QuestScrollSheet(
     onCreateUserQuest: () -> Unit,
     onOpenReviews: () -> Unit,
     onWriteReview: () -> Unit,
+    onCourseNext: () -> Unit,
 ) {
     // 종이가 펼쳐진 정도. 0 = 말려 있음, 1 = 다 펼쳐짐. 시트가 처음 뜰 때 한 번만 0 → 1
     val unroll = remember { Animatable(0f) }
@@ -405,7 +408,7 @@ internal fun QuestScrollSheet(
                     drawLine(QuestPaperEdge, Offset(size.width - w / 2, 0f), Offset(size.width - w / 2, size.height), strokeWidth = w)
                 },
         ) {
-            QuestPaperContent(name, ui, blocker, accepted, distance, onAccept, onGiveUp, onCheckIn, onTakePhoto, onShareCard, onCreateUserQuest, onOpenReviews, onWriteReview)
+            QuestPaperContent(name, ui, blocker, accepted, distance, onAccept, onGiveUp, onCheckIn, onTakePhoto, onShareCard, onCreateUserQuest, onOpenReviews, onWriteReview, onCourseNext)
         }
         // 아래 손잡이 막대. 위 막대와 똑같이 생김
         // 처음에는 (펼쳐지지 않은 종이 높이)만큼 위로 올려서 위 막대 바로 아래에 붙여 두고, 펼쳐지는 만큼 아래로 내려옴
@@ -430,6 +433,7 @@ private fun QuestPaperContent(
     onCreateUserQuest: () -> Unit,
     onOpenReviews: () -> Unit,
     onWriteReview: () -> Unit,
+    onCourseNext: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val detail = ui.detail
@@ -515,6 +519,11 @@ private fun QuestPaperContent(
                         if (detail.completedCount > 0) {
                             Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        // ---- 연작 퀘스트 띠 (옅은 보라 둥근 띠, QuestCourseStrip.kt) ----
+                        // 코스 장소(궁궐 순례의 다섯 궁)의 의뢰서에만. "궁궐 순례 2/5 · 다음: 창경궁 ›"을 누르면 다음 목적지의 길잡이로 감.
+                        // 진행률은 장소 상세와 따로 받아서 늦게 올 수 있음 → 받는 중에도 같은 높이의 띠를 먼저 그려 아래 버튼이 밀리지 않음.
+                        // 칩 줄 바로 아래가 아니라 여기 둠: 그 자리는 CLEAR·임무 완료 도장에 가림
+                        ui.course.strip(detail.placeId)?.let { CourseStripRow(it, onClick = onCourseNext) }
                         // ---- 한줄평 띠 (연보라 둥근 칸, QuestReviewStrip.kt) ----
                         // "한줄평 12" + 많이 고른 키워드 2개 + 최신 한 줄 + "보기 ›". 띠 어디를 눌러도 이 장소의 한줄평 화면으로 감
                         // 한줄평은 장소 상세와 따로 받아서 늦게 올 수 있음 → 받는 중·실패·0개·있음 모두 높이가 같아서 아래 버튼이 밀리지 않음
