@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -87,10 +89,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.dropUnlessResumed
 import com.bbolbbol.app.data.CompletionResponse
+import com.bbolbbol.app.data.PhotoUploadResponse
+import com.bbolbbol.app.ui.mission.EarlierBonus
 import com.bbolbbol.app.data.PlaceDetail
 import com.bbolbbol.app.ui.mission.MISSION_PHOTO_NOTICE
 import com.bbolbbol.app.ui.mission.MissionReward
-import com.bbolbbol.app.ui.mission.MissionStamp
 import com.bbolbbol.app.ui.mission.judged
 import com.bbolbbol.app.ui.mission.missionReward
 import com.bbolbbol.app.ui.mission.missionStamped
@@ -125,11 +128,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 //           / 목표 2줄(연보라 칸, 점선 동그라미) / 보상 칸 2개(분홍) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
 //   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지, 맨 아래에 "행사 정보 보기"와 출처가 더 붙음 (QuestEvent.kt)
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
+//   사진까지 올려 다 끝나면 그 도장이 "COMPLETE"(임무까지 해냈으면 별)로 바뀌고, 보상 칸 두 개가 "받은 점수" 한 칸이 됨 (EarnedBox, 12-10 A안)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
 //
 // 장소 임무 (ui/mission/): 목표 둘째 줄이 "사진 남기기" 대신 그 장소의 오늘 임무 문장("음료 한 잔 찍기")이 되고,
-//   판정하는 임무면 보상 칸의 사진 칸이 "사진 임무" 칸(사진 + 임무 보너스 합계)이 되고, 임무를 해낸 사진을 올리면 보라색 "임무 완료" 도장이 CLEAR 도장 맞은편(왼쪽 위)에 찍힘.
+//   판정하는 임무면 보상 칸의 사진 칸이 "사진 임무" 칸(사진 + 임무 보너스 합계)이 되고, 임무를 해낸 사진을 올리면 CLEAR 도장 대신 별 COMPLETE 도장이 찍힘.
 //   규칙과 문구는 ui/mission/QuestMission.kt, 사진 판정과 결과 창은 MapScreen.kt(MapViewModel.photoTaken)
 //
 // 쓰는 API (api-docs.json, API.csv 확인):
@@ -240,6 +244,38 @@ internal fun rewardCells(
         if (mission == null) RewardCell("사진", if (photoBonus > 0) "+${photoBonus}점" else "보너스 없음")
         else RewardCell("사진 임무", photoMissionText(photoBonus, mission)),
     )
+}
+
+/**
+ * 다 끝난 의뢰서(도착 + 사진)의 "받은 점수" 칸. total = 이 방문으로 받은 점수 합계, parts = "방문 300 · 사진 50 · 임무 30"(모르면 빈 글).
+ * 12-10 사용자 결정(A안): 다 끝났으면 보상 칸 두 개(받을 점수처럼 보임) 대신 받은 점수 한 칸, 도장은 COMPLETE 하나로 합침
+ */
+internal data class EarnedSummary(val total: Int, val parts: String)
+
+/**
+ * 받은 점수 칸에 쓸 값. 아직 사진 전이거나 받은 점수를 모르면 null이고, 그러면 보상 칸 두 개를 그대로 보임.
+ *   photo = 이 시트에서 방금 올린 사진. 방문 점수는 방금 한 인증(done)이나, 다시 연 장소면 활동 일지의 점수(todayEarned, 사진 전이라 방문 점수만)
+ *   다시 연 장소에 사진이 이미 있으면(photoAlready + earlier): 활동 일지의 합계(todayEarned)에서 보너스를 빼서 방문 점수를 셈.
+ *     사진 보너스를 모르면(포인트 내역을 못 받음) 합계만 보임
+ */
+internal fun earnedSummary(
+    done: CompletionResponse?,
+    photo: PhotoUploadResponse?,
+    todayEarned: Int?,
+    photoAlready: Boolean,
+    earlier: EarlierBonus?,
+): EarnedSummary? {
+    fun of(visit: Int, photoBonus: Int, missionBonus: Int) = EarnedSummary(
+        total = visit + photoBonus + missionBonus,
+        parts = listOfNotNull("방문 $visit", "사진 $photoBonus".takeIf { photoBonus > 0 }, "임무 $missionBonus".takeIf { missionBonus > 0 }).joinToString(" · "),
+    )
+    if (photo != null) {
+        val visit = done?.earnedPoint ?: todayEarned ?: return null
+        return of(visit, photo.bonusPoint, photo.missionBonusPoint ?: 0)
+    }
+    if (!photoAlready || earlier == null || todayEarned == null) return null
+    val photoBonus = earlier.photo ?: return EarnedSummary(todayEarned, "")
+    return of(todayEarned - photoBonus - earlier.mission, photoBonus, earlier.mission)
 }
 
 /**
@@ -463,8 +499,14 @@ private fun QuestPaperContent(
                             .forEach { GoalRow(it) }
 
                         // ---- 보상 칸 두 개 (판정하는 임무가 있으면 둘째 칸이 "사진 임무") ----
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rewardCells(detail, done, missionBonus, photoEarned = ui.mission.earlier?.photo).forEach { RewardBox(it, Modifier.weight(1f)) }
+                        // 다 끝났으면(도착 + 사진) 받은 점수 한 칸 (earnedSummary)
+                        val earned = earnedSummary(done, ui.photo, ui.todayEarned, ui.photoAlready, ui.mission.earlier)
+                        if (earned != null) {
+                            EarnedBox(earned)
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rewardCells(detail, done, missionBonus, photoEarned = ui.mission.earlier?.photo).forEach { RewardBox(it, Modifier.weight(1f)) }
+                            }
                         }
                         if (detail.completedCount > 0) {
                             Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -625,17 +667,20 @@ private fun QuestPaperContent(
             // CLEAR 도장: 도착 인증을 끝냈으면 퀘스트 제목(장소 이름) 오른쪽 아래쪽에 찍음
             // 방금 인증했으면 축하 창(폭죽, ui.celebrate)이 먼저 뜨므로, 축하 창을 닫은 뒤에 "쾅" 찍히게 함 (시연에서 잘 보이게)
             // 오늘 이미 인증해 둔 장소를 다시 열었으면 애니메이션 없이 찍힌 채로 보여줌
+            // 사진까지 올려 다 끝났으면(받은 점수 칸이 보이면) 같은 자리에 COMPLETE 도장, 임무까지 해냈으면 발바닥 대신 별 (12-10 A안).
+            // key: CLEAR에서 COMPLETE로 바뀔 때 도장을 새로 찍어 이 시트에서 사진을 올렸으면 다시 "쾅" 찍힘
             val stamped = ui.checkIn != null || detail?.isCompleted == true
             if (stamped && !ui.celebrate) {
-                ClearStamp(
-                    animate = ui.checkIn != null,
-                    // 종이 오른쪽 위 기준 고정 자리. top으로 높이, end로 오른쪽 끝과의 거리를 맞춤
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 80.dp, end = 36.dp),
-                )
-            }
-            // "임무 완료" 도장 (ui/mission/MissionViews.kt): 이 시트에서 임무를 해낸 사진을 올렸으면 CLEAR 도장 맞은편(왼쪽 위)에 찍음
-            if (missionStamped(ui.photo, ui.mission.reported, ui.mission.earlier)) {
-                MissionStamp(Modifier.align(Alignment.TopStart).padding(top = 80.dp, start = 36.dp))
+                val complete = earnedSummary(ui.checkIn, ui.photo, ui.todayEarned, ui.photoAlready, ui.mission.earlier) != null
+                key(complete) {
+                    ClearStamp(
+                        animate = if (complete) ui.photo != null else ui.checkIn != null,
+                        complete = complete,
+                        star = complete && missionStamped(ui.photo, ui.mission.reported, ui.mission.earlier),
+                        // 종이 오른쪽 위 기준 고정 자리. top으로 높이, end로 오른쪽 끝과의 거리를 맞춤
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 80.dp, end = 36.dp),
+                    )
+                }
             }
         }
     }
@@ -774,12 +819,29 @@ private fun RewardBox(cell: RewardCell, modifier: Modifier) {
 }
 
 /**
+ * 다 끝난 의뢰서의 받은 점수 칸 (보상 칸과 같은 분홍). "받은 점수" / 큰 합계 "380점" / 나눈 점수 "방문 300 · 사진 50 · 임무 30"
+ */
+@Composable
+private fun EarnedBox(earned: EarnedSummary) {
+    Surface(color = QuestRewardPink, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("받은 점수", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+            Text("${earned.total}점", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = QuestRewardInk)
+            if (earned.parts.isNotEmpty()) {
+                Text(earned.parts, style = MaterialTheme.typography.labelSmall, color = QuestRewardInk)
+            }
+        }
+    }
+}
+
+/**
  * 분홍 발바닥 CLEAR 도장. 동그라미 두 겹 테두리 안에 발바닥 + "CLEAR", 비스듬히(STAMP_TILT) 찍힘.
+ *   complete = 사진까지 다 끝남: 글이 "COMPLETE"로 바뀜. star = 임무까지 해냄: 발바닥 대신 별
  *   animate = true면 크게(2.4배) 투명하게 시작해서 통통 튀며 제자리로 내려와 "쾅" 찍히는 느낌을 줌
  *             false면(이미 인증해 둔 장소를 다시 열었을 때) 처음부터 찍혀 있음
  */
 @Composable
-private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
+private fun ClearStamp(animate: Boolean, complete: Boolean = false, star: Boolean = false, modifier: Modifier = Modifier) {
     val scale = remember { Animatable(if (animate) 2.4f else 1f) }
     val alpha = remember { Animatable(if (animate) 0f else 0.9f) }
     LaunchedEffect(Unit) {
@@ -802,8 +864,12 @@ private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(PawIcon, contentDescription = null, Modifier.size(22.dp), tint = QuestStamp)
-            Text("CLEAR", color = QuestStamp, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.4.sp)
+            Icon(if (star) Icons.Filled.Star else PawIcon, contentDescription = null, Modifier.size(22.dp), tint = QuestStamp)
+            if (complete) {
+                Text("COMPLETE", color = QuestStamp, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 0.sp)
+            } else {
+                Text("CLEAR", color = QuestStamp, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.4.sp)
+            }
         }
     }
 }

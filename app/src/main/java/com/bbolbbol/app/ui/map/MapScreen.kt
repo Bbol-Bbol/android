@@ -247,6 +247,8 @@ data class MapUiState(
     // 올리려 했더니 이 인증에 사진이 이미 올라가 있었음(COMPLETION4091): 앞서 올린 것이 서버에는 닿았는데 응답만 못 받았거나, 다른 기기에서 올림.
     // 사진은 올린 것으로 보지만(목표 줄 체크, photoDone) 그때 받은 보너스는 몰라서 임무 칸과 "임무 완료" 도장은 보이지 않음
     val photoAlready: Boolean = false,
+    // 다시 연 장소의 오늘 인증이 받은 점수(활동 일지 earnedPoint, 받은 보너스 포함). 다 끝난 의뢰서의 받은 점수 칸에 씀 (QuestScroll.kt earnedSummary)
+    val todayEarned: Int? = null,
     val categories: List<Category> = emptyList(), // 지도 위 카테고리 버튼. 못 받았으면 버튼 없이 전체를 보여줌
     val category: String? = null, // 마커를 보여줄 카테고리 코드. null = 전체
     val showRecommended: Boolean = false, // 추천 장소 목록 시트를 띄움
@@ -267,7 +269,7 @@ data class MapUiState(
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
         checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
-        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, photoAlready = false, focus = null,
+        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, photoAlready = false, todayEarned = null, focus = null,
         review = review.cleared(), // 띠와 쓰기 시트를 비움. 받아 둔 키워드 목록만 남김
         mission = MissionUi(), // 임무, 마감, 판정 결과 창을 비움. 하던 판정은 MapViewModel.dropMissionPhoto가 그만둠
     )
@@ -412,7 +414,7 @@ class MapViewModel : ViewModel() {
             val uploaded = todays != null && todays.photoUrl != null
             _ui.update {
                 it.copy(
-                    photoFor = target?.completionId, photoAlready = uploaded,
+                    photoFor = target?.completionId, photoAlready = uploaded, todayEarned = todays?.earnedPoint,
                     mission = it.mission.copy(deadline = missionDeadlineAfter(target?.completedAt)),
                 )
             }

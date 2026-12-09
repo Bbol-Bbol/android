@@ -49,15 +49,15 @@ data class MissionUi(
  * 오늘 인증해 둔 장소를 다시 열었는데 사진이 이미 올라가 있을 때, 그 인증의 임무 결과와 받은 보너스 (MapViewModel.findPhotoTarget).
  * 다시 열어도 "임무 완료" 도장과 보상 칸 점수를 그대로 보이려고 씀.
  *   mission, passed = 활동 일지 줄의 missionBonusPoint, missionPassed (서버 19부터). 옛 서버면 포인트 내역의 MISSION_BONUS로 mission만 앎
- *   photo = 포인트 내역의 PHOTO_BONUS (활동 일지에는 사진 보너스만 따로 없음)
+ *   photo = 포인트 내역의 PHOTO_BONUS (활동 일지에는 사진 보너스만 따로 없음). 포인트 내역을 못 받았으면 null(모름)
  */
-data class EarlierBonus(val photo: Int, val mission: Int, val passed: Boolean = false)
+data class EarlierBonus(val photo: Int?, val mission: Int, val passed: Boolean = false)
 
 /** 다시 연 장소의 보너스: 활동 일지 줄에 임무 칸이 있으면(서버 19) 그 값을, 없으면 포인트 내역에서 찾은 값을 씀 */
 internal fun earlierBonus(item: CompletionLogItem, histories: List<PointHistoryItem>?): EarlierBonus {
     val fromHistory = histories?.let { earlierBonus(it, item.completionId) }
     val mission = item.missionBonusPoint ?: fromHistory?.mission ?: 0
-    return EarlierBonus(photo = fromHistory?.photo ?: 0, mission = mission, passed = item.missionPassed == true || mission > 0)
+    return EarlierBonus(photo = fromHistory?.photo, mission = mission, passed = item.missionPassed == true || mission > 0)
 }
 
 // ---------------- 날짜와 시각 (한국 시간) ----------------

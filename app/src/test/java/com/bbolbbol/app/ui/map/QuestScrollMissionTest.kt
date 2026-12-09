@@ -275,6 +275,27 @@ class QuestScrollMissionTest {
     }
 
     @Test
+    fun aFinishedQuestShowsOneEarnedScoreInsteadOfTheTwoRewardCells() {
+        val done = CompletionResponse(completionId = 41, placeId = 7, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50, missionBonusPoint = 30)
+        // 사진 전: 보상 칸 두 개 그대로
+        assertNull(earnedSummary(done, null, null, photoAlready = false, earlier = null))
+        // 이 시트에서 임무 사진까지 올림
+        val photo = PhotoUploadResponse(completionId = 41, bonusPoint = 50, totalPoint = 1380, missionBonusPoint = 30)
+        assertEquals(EarnedSummary(380, "방문 300 · 사진 50 · 임무 30"), earnedSummary(done, photo, null, photoAlready = false, earlier = null))
+        // 재방문 + 임무 못 함 + 옛 서버(missionBonusPoint 없음): 방문 점수만
+        val revisit = done.copy(isFirstVisit = false, earnedPoint = 150, photoBonusPoint = 0)
+        assertEquals(EarnedSummary(150, "방문 150"), earnedSummary(revisit, photo.copy(bonusPoint = 0, missionBonusPoint = null), null, photoAlready = false, earlier = null))
+        // 다시 연 장소에서 이제 사진을 올림: 방문 점수는 활동 일지(사진 전이라 방문 점수만)
+        assertEquals(EarnedSummary(380, "방문 300 · 사진 50 · 임무 30"), earnedSummary(null, photo, 300, photoAlready = false, earlier = null))
+        // 다시 연 장소에 사진이 이미 있음: 활동 일지 합계에서 보너스를 빼서 방문 점수
+        assertEquals(EarnedSummary(380, "방문 300 · 사진 50 · 임무 30"), earnedSummary(null, null, 380, photoAlready = true, earlier = EarlierBonus(photo = 50, mission = 30, passed = true)))
+        // 포인트 내역을 못 받아 사진 보너스를 모름: 합계만
+        assertEquals(EarnedSummary(380, ""), earnedSummary(null, null, 380, photoAlready = true, earlier = EarlierBonus(photo = null, mission = 30, passed = true)))
+        // 사진이 이미 있다는 것(4091)만 알고 받은 점수는 모름: 보상 칸 그대로
+        assertNull(earnedSummary(done, null, null, photoAlready = true, earlier = null))
+    }
+
+    @Test
     fun aCheckInTurnsBothTheSearchedPinAndTheOpenedFarPinGray() {
         val near = Place(placeId = 1, name = "가까운 곳", lat = 37.5, lng = 126.9, isHot = false, isCompleted = false)
         val far = Place(placeId = 9, name = "먼 곳", lat = 37.6, lng = 127.0, isHot = false, isCompleted = false)
@@ -306,7 +327,7 @@ class QuestScrollMissionTest {
         // 서버 19는 활동 일지 줄에 임무 결과를 줌: 그 값을 먼저 쓰고, 사진 보너스는 포인트 내역에서
         val log = CompletionLogItem(completionId = 41, placeId = 7, photoUrl = "/p.jpg", missionCode = "STUDY_CAFE_SEAT", missionPassed = true, missionBonusPoint = 30)
         assertEquals(EarlierBonus(photo = 50, mission = 30, passed = true), earlierBonus(log, histories))
-        assertEquals(EarlierBonus(photo = 0, mission = 30, passed = true), earlierBonus(log, null)) // 포인트 내역을 못 받음
+        assertEquals(EarlierBonus(photo = null, mission = 30, passed = true), earlierBonus(log, null)) // 포인트 내역을 못 받음
         // 통과했는데 1시간이 지나 0점: 도장은 찍고 칸은 "시간 지남"
         val late = earlierBonus(log.copy(missionBonusPoint = 0), null)
         assertTrue(missionStamped(null, null, late))
