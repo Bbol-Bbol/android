@@ -1,0 +1,219 @@
+package com.bbolbbol.app.ui.mission
+
+import com.bbolbbol.app.data.CompletionResponse
+import com.bbolbbol.app.data.PhotoUploadResponse
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+// ======================================================================
+// 퀘스트 의뢰서(ui/map/QuestScroll.kt)에 붙는 장소 임무의 상태와 문구 규칙. 화면 없이 테스트함 (QuestMissionTest)
+//
+//   목표 둘째 줄   "사진 남기기" 대신 오늘의 임무 문장. 체크는 전처럼 사진을 올렸는지로 정함
+//   보상 칸        [첫 방문 300점] [사진 +50점] [임무 +30점]. 임무 칸은 판정하는 임무일 때만 있고, 임무를 모르는 옛 서버면 숨김
+//   [사진 올리기]  카메라 → "뽈뽈이 사진을 보는 중…" → 결과 창
+//                    통과      "뽈뽈이 음료를 찾았어요!"  [올리기]                  → 임무 통과로 올림
+//                    불통과    "음료를 찾지 못했어요"     [다시 찍기] [그냥 올리기]  → 그냥 올리면 임무 불통과로 올림
+//                    판정 못 함 "사진을 확인하지 못했어요" [잠시 뒤 다시] [그냥 올리기] → 그냥 올리면 임무 없이 올림.
+//                              저절로 올리지는 않음: 사진은 인증 하나에 한 번만 올릴 수 있어서, 올려 버리면 그 인증의 임무 기회가 사라짐
+//                  판정 없는 임무("사진 주제")는 결과 창 없이 전처럼 바로 올림
+//   올린 뒤        서버가 임무 보너스를 줬으면 "임무 완료" 도장과 +30점. 통과했는데 0점이면 시간이 지나 보너스가 없다고 알림
+//
+// 임무 보너스는 인증하고 1시간 안에 올린 사진에만 줌 (첫 방문·재방문 모두). 마감은 서버가 정하고, 앱은 보여 주기만 함
+// ======================================================================
+
+/** 판정 결과 창에 띄울 것: 어느 임무를 어떻게 판정했는지 */
+data class MissionResult(val mission: PlaceMission, val verdict: MissionVerdict)
+
+/**
+ * 의뢰서에 붙는 임무의 상태 (MapUiState.mission). 장소 시트를 닫거나 다른 장소를 열면 비움.
+ *   current  = 이 장소의 오늘 임무. 장소 상세를 받으면 정해짐 (카테고리를 알아야 해서)
+ *   deadline = 임무 보너스 마감(인증 + 1시간, 한국 시간). 이 시트에서 방금 인증했으면 서버가 준 값,
+ *              오늘 인증해 둔 장소를 다시 열었으면 활동 일지의 인증 시각 + 1시간. 모르면 null
+ *   judging  = 찍은 사진을 보는 중. [사진 올리기]가 "뽈뽈이 사진을 보는 중…"으로 바뀜
+ *   result   = 판정 결과 창. null이면 닫힘
+ *   reported = 이 시트에서 올린 사진과 함께 서버에 전한 임무 결과. 임무 없이 올렸으면 null
+ */
+data class MissionUi(
+    val current: PlaceMission? = null,
+    val deadline: LocalDateTime? = null,
+    val judging: Boolean = false,
+    val result: MissionResult? = null,
+    val reported: MissionReport? = null,
+)
+
+// ---------------- 날짜와 시각 (한국 시간) ----------------
+
+private val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
+
+/** 오늘 날짜. 서버의 "오늘"과 같게 한국 시간 기준 */
+internal fun seoulToday(): LocalDate = LocalDate.now(SEOUL)
+
+/** 지금 시각 (한국 시간). 서버가 주는 시각(인증 시각, 임무 마감)과 견줌 */
+internal fun seoulNow(): LocalDateTime = LocalDateTime.now(SEOUL)
+
+/** 서버가 준 시각("2026-12-09T14:05:00", 소수 초가 붙기도 함)을 읽음. 비었거나 모양이 다르면 null */
+internal fun parseServerTime(text: String?): LocalDateTime? =
+    text?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
+
+/** 활동 일지의 인증 시각으로 임무 보너스 마감을 계산함: 인증 + 1시간 (서버 규칙과 같게) */
+internal fun missionDeadlineAfter(completedAt: String?): LocalDateTime? = parseServerTime(completedAt)?.plusHours(1)
+
+// ---------------- 보상 칸의 임무 칸 ----------------
+
+/** 보상 칸의 임무 칸에 보일 것. 칸을 숨길 때는 null (missionReward) */
+internal sealed interface MissionReward {
+    /** 아직 받을 수 있음 → "+30점" */
+    data class Open(val point: Int) : MissionReward
+
+    /** 인증한 지 1시간이 지나 받을 수 없음 → "시간 지남" */
+    data object Expired : MissionReward
+
+    /** 받음 → "+30점" */
+    data class Earned(val point: Int) : MissionReward
+
+    /** 사진은 올렸지만 임무 보너스는 없음 (임무를 통과하지 못했거나 임무 확인 없이 올림) → "보너스 없음" */
+    data object Missed : MissionReward
+}
+
+/**
+ * 보상 칸의 임무 칸. 숨길 때는 null.
+ *   done  = 이 시트에서 방금 한 도착 인증 (없으면 null)
+ *   photo = 이 시트에서 방금 올린 사진 (없으면 null)
+ *   completedToday = 오늘 인증한 장소인지 (PlaceDetail.isCompleted)
+ *   now   = 지금 시각 (한국 시간)
+ *
+ * 숨기는 경우
+ *   - 판정 없는 임무("사진 주제")
+ *   - 임무를 모르는 옛 서버: 방금 한 인증이나 올린 사진의 응답에 missionBonusPoint가 없음(null)
+ *   - 오늘 인증해 둔 장소를 다시 열었는데 사진을 올릴 인증이 없음 (이미 올림): 임무를 해냈는지 활동 일지로는 알 수 없음
+ * 인증 전에는 서버가 점수를 주지 않아서 정해 둔 값(MISSION_BONUS_POINT)을 보임
+ */
+internal fun missionReward(
+    mission: MissionUi,
+    done: CompletionResponse?,
+    photo: PhotoUploadResponse?,
+    completedToday: Boolean,
+    now: LocalDateTime,
+): MissionReward? {
+    if (mission.current?.judged != true) return null
+    if (photo != null) {
+        val earned = photo.missionBonusPoint ?: return null
+        return when {
+            earned > 0 -> MissionReward.Earned(earned)
+            mission.reported?.passed == true -> MissionReward.Expired // 통과했는데 0점 = 1시간이 지남
+            else -> MissionReward.Missed
+        }
+    }
+    val point = when {
+        done != null -> done.missionBonusPoint ?: return null
+        completedToday && mission.deadline == null -> return null
+        else -> MISSION_BONUS_POINT
+    }
+    if (point <= 0) return null
+    val expired = mission.deadline?.let { now.isAfter(it) } == true // 마감 시각 정각까지는 받음 (서버와 같게)
+    return if (expired) MissionReward.Expired else MissionReward.Open(point)
+}
+
+/** 임무 칸의 큰 글자 */
+internal fun MissionReward.text(): String = when (this) {
+    is MissionReward.Open -> "+${point}점"
+    is MissionReward.Earned -> "+${point}점"
+    MissionReward.Expired -> "시간 지남"
+    MissionReward.Missed -> "보너스 없음"
+}
+
+/** 지금 임무 사진을 올리면 받을 임무 보너스. 받을 수 없으면 0 */
+internal fun MissionReward?.openPoint(): Int = (this as? MissionReward.Open)?.point ?: 0
+
+// ---------------- 판정 결과 창 ----------------
+
+/** 결과 창 버튼이 하는 일. UPLOAD = 이 사진을 올림, RETAKE = 카메라를 다시 엶, LATER = 창만 닫음(사진을 올리지 않음) */
+internal enum class MissionDialogAction { UPLOAD, RETAKE, LATER }
+
+internal data class MissionDialogButton(val label: String, val action: MissionDialogAction)
+
+/** 결과 창의 글과 버튼. primary = 오른쪽(주 버튼), secondary = 왼쪽 (없으면 버튼 하나) */
+internal data class MissionDialogText(
+    val title: String,
+    val body: String,
+    val primary: MissionDialogButton,
+    val secondary: MissionDialogButton? = null,
+)
+
+/** 결과 창 맨 아래에 작게 넣는 안내: 올린 사진이 임무 인식을 다듬는 데 쓰일 수 있음 */
+internal const val MISSION_PHOTO_NOTICE = "올린 사진은 임무 인식을 더 똑똑하게 만드는 데 쓰일 수 있어요."
+
+/**
+ * 판정 결과 창의 글과 버튼.
+ *   reward = 지금의 임무 칸 (missionReward). 받을 보너스가 있을 때만 점수를 말하고, 그냥 올리면 못 받는다고 알림
+ */
+internal fun missionDialogText(result: MissionResult, reward: MissionReward?): MissionDialogText {
+    val target = result.mission.target.ifEmpty { "임무 사진" }
+    val what = target + objectParticle(target)
+    val bonus = reward.openPoint()
+    val upload = MissionDialogButton("그냥 올리기", MissionDialogAction.UPLOAD)
+    return when (result.verdict) {
+        MissionVerdict.PASSED -> MissionDialogText(
+            title = "뽈뽈이 $what 찾았어요!",
+            body = when {
+                bonus > 0 -> "사진을 올리면 임무 보너스 ${bonus}점을 받아요."
+                reward == MissionReward.Expired -> "인증한 지 1시간이 지나서 임무 보너스는 받지 못해요. 사진은 올릴 수 있어요."
+                else -> "이 사진을 올릴게요."
+            },
+            primary = MissionDialogButton("올리기", MissionDialogAction.UPLOAD),
+        )
+        MissionVerdict.FAILED -> MissionDialogText(
+            title = "$what 찾지 못했어요",
+            body = "다시 찍거나 이 사진을 그대로 올릴 수 있어요." +
+                if (bonus > 0) " 그냥 올리면 임무 보너스는 받지 못해요." else "",
+            primary = MissionDialogButton("다시 찍기", MissionDialogAction.RETAKE),
+            secondary = upload,
+        )
+        MissionVerdict.UNKNOWN -> MissionDialogText(
+            title = "사진을 확인하지 못했어요",
+            body = "잠시 뒤에 다시 찍어 보거나, 임무 확인 없이 올릴 수 있어요." +
+                if (bonus > 0) " 사진은 한 번만 올릴 수 있어서, 그냥 올리면 임무 보너스는 받지 못해요." else "",
+            primary = MissionDialogButton("잠시 뒤 다시", MissionDialogAction.LATER),
+            secondary = upload,
+        )
+    }
+}
+
+/**
+ * 결과 창에서 이 사진을 올릴 때 서버에 전할 임무 결과.
+ * 통과면 통과로, 불통과인데 그냥 올리면 불통과로 전함. 판정 못 함이면 임무 필드 없이 올림 (null)
+ */
+internal fun MissionResult.report(): MissionReport? = when (verdict) {
+    MissionVerdict.PASSED -> MissionReport(mission.code, passed = true)
+    MissionVerdict.FAILED -> MissionReport(mission.code, passed = false)
+    MissionVerdict.UNKNOWN -> null
+}
+
+// ---------------- 올린 뒤 ----------------
+
+/**
+ * "임무 완료" 도장을 찍을지: 이 시트에서 임무를 통과한 사진을 올렸고, 서버가 임무를 앎.
+ * 시간이 지나 보너스를 못 받았어도 임무는 해낸 것이라 도장은 찍음 (보너스가 없다는 것은 글로 알림: photoDoneText)
+ */
+internal fun missionStamped(photo: PhotoUploadResponse?, reported: MissionReport?): Boolean =
+    photo?.missionBonusPoint != null && reported?.passed == true
+
+/**
+ * 사진을 올린 뒤 [사진 올리기] 자리에 보이는 글.
+ *   "사진 보너스 50점과 임무 보너스 30점을 받아서 모두 1380점이 됐어요."  둘 다 받음
+ *   "사진 보너스 50점을 받아서 모두 1350점이 됐어요."                     사진 보너스만 (임무 불통과, 임무 없이 올림, 옛 서버)
+ *   "임무 보너스 30점을 받아서 모두 1180점이 됐어요."                     재방문에서 임무를 해냄
+ *   "사진을 올렸어요."                                                   받은 보너스가 없음
+ * 임무를 통과했는데 서버가 0점을 줬으면(인증한 지 1시간이 지남) 뒤에 "임무 완료! (시간이 지나 보너스 없음)"을 붙임
+ */
+internal fun photoDoneText(photo: PhotoUploadResponse, reported: MissionReport?): String {
+    val missionPoint = photo.missionBonusPoint ?: 0
+    val bonuses = listOfNotNull(
+        if (photo.bonusPoint > 0) "사진 보너스 ${photo.bonusPoint}점" else null,
+        if (missionPoint > 0) "임무 보너스 ${missionPoint}점" else null,
+    )
+    val uploaded = if (bonuses.isEmpty()) "사진을 올렸어요." else "${bonuses.joinToString("과 ")}을 받아서 모두 ${photo.totalPoint}점이 됐어요."
+    val late = missionStamped(photo, reported) && missionPoint == 0
+    return if (late) "$uploaded 임무 완료! (시간이 지나 보너스 없음)" else uploaded
+}
