@@ -24,8 +24,26 @@
    - 실제 폰이나 다른 서버에 붙일 때는 `local.properties`에 `SERVER_URL=주소` 한 줄을 추가하고 다시 빌드합니다. 이 줄을 지우면 에뮬레이터용 주소로 돌아갑니다.
    - 실제 폰에서 내 PC의 서버에 붙일 때: `SERVER_URL=http://PC의_와이파이_IP:8080`. 폰과 PC가 같은 와이파이에 연결돼 있어야 합니다.
      PC의 와이파이 IP는 Mac은 `ipconfig getifaddr en0`, Windows는 `ipconfig`의 IPv4 주소로 확인합니다.
+   - 실서버(AWS)에 붙이려면 `SERVER_URL`을 바꾸지 말고 아래 "빌드 종류"의 `demo`를 고릅니다.
 5. 에뮬레이터의 내 위치를 종로구로 맞춥니다. 에뮬레이터 옆 메뉴의 ⋮ > Location에서 경복궁 근처를 찍고 Set Location.
    기본 위치는 미국이라서, 그대로 두면 지도가 미국에서 열리고 주변에 장소가 하나도 없습니다 (지도는 종로구 밖에 있어도 내 위치에서 시작합니다).
+
+## 빌드 종류: debug와 demo
+
+GitHub에서 받은 코드 그대로 두 가지 중 하나를 골라 빌드합니다.
+
+| 빌드 종류 | 접속하는 서버 | 쓰는 때 |
+| --- | --- | --- |
+| `debug` | `local.properties`의 `SERVER_URL`(없으면 에뮬레이터의 내 PC 서버 `10.0.2.2:8080`) | 평소 개발. 내 PC에서 서버를 띄워 씁니다 |
+| `demo` | 실서버 `https://54-180-70-224.sslip.io` (AWS) | 시연, 제출용 APK, 서버 없이 앱만 확인할 때 |
+
+- **Android Studio**: View > Tool Windows > Build Variants에서 `app`의 Active Build Variant를 `debug` 또는 `demo`로 고르고 ▶ 실행합니다.
+- **명령**: `./gradlew installDebug` / `./gradlew installDemo` (폰에 바로 설치). APK 파일만 만들 때는 `./gradlew assembleDemo`이고 결과는 `app/build/outputs/apk/demo/app-demo.apk`입니다.
+- `demo`는 `local.properties`의 `SERVER_URL`과 `KAKAO_DEV_TOKEN`을 쓰지 않습니다(실서버와 진짜 카카오 로그인). `KAKAO_NATIVE_APP_KEY`는 그대로 필요합니다.
+- `demo`는 Logcat에 요청 내용을 출력하지 않습니다(로그인 비밀번호가 찍히지 않게).
+- 두 빌드는 앱 ID가 같아서 한 폰에 하나만 깔립니다. 바꿔 깔면 서버가 바뀌므로 다시 로그인합니다.
+- 실서버에서 카카오 로그인을 하려면 빌드한 PC의 키 해시가 카카오 디벨로퍼스에 등록돼 있어야 합니다(위 2번). 이메일 로그인은 등록 없이 됩니다.
+- `release`는 서명 설정이 없어 쓰지 않습니다.
 
 ## 폴더 구조
 

@@ -21,6 +21,10 @@ val kakaoDevToken: String = localProperties.getProperty("KAKAO_DEV_TOKEN", "")
 val serverUrl: String = localProperties.getProperty("SERVER_URL", "").trim()
     .ifEmpty { "http://10.0.2.2:8080" }.trimEnd('/') + "/"
 
+// 실서버 주소(AWS, 시연·제출용). demo 빌드는 local.properties의 SERVER_URL과 상관없이 이 주소로 접속함.
+// 도메인이 바뀌면 이 한 줄만 고침
+val demoServerUrl = "https://54-180-70-224.sslip.io/"
+
 android {
     namespace = "com.bbolbbol.app"
     compileSdk {
@@ -47,6 +51,19 @@ android {
             optimization {
                 enable = false
             }
+        }
+        // 빌드 종류는 둘 중 하나를 골라 씀 (README "빌드 종류: debug와 demo")
+        // - debug: 개발용. local.properties의 SERVER_URL(없으면 에뮬레이터의 내 PC 서버)로 접속
+        // - demo: 시연·제출용. 실서버(demoServerUrl)로 접속
+        create("demo") {
+            initWith(getByName("debug"))
+            // 디버그 키로 서명: 카카오에 등록한 키 해시가 debug와 같고, debug 앱 위에 덮어 깔 수 있음
+            signingConfig = signingConfigs.getByName("debug")
+            // BuildConfig.DEBUG=false: Logcat 요청 본문 출력(로그인 비밀번호 포함, Network.kt)과
+            // 가짜 카카오 토큰(KakaoLogin.kt)을 끔
+            isDebuggable = false
+            buildConfigField("String", "SERVER_URL", "\"$demoServerUrl\"")
+            buildConfigField("String", "KAKAO_DEV_TOKEN", "\"\"")
         }
     }
     compileOptions {
