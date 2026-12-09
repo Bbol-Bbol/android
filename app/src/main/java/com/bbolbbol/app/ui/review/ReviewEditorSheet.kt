@@ -1,6 +1,11 @@
 package com.bbolbbol.app.ui.review
 
+import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +33,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,12 +43,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -50,17 +61,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.OnboardingInfo
+import com.bbolbbol.app.data.ReviewNetwork
 import com.bbolbbol.app.data.ReviewTagGroupItem
 import com.bbolbbol.app.data.ReviewTagListResponse
 import com.bbolbbol.app.data.reviewCall
+import com.bbolbbol.app.data.reviewCallIgnoringData
+import com.bbolbbol.app.data.reviewCallNoData
+import com.bbolbbol.app.ui.mypage.PROFILE_PHOTO_READ_FAIL
+import com.bbolbbol.app.ui.mypage.PickedPhoto
+import com.bbolbbol.app.ui.mypage.RemotePhoto
 import com.bbolbbol.app.ui.mypage.fetchCategoryNames
+import com.bbolbbol.app.ui.mypage.toProfileJpeg
 import com.bbolbbol.app.ui.theme.PillChip
 import com.bbolbbol.app.ui.userquest.QuestTextField
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.LocalDate
 
 // =====================================================================================
@@ -77,6 +102,8 @@ import java.time.LocalDate
 //   │ 한 줄                                │
 //   │ [ 어땠는지 한 줄로 남겨 주세요      ] │
 //   │                             12/100  │
+//   │ 사진                                 │
+//   │ (썸네일) [사진 붙이기] [사진 빼기]    │  ← 한 장, 선택. 앨범에서 고름. [남기기]를 누르면 한줄평 다음에 올림 (sendReview)
 //   │ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │
 //   │ (오류나 안내 한 줄)                   │
 //   │ ☐ 내 정보도 함께 보이기  20대 · 남성 · 카페·유적지 │  ← 체크하면 이 한줄평에 내 정보가 함께 보임. 옆 글은 남에게 보일 내용 그대로
@@ -103,6 +130,7 @@ import java.time.LocalDate
  *   onToggleTag     키워드 칩을 누름 (코드)
  *   onContentChange 한 줄 입력이 바뀜
  *   onShareProfileChange 체크 줄을 눌러 켜거나 끔
+ *   onPhotoChange   사진을 고름(줄여 둔 사진) / 뺌(null)
  *   onSubmit        [남기기] / [고치기]
  *   onDismiss       시트를 닫음: 끌어내림, 바깥 누름, 뒤로 가기 (적던 것이 있으면 확인 창에서 [버리기]를 누른 뒤). 보내는 중에는 닫히지 않음
  */
@@ -119,6 +147,7 @@ internal fun ReviewEditorSheet(
     onToggleTag: (String) -> Unit,
     onContentChange: (String) -> Unit,
     onShareProfileChange: (Boolean) -> Unit,
+    onPhotoChange: (PickedPhoto?) -> Unit,
     onSubmit: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -181,7 +210,7 @@ internal fun ReviewEditorSheet(
                 if (tagList == null) {
                     TagListPending(tagListError, onRetry = onLoadTags)
                 } else {
-                    EditorFields(editor, tagList, onToggleTag, onContentChange)
+                    EditorFields(editor, tagList, onToggleTag, onContentChange, onPhotoChange)
                 }
             }
 
@@ -337,13 +366,14 @@ private fun TagListPending(error: String?, onRetry: () -> Unit) {
     }
 }
 
-/** 키워드(분류별 칩)와 한 줄 입력 칸 */
+/** 키워드(분류별 칩)와 한 줄 입력 칸, 사진 */
 @Composable
 private fun EditorFields(
     editor: ReviewEditorState,
     tagList: ReviewTagListResponse,
     onToggleTag: (String) -> Unit,
     onContentChange: (String) -> Unit,
+    onPhotoChange: (PickedPhoto?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val draft = editor.draft
@@ -383,7 +413,101 @@ private fun EditorFields(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
         )
+
+        Spacer(Modifier.height(20.dp))
+        Text("사진", style = sectionTitle)
+        Spacer(Modifier.height(8.dp))
+        PhotoField(editor, onPhotoChange)
     }
+}
+
+/** 쓰기 시트의 사진 썸네일 한 변 (목록 카드의 썸네일과 같음) */
+private val EDITOR_PHOTO_SIZE = 64.dp
+
+/**
+ * 사진 한 장 붙이기 (선택): 썸네일 + [사진 붙이기](있으면 [사진 바꾸기]) + [사진 빼기].
+ * 앨범에서 고른 사진은 프로필 사진과 같은 방식으로 줄여서(toProfileJpeg) 초안에 넣어 두고, 올리는 것은 [남기기]를 누른 뒤 (sendReview).
+ * 도착 인증 사진(의뢰서의 [사진 올리기])과 따로 저장되고 점수와 상관없음
+ */
+@Composable
+private fun PhotoField(editor: ReviewEditorState, onPhotoChange: (PickedPhoto?) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val resolver = LocalContext.current.contentResolver
+    val scope = rememberCoroutineScope()
+    var readFailed by remember { mutableStateOf(false) } // 고른 사진을 읽지 못함 (지원하지 않는 형식, 지워진 파일 등)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val picked = runCatching {
+                withContext(Dispatchers.IO) { // 읽고 줄이는 일이 무거움
+                    val jpeg = resolver.toProfileJpeg(uri)
+                    PickedPhoto(jpeg, BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: error("미리보기를 못 만듦"))
+                }
+            }.getOrNull()
+            readFailed = picked == null
+            if (picked != null) onPhotoChange(picked)
+        }
+    }
+    val preview = editor.draft.photo?.preview
+    val savedUrl = editor.shownSavedPhotoUrl
+    val hasPhoto = editor.draft.photo != null || savedUrl != null
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val thumb = Modifier.size(EDITOR_PHOTO_SIZE).clip(MaterialTheme.shapes.small)
+        if (preview != null) {
+            Image(preview.asImageBitmap(), contentDescription = "붙인 사진", modifier = thumb, contentScale = ContentScale.Crop)
+        } else if (savedUrl != null) {
+            RemotePhoto(savedUrl, ContentScale.Crop, maxSide = REVIEW_PHOTO_DECODE_PX, modifier = thumb, contentDescription = "붙인 사진")
+        }
+        OutlinedButton(
+            onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            enabled = !editor.sending,
+        ) { Text(if (hasPhoto) "사진 바꾸기" else "사진 붙이기") }
+        if (hasPhoto) {
+            TextButton(onClick = { readFailed = false; onPhotoChange(null) }, enabled = !editor.sending) { Text("사진 빼기") }
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        if (readFailed) PROFILE_PHOTO_READ_FAIL else "한 장까지 붙일 수 있어요 (선택). 점수와는 상관없어요",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (readFailed) colors.error else colors.onSurfaceVariant,
+    )
+}
+
+/** 한줄평은 남았는데 사진만 올리지(떼지) 못했을 때 알리는 글. 사진은 한줄평 화면의 [수정]에서 다시 붙임 */
+internal const val PHOTO_FAILED_NOTICE = "한줄평은 저장했지만 사진은 반영하지 못했어요"
+
+/**
+ * 한줄평 하나를 서버로 보냄: ① 쓰기·고치기 → ② 사진을 골랐으면 올리고, 붙어 있던 사진을 뺐으면 뗌 (사진 API는 한줄평 id가 필요해서 ① 다음).
+ * 시트를 띄우는 화면(한줄평 화면, 지도 화면)의 상태 보관자가 부름.
+ *   실패        = ①이 실패함 (아무것도 안 남음. 시트를 둔 채 이유를 보임)
+ *   성공(true)  = 다 됨
+ *   성공(false) = ①은 됐는데 ②가 안 됨. 한줄평은 남았으므로 화면은 성공으로 닫고 PHOTO_FAILED_NOTICE를 알림
+ *                 (시트를 둔 채 다시 보내게 하면 새로 쓰기가 "이미 한줄평을 남겼어요"로 거절됨)
+ */
+internal suspend fun sendReview(send: ReviewSubmission): Result<Boolean> {
+    val reviewId = saveReview(send).getOrElse { return Result.failure(it) }
+    val photo = send.photo
+    val photoDone = when {
+        photo != null -> reviewId != null && reviewCallIgnoringData {
+            val part = MultipartBody.Part.createFormData("photo", "review.jpg", photo.jpeg.toRequestBody("image/jpeg".toMediaType()))
+            ReviewNetwork.api.uploadPhoto(reviewId, part)
+        }.isSuccess
+        send.removePhoto -> reviewId != null && reviewCallNoData { ReviewNetwork.api.deletePhoto(reviewId) }.isSuccess
+        else -> true
+    }
+    return Result.success(photoDone)
+}
+
+/**
+ * ① 쓰기·고치기. 성공하면 그 한줄평의 id (사진을 올릴 곳). 새로 쓴 한줄평의 id는 응답 본문에만 있어서,
+ * 본문을 못 읽었으면(DECODE) null: 서버에는 이미 남았으므로 성공으로 봄 (ReviewApi.kt의 reviewCallIgnoringData와 같은 이유)
+ */
+private suspend fun saveReview(send: ReviewSubmission): Result<Long?> = when (val target = send.target) {
+    is EditorTarget.Edit -> reviewCallIgnoringData { ReviewNetwork.api.edit(target.reviewId, send.request) }.map { target.reviewId }
+    is EditorTarget.Write -> reviewCall { ReviewNetwork.api.write(target.completionId, send.request) }.fold(
+        onSuccess = { Result.success(it.reviewId) },
+        onFailure = { e -> if ((e as? ApiException)?.code == "DECODE") Result.success(null) else Result.failure(e) },
+    )
 }
 
 /**

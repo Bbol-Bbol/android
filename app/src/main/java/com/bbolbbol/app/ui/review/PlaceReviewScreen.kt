@@ -62,12 +62,13 @@ import com.bbolbbol.app.data.PlaceReviewItem
 import com.bbolbbol.app.data.ReviewNetwork
 import com.bbolbbol.app.data.ReviewReportRequest
 import com.bbolbbol.app.data.reviewCall
-import com.bbolbbol.app.data.reviewCallIgnoringData
 import com.bbolbbol.app.data.reviewCallNoData
 import com.bbolbbol.app.ui.mypage.CenteredError
 import com.bbolbbol.app.ui.mypage.CenteredProgress
 import com.bbolbbol.app.ui.mypage.EmptyText
 import com.bbolbbol.app.ui.mypage.Paged
+import com.bbolbbol.app.ui.mypage.PhotoViewerDialog
+import com.bbolbbol.app.ui.mypage.PickedPhoto
 import com.bbolbbol.app.ui.mypage.ProfileAvatar
 import com.bbolbbol.app.ui.mypage.RemotePhoto
 import com.bbolbbol.app.ui.mypage.SubPageLayout
@@ -97,7 +98,7 @@ import java.time.LocalDate
 //                                  같은 한줄평이 아래 목록에도 그대로 나옴
 //   안 쓴 방문 배너                "한줄평을 안 쓴 방문이 2번 있어요" [한줄평 쓰기]. 쓸 수 있는 방문이 있을 때만
 //   한줄평 목록                    최신순. 끝에 닿으면 다음 쪽을 받음
-//     남의 한줄평: 프로필, 닉네임, "12월 6일 방문", 내용, 사진, 키워드 칩, ⋮ → [신고하기]
+//     남의 한줄평: 프로필, 닉네임, "12월 6일 방문", 내용, 사진(누르면 크게 보기), 키워드 칩, ⋮ → [신고하기]
 //     내 한줄평  : 연보라 테두리와 "내 한줄평" 뱃지, [수정] [삭제]. 숨겨졌으면 "신고가 쌓여 다른 사람에게는 보이지 않아요"
 //     쓴 사람이 자기 정보를 공개한 한줄평은 날짜 앞에 "20대 · 남성 · 카페 · "가 붙음 (나와 겹치는 관심사는 보라색)
 //
@@ -106,7 +107,7 @@ import java.time.LocalDate
 //   ReviewEditorSheet.kt       쓰기·고치기
 //   ReviewDialogs.kt           신고 사유 고르기, 삭제 확인
 //
-// 쓰는 API (ReviewApi.kt): 장소 한줄평, 키워드 목록, 쓰기, 고치기, 지우기, 신고
+// 쓰는 API (ReviewApi.kt): 장소 한줄평, 키워드 목록, 쓰기, 고치기, 사진 올리기·떼기, 지우기, 신고
 // 그 밖에 팀 API 둘: 카테고리 이름(쓴 사람의 관심사 글자), 내 온보딩 값(쓰기 시트의 "내 정보도 함께 보이기" 미리보기)
 // 상태를 바꾸는 규칙은 PlaceReviewState.kt, 문구는 ReviewLogic.kt (둘 다 화면 없이 테스트함)
 // =====================================================================================
@@ -209,22 +210,20 @@ internal class PlaceReviewViewModel(private val savedStateHandle: SavedStateHand
     fun editContent(text: String) = _ui.update { it.editContent(text) }
     fun toggleTag(code: String) = _ui.update { it.toggleTag(code) }
     fun setShareProfile(checked: Boolean) = _ui.update { it.editShareProfile(checked) }
+    fun setPhoto(photo: PickedPhoto?) = _ui.update { it.editPhoto(photo) }
     fun closeEditor() = _ui.update { it.closeEditor() }
 
     /**
      * 쓰기 시트의 [남기기]. 보내기 전 검사에 걸리거나 이미 보내는 중이면 보내지 않음 (beginSubmit).
-     * 응답 본문은 쓰지 않고(목록을 다시 받음) HTTP 성공만 봄 (ReviewApi.kt의 reviewCallIgnoringData)
+     * 한줄평을 보내고 사진을 골랐으면 이어서 올림 (ReviewEditorSheet.kt의 sendReview). 응답은 목록에 끼우지 않고 목록을 다시 받음
      */
     fun submit() {
         val started = _ui.value.beginSubmit()
         _ui.value = started.state
         val send = started.send ?: return
         viewModelScope.launch {
-            val result = when (val target = send.target) {
-                is EditorTarget.Write -> reviewCallIgnoringData { ReviewNetwork.api.write(target.completionId, send.request) }
-                is EditorTarget.Edit -> reviewCallIgnoringData { ReviewNetwork.api.edit(target.reviewId, send.request) }
-            }
-            finish(result.fold(onSuccess = { _ui.value.afterSubmitSuccess() }, onFailure = { _ui.value.afterSubmitFailure(it) }))
+            val result = sendReview(send)
+            finish(result.fold(onSuccess = { _ui.value.afterSubmitSuccess(photoDone = it) }, onFailure = { _ui.value.afterSubmitFailure(it) }))
         }
     }
 
@@ -342,6 +341,7 @@ internal fun PlaceReviewScreen(onBack: () -> Unit, vm: PlaceReviewViewModel = vi
             onToggleTag = vm::toggleTag,
             onContentChange = vm::editContent,
             onShareProfileChange = vm::setShareProfile,
+            onPhotoChange = vm::setPhoto,
             onSubmit = vm::submit,
             onDismiss = vm::closeEditor,
         )
@@ -569,8 +569,8 @@ private val AVATAR_SIZE = 40.dp
 /** 한줄평 사진 썸네일 한 변 */
 private val REVIEW_PHOTO_SIZE = 64.dp
 
-/** 썸네일을 줄여 읽는 긴 변 px (활동 일지 썸네일과 같은 값) */
-private const val REVIEW_PHOTO_DECODE_PX = 384
+/** 썸네일을 줄여 읽는 긴 변 px (활동 일지 썸네일과 같은 값). 쓰기 시트의 썸네일도 같이 씀 */
+internal const val REVIEW_PHOTO_DECODE_PX = 384
 
 /** [수정] [삭제] 글자 둘레에 더하는 누르는 여백. 두 글자 사이(16dp)의 절반이라 누르는 영역이 겹치지 않음 */
 private val ACTION_TOUCH_H = 8.dp
@@ -583,7 +583,7 @@ private val ACTION_TOUCH_V = 14.dp
  *   similar    : "나와 취향이 비슷한 사람" 칸의 카드 → 연보라 바탕(QuestRewardBg)으로 아래 목록의 흰 카드와 구분.
  *                연보라가 화면 바탕(연하늘)과 밝기가 거의 같아 카드 끝이 안 보이므로 키워드 칩과 같은 옅은 선(outlineVariant)을 두름.
  *                진한 연보라 테두리(QuestRod)는 "내 한줄평" 표시라서 여기에는 쓰지 않음
- * 내용이 없으면(키워드만 고름) 내용 줄을, 키워드가 없으면 칩 줄을 안 그림. 사진이 있으면 내용 오른쪽에 썸네일
+ * 내용이 없으면(키워드만 고름) 내용 줄을, 키워드가 없으면 칩 줄을 안 그림. 사진이 있으면 내용 오른쪽에 썸네일 (누르면 크게 보기: 활동 일지와 같은 창)
  *   categoryNames = 카테고리 코드 → 이름. 쓴 사람의 관심사 글자에 씀
  */
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
@@ -639,6 +639,8 @@ private fun ReviewCard(
 
             val content = item.content
             val photoUrl = item.photoUrl
+            var viewingPhoto by remember { mutableStateOf(false) } // 썸네일을 눌러 사진을 크게 보는 중
+            if (photoUrl != null && viewingPhoto) PhotoViewerDialog(photoUrl, onDismiss = { viewingPhoto = false })
             if (content != null || photoUrl != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     // 100자 한 줄은 서너 줄로 접힘. 사진이 있으면 그 옆에서 접힘
@@ -652,7 +654,8 @@ private fun ReviewCard(
                             modifier = Modifier
                                 .size(REVIEW_PHOTO_SIZE)
                                 .clip(MaterialTheme.shapes.small)
-                                .background(colors.surfaceVariant), // 받는 중/실패일 때 보이는 칸
+                                .background(colors.surfaceVariant) // 받는 중/실패일 때 보이는 칸
+                                .clickable(onClickLabel = "크게 보기") { viewingPhoto = true },
                         )
                     }
                 }

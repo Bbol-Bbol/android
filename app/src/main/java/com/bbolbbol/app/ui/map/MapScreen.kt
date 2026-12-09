@@ -398,6 +398,7 @@ class MapViewModel : ViewModel() {
      */
     fun checkIn(placeId: Long, freshLocation: suspend () -> Location?) {
         _ui.update { it.copy(checkingIn = true, checkInError = null) }
+        reviewActions.loadTags() // 축하 창의 빠른 키워드(QuestReviewQuickPick.kt)에 쓸 목록을 인증하는 동안 미리 받음. 받아 뒀으면 아무것도 안 함
         viewModelScope.launch {
             val location = freshLocation()
             val result = if (location == null) {
@@ -435,6 +436,8 @@ class MapViewModel : ViewModel() {
                     },
                 )
             }
+            // 축하 창 안에서 바로 키워드를 고를 수 있게 방금 한 방문의 쓰기 초안을 열어 둠 (그 사이 시트를 닫았으면 아무것도 안 함)
+            if (result.isSuccess) reviewActions.startWrite()
         }
     }
 
@@ -872,19 +875,45 @@ fun MapScreen(
         }
     }
 
-    // 방금 인증에 성공했으면 장소 시트 위에 축하 창(폭죽)
+    // 방금 인증에 성공했으면 장소 시트 위에 축하 창(폭죽). 그 안에서 방금 한 방문의 한줄평 키워드를 바로 고름 (QuestReviewQuickPick.kt)
     ui.checkIn?.takeIf { ui.celebrate }?.let { done ->
+        val editor = ui.review.editor
+        val tagList = ui.review.tagList
+        // [건너뛰기]·[좋아요], 카드 밖 누름, 뒤로 가기: 축하 창을 닫고 고르던 키워드도 버림 (나중에 의뢰서의 [한줄평 남기기]로 쓸 수 있음).
+        // 보내는 중에는 닫지 않음: 남겨지면 축하 창이 알아서 닫히고(QuestReviewController.submit), 실패하면 이유가 축하 창에 보임
+        val skip = {
+            if (editor?.sending != true) {
+                vm.celebrated()
+                vm.reviewActions.closeEditor()
+            }
+        }
         Celebration(
             title = "퀘스트 달성!",
             lines = celebrationLines(done),
-            onDismiss = vm::celebrated,
+            onDismiss = skip,
+            // 키워드 목록을 못 받았으면(한줄평을 모르는 옛 서버 등) 예전처럼 [좋아요]만 있는 축하 창
+            extra = if (editor == null || tagList == null) null else {
+                {
+                    QuickReviewPick(
+                        placeName = ui.selected?.name.orEmpty(),
+                        editor = editor,
+                        tags = quickPickTags(tagList, ui.review.page?.tagCounts.orEmpty()), // 이 장소에서 많이 고른 키워드를 앞에
+                        maxTags = tagList.maxTags,
+                        onToggle = vm.reviewActions::toggleTag,
+                        onMore = vm::celebrated, // 축하 창만 닫음 → 같은 초안으로 아래의 쓰기 시트가 뜸
+                        onSkip = skip,
+                        onSubmit = vm.reviewActions::submit,
+                    )
+                }
+            },
         )
     }
 
     shareCard?.let { ShareCardDialog(it, onDismiss = { shareCard = null }) }
 
-    // 의뢰서의 [한줄평 남기기]로 여는 쓰기 시트. 화면을 옮기지 않고 의뢰서 위에 띄움 (QuestReviewStrip.kt)
-    QuestReviewEditor(ui.review, vm.reviewActions)
+    // 한줄평 쓰기 시트: 의뢰서의 [한줄평 남기기]나 축하 창의 [키워드 더 보기 · 한 줄 쓰기]로 엶. 화면을 옮기지 않고 의뢰서 위에 띄움 (QuestReviewStrip.kt).
+    // 축하 창이 떠 있는 동안에는 같은 초안을 축하 창이 보여 주므로 띄우지 않음
+    if (!ui.celebrate) QuestReviewEditor(ui.review, vm.reviewActions)
     // 한줄평 띠로 한줄평 화면에 갔다가 돌아오면 띠를 다시 받음 (그 화면에서 한줄평을 쓰거나 지웠을 수 있음)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.reviewActions.mapResumed() }
 

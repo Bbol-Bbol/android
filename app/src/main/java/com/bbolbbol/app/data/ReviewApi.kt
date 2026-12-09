@@ -75,7 +75,7 @@ interface ReviewApi {
 
     /**
      * 내 한줄평에 사진 한 장을 올림 (이미 있으면 바꿈). 파트 이름은 photo, JPEG나 PNG, 10MB까지. 성공하면 HTTP 201.
-     * 화면은 아직 쓰지 않음 (18단계는 목록에서 사진을 보여 주기만 함)
+     * 쓰기 시트에서 사진을 골랐을 때 한줄평을 보낸 다음에 부름 (ui/review/ReviewEditorSheet.kt의 sendReview)
      */
     @Multipart
     @POST("reviews/{reviewId}/photo")
@@ -84,7 +84,7 @@ interface ReviewApi {
         @Part photo: MultipartBody.Part,
     ): ApiResponse<MyPlaceReview>
 
-    /** 내 한줄평의 사진 지우기. 사진이 없어도 성공. 성공하면 data는 null. 화면은 아직 쓰지 않음 */
+    /** 내 한줄평의 사진 지우기. 사진이 없어도 성공. 성공하면 data는 null. 고치기 시트에서 [사진 빼기]를 했을 때 부름 (sendReview) */
     @DELETE("reviews/{reviewId}/photo")
     suspend fun deletePhoto(@Path("reviewId") reviewId: Long): ApiResponse<Unit>
 

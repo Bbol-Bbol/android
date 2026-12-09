@@ -12,6 +12,7 @@ import com.bbolbbol.app.data.ReviewWriter
 import com.bbolbbol.app.data.WritableVisit
 import com.bbolbbol.app.data.fieldErrorsOf
 import com.bbolbbol.app.data.parseReviewTime
+import com.bbolbbol.app.ui.mypage.PickedPhoto
 import com.bbolbbol.app.ui.userquest.publicAgeText
 import com.bbolbbol.app.ui.userquest.publicGenderText
 import java.time.LocalDate
@@ -172,8 +173,16 @@ internal fun reviewInfoLine(item: PlaceReviewItem, categoryNames: Map<String, St
 /**
  * 쓰기 시트에 적는 중인 값. tags는 고른 키워드 코드 (고른 순서).
  * shareProfile = "내 정보도 함께 보이기"에 체크함. 새로 쓸 때는 늘 꺼진 채로 시작함 (마지막 선택을 기억하지 않음)
+ * photo        = 앨범에서 새로 고른 사진 (아직 안 올림. [남기기]를 누르면 한줄평을 보낸 다음에 올림: ReviewEditorSheet.kt의 sendReview)
+ * removePhoto  = 고칠 때 붙어 있던 사진(ReviewEditorState.savedPhotoUrl)을 떼기로 함
  */
-data class ReviewDraft(val content: String = "", val tags: List<String> = emptyList(), val shareProfile: Boolean = false)
+data class ReviewDraft(
+    val content: String = "",
+    val tags: List<String> = emptyList(),
+    val shareProfile: Boolean = false,
+    val photo: PickedPhoto? = null,
+    val removePhoto: Boolean = false,
+)
 
 /** 쓰기 시트가 어디로 보낼지: 새로 쓰기(방문 id)나 고치기(한줄평 id). visitedAt은 시트 위쪽에 보일 방문 시각 */
 sealed interface EditorTarget {
@@ -189,6 +198,7 @@ sealed interface EditorTarget {
  *   sending   = 서버로 나가 있음 ([남기기]를 끄고 시트가 닫히지 않게 함)
  *   error     = 보내기 전 검사에 걸렸거나 서버가 거절한 이유. 값을 고치면 지움
  *   tagNotice = 키워드를 한도보다 더 고르려 할 때의 안내. 키워드를 다시 누르면 지움
+ *   savedPhotoUrl = 고칠 때 이미 붙어 있는 사진 ("/files/reviews/..."). 새로 쓰기이거나 사진이 없으면 null
  */
 data class ReviewEditorState(
     val target: EditorTarget,
@@ -197,6 +207,7 @@ data class ReviewEditorState(
     val sending: Boolean = false,
     val error: String? = null,
     val tagNotice: String? = null,
+    val savedPhotoUrl: String? = null,
 )
 
 /** 방문 하나에 새로 쓰는 시트 (빈 초안) */
@@ -211,15 +222,18 @@ internal fun editorForEdit(item: PlaceReviewItem): ReviewEditorState =
     ReviewEditorState(
         target = EditorTarget.Edit(item.reviewId, item.visitedAt),
         draft = ReviewDraft(content = item.content.orEmpty(), tags = item.tags.map { it.code }, shareProfile = item.shareProfile),
+        savedPhotoUrl = item.photoUrl,
     )
 
 /**
  * 초안이 시트를 열었을 때의 값에서 달라졌는지. 서버가 보는 값으로 견줌:
  * 한 줄은 앞뒤 공백을 지운 글, 키워드는 고른 순서와 상관없이 같은 묶음인지 (뺐다가 다시 고른 것은 안 달라진 것),
- * 내 정보 공개는 체크가 처음과 다른지 (켰다가 도로 끈 것은 안 달라진 것)
+ * 내 정보 공개는 체크가 처음과 다른지 (켰다가 도로 끈 것은 안 달라진 것),
+ * 사진은 새로 골랐거나 붙어 있던 것을 떼기로 했는지 (골랐다가 도로 뺀 것은 안 달라진 것)
  */
 internal fun draftChanged(initial: ReviewDraft, now: ReviewDraft): Boolean =
-    initial.content.trim() != now.content.trim() || initial.tags.toSet() != now.tags.toSet() || initial.shareProfile != now.shareProfile
+    initial.content.trim() != now.content.trim() || initial.tags.toSet() != now.tags.toSet() || initial.shareProfile != now.shareProfile ||
+        initial.photo != now.photo || initial.removePhoto != now.removePhoto
 
 /**
  * 시트를 닫으려 할 때(끌어내림, 바깥 누름, 뒤로 가기) "작성 중인 한줄평을 버릴까요?"를 물어야 하는지.
@@ -255,6 +269,17 @@ internal fun ReviewEditorState.toggledTag(code: String, maxTags: Int): ReviewEdi
 internal fun ReviewEditorState.withShareProfile(checked: Boolean): ReviewEditorState =
     if (sending) this else copy(draft = draft.copy(shareProfile = checked))
 
+/**
+ * 사진을 고르거나(photo) 뺌(null). 보내는 중에는 바꾸지 않음.
+ * 고칠 때 붙어 있던 사진을 빼면 [고치기]를 누를 때 서버에서도 뗌 (removePhoto). 새 사진을 고르면 붙어 있던 사진은 그 사진으로 바뀜
+ */
+internal fun ReviewEditorState.withPhoto(photo: PickedPhoto?): ReviewEditorState =
+    if (sending) this else copy(draft = draft.copy(photo = photo, removePhoto = photo == null && savedPhotoUrl != null))
+
+/** 시트에 보여 줄 "붙어 있던 사진". 새 사진을 골랐거나 떼기로 했으면 null */
+internal val ReviewEditorState.shownSavedPhotoUrl: String?
+    get() = savedPhotoUrl.takeIf { draft.photo == null && !draft.removePhoto }
+
 internal fun tagLimitMessage(maxTags: Int): String = "키워드는 ${maxTags}개까지 고를 수 있어요"
 
 internal const val EMPTY_REVIEW_MESSAGE = "키워드나 한 줄 중 하나는 남겨 주세요"
@@ -288,8 +313,16 @@ internal fun reviewDraftProblem(draft: ReviewDraft, limits: ReviewTagListRespons
 internal fun reviewRequestOf(draft: ReviewDraft): PlaceReviewRequest =
     PlaceReviewRequest(content = draft.content.trim().ifEmpty { null }, tags = draft.tags, shareProfile = draft.shareProfile)
 
-/** 서버로 보낼 쓰기·고치기 하나 */
-internal data class ReviewSubmission(val target: EditorTarget, val request: PlaceReviewRequest)
+/**
+ * 서버로 보낼 쓰기·고치기 하나 (보내는 것은 ReviewEditorSheet.kt의 sendReview).
+ * photo = 한줄평을 보낸 다음 올릴 사진, removePhoto = 붙어 있던 사진을 뗌. 둘 다 아니면 사진은 건드리지 않음
+ */
+internal data class ReviewSubmission(
+    val target: EditorTarget,
+    val request: PlaceReviewRequest,
+    val photo: PickedPhoto? = null,
+    val removePhoto: Boolean = false,
+)
 
 /** [남기기]를 누른 결과: 새 시트 상태와, 서버로 보낼 것(send). send가 null이면 보내지 않음 */
 internal data class EditorSubmit(val editor: ReviewEditorState, val send: ReviewSubmission?)
@@ -302,7 +335,7 @@ internal fun ReviewEditorState.beginSubmit(limits: ReviewTagListResponse?): Edit
     if (sending || limits == null) return EditorSubmit(this, null)
     val problem = reviewDraftProblem(draft, limits)
     if (problem != null) return EditorSubmit(copy(error = problem), null)
-    return EditorSubmit(copy(sending = true, error = null, tagNotice = null), ReviewSubmission(target, reviewRequestOf(draft)))
+    return EditorSubmit(copy(sending = true, error = null, tagNotice = null), ReviewSubmission(target, reviewRequestOf(draft), draft.photo, draft.removePhoto))
 }
 
 // ---------------- 쓰기 시트의 "내 정보도 함께 보이기" ----------------

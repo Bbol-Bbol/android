@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -25,8 +26,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bbolbbol.app.ui.review.PHOTO_FAILED_NOTICE
 import com.bbolbbol.app.ui.review.ReviewEditorSheet
 import com.bbolbbol.app.ui.review.ReviewTagChip
 import com.bbolbbol.app.ui.review.WRITTEN_NOTICE
@@ -123,9 +126,10 @@ internal fun ReviewStrip(content: ReviewStripContent, onClick: () -> Unit) {
  * 반반 줄에 세 번째 버튼으로 넣으면 글자가 잘려서 따로 한 줄로 둠.
  * 진한 보라는 [사진 올리기] 하나만 쓰므로(지금 가장 먼저 할 일) 여기는 보라 테두리만 ([퀘스트 포기]와 같은 테두리 버튼, 높이는 아래 줄과 같은 40dp)
  *   row = 무엇을 그릴지 (QuestReview.kt의 writeReviewRow). HIDDEN이면 아무것도 그리지 않아서 줄 간격도 생기지 않음
+ *   photoFailed = 한줄평은 남았는데 같이 고른 사진을 못 올림 → 남긴 뒤의 글을 그 안내로 바꿈 (드묾. 글이 길어 두 줄이 될 수 있음)
  */
 @Composable
-internal fun WriteReviewLine(row: WriteReviewRow, onWrite: () -> Unit) {
+internal fun WriteReviewLine(row: WriteReviewRow, photoFailed: Boolean, onWrite: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     when (row) {
         WriteReviewRow.HIDDEN -> Unit
@@ -138,8 +142,8 @@ internal fun WriteReviewLine(row: WriteReviewRow, onWrite: () -> Unit) {
         ) { Text("한줄평 남기기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
         // 남긴 뒤: 위의 "사진을 올렸어요."와 같은 모양의 한 줄 (종이의 기본 글씨, 가운데)
         // 버튼과 같은 40dp 칸에 둬서, 버튼이 이 글줄로 바뀔 때 종이 길이가 줄며 튀지 않게
-        WriteReviewRow.WRITTEN -> Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) {
-            Text(WRITTEN_NOTICE, color = primary)
+        WriteReviewRow.WRITTEN -> Box(Modifier.fillMaxWidth().heightIn(min = 40.dp), contentAlignment = Alignment.Center) {
+            Text(if (photoFailed) PHOTO_FAILED_NOTICE else WRITTEN_NOTICE, color = primary, textAlign = TextAlign.Center)
         }
     }
 }
@@ -165,6 +169,7 @@ internal fun QuestReviewEditor(review: QuestReviewUi, actions: QuestReviewContro
         onToggleTag = actions::toggleTag,
         onContentChange = actions::editContent,
         onShareProfileChange = actions::setShareProfile,
+        onPhotoChange = actions::setPhoto,
         onSubmit = actions::submit,
         onDismiss = actions::closeEditor,
     )
