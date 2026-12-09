@@ -199,7 +199,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.coroutines.resume
 import androidx.compose.ui.graphics.Color as ComposeColor
 
@@ -270,6 +269,8 @@ data class MapUiState(
     val review: QuestReviewUi = QuestReviewUi(),
     // 의뢰서에 붙는 장소 임무: 오늘의 임무, 임무 보너스 마감, 찍은 사진의 판정과 결과 창 (ui/mission/QuestMission.kt). 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
     val mission: MissionUi = MissionUi(),
+    // 오늘 사진 임무까지 해낸 장소들. 그 장소의 회색(오늘 완료) 핀에 보라 점을 붙임 (MapPin.kt). 시트와 상관없어서 withoutSheet()가 비우지 않음
+    val missionDone: MissionDonePlaces = MissionDonePlaces(),
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
@@ -312,6 +313,8 @@ class MapViewModel : ViewModel() {
     private var searchedAt: GeoPoint? = null // 마지막으로 장소를 검색한 자리. [이 지역 재검색]을 보여줄지 정할 때 씀
     // 마지막으로 검색한 뒤 처음 본 확대 정도. 확대·축소만 해도 [이 지역 재검색]을 보여주려고 씀 (null = 검색 뒤 아직 지도 이동 없음)
     private var searchedZoom: Int? = null
+    private var missionDoneJob: Job? = null
+    private var missionDoneLoadedOn: LocalDate? = null // 오늘 활동 일지에서 "사진 임무까지 해낸 장소"를 받아 둔 날짜 (loadMissionDone)
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -338,6 +341,22 @@ class MapViewModel : ViewModel() {
 
     /** 지도 위 카테고리 버튼을 누르면 부름. null = 전체 */
     fun selectCategory(code: String?) = _ui.update { it.copy(category = code) }
+
+    /**
+     * 지도 화면에 들어올 때 부름: 오늘 활동 일지에서 사진 임무까지 해낸 장소를 받아 둠 → 그 장소의 회색 핀에 보라 점 (MapPin.kt).
+     * 오늘 것을 이미 받았으면 아무것도 안 함 (그 뒤에 이 앱에서 해낸 임무는 upload가 바로 더함).
+     * 못 받으면 점만 안 보이고, 다음에 지도에 들어올 때 다시 받음
+     */
+    fun loadMissionDone() {
+        val today = seoulToday() // 서버의 "오늘"과 같게 한국 시간
+        if (missionDoneLoadedOn == today || missionDoneJob?.isActive == true) return
+        missionDoneJob = viewModelScope.launch {
+            apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }.onSuccess { log ->
+                missionDoneLoadedOn = today
+                _ui.update { it.withMissionDone(today, missionPassedPlaces(log.completions)) }
+            }
+        }
+    }
 
     /**
      * (lat, lng) 주변 장소를 불러옴. 처음 들어올 때, 내 위치·고른 장소로 지도를 옮길 때, [이 지역 재검색]을 누를 때 부름.
@@ -433,8 +452,10 @@ class MapViewModel : ViewModel() {
     private suspend fun findPhotoTarget(detail: PlaceDetail) {
         if (!detail.isCompleted) return
         QuestStore.remove(detail.placeId) // 다른 기기에서 완료했을 수도 있음. 오늘 인증한 곳은 진행 중에서 뺌
-        val today = LocalDate.now(ZoneId.of("Asia/Seoul")).toString() // 서버의 "오늘"은 한국 시간 기준
-        apiCall { Network.api.myCompletions(from = today, to = today) }.onSuccess { log ->
+        val today = seoulToday() // 서버의 "오늘"은 한국 시간 기준
+        apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }.onSuccess { log ->
+            // 받은 김에 오늘 사진 임무까지 해낸 장소도 다시 챙김 (지도 핀의 보라 점. 다른 기기에서 한 것도 여기서 따라잡음)
+            _ui.update { it.withMissionDone(today, missionPassedPlaces(log.completions)) }
             val todays = log.completions.firstOrNull { it.placeId == detail.placeId }
             val target = todays?.takeIf { it.photoUrl == null }
             // 사진이 이미 올라가 있으면 올린 것으로 봄 (목표 줄 체크, [사진 올리기] 없음)
@@ -451,6 +472,8 @@ class MapViewModel : ViewModel() {
                 val histories = apiCall { Network.api.pointHistories(size = 50) }.getOrNull()?.histories
                 val earlier = earlierBonus(todays, histories)
                 _ui.update { if (it.detail?.placeId == detail.placeId) it.copy(mission = it.mission.copy(earlier = earlier)) else it }
+                // "임무 완료" 도장이 찍히는 인증이면 핀에도 보라 점 (옛 서버는 활동 일지에 임무 칸이 없어서 포인트 내역으로만 앎)
+                if (earlier.passed) _ui.update { it.withMissionDone(today, listOf(detail.placeId)) }
             }
         }
     }
@@ -654,6 +677,8 @@ class MapViewModel : ViewModel() {
      * 시트를 닫아도 올리기는 끝까지 함 (화면만 건드리지 않음)
      */
     private fun upload(completionId: Long, report: MissionReport?, jpeg: suspend () -> ByteArray?) {
+        // 사진을 올리는 장소. 올리는 동안 시트를 닫아도 어느 핀에 "사진 임무 완료" 점을 붙일지 알게 미리 적어 둠
+        val placeId = _ui.value.selected?.placeId
         _ui.update { it.copy(uploadingPhoto = true, photoError = null) }
         viewModelScope.launch {
             val bytes = jpeg()
@@ -664,6 +689,10 @@ class MapViewModel : ViewModel() {
                 uploadPhotoWithMission(Network.api, completionId, bytes, report)
             }
             _ui.update { it.afterUpload(completionId, result) }
+            // 임무를 해낸 사진이었으면 그 장소의 회색 핀에 보라 점을 붙임 (MapPin.kt). 시트를 닫았어도 붙임
+            if (placeId != null && result.getOrNull()?.missionDone() == true) {
+                _ui.update { it.withMissionDone(seoulToday(), listOf(placeId)) }
+            }
             // 사진이 이미 올라가 있었으면(앞서 올린 것이 서버에는 닿았는데 응답만 못 받음 등) 그때 받은 보너스를 모름.
             // 의뢰서의 "지금까지 모은 점수"가 낡은 값으로 남지 않게 누적 점수를 다시 받음. 못 받으면 그대로 둠
             if (photoAlreadyUploaded(result.exceptionOrNull())) {
@@ -889,15 +918,21 @@ fun MapScreen(
         onPauseOrDispose { client.removeLocationUpdates(callback) }
     }
 
-    // 지도가 준비됐을 때, 그리고 장소 목록·고른 카테고리·진행 중인 퀘스트·길잡이가 바뀔 때마다 마커를 다시 그림.
+    // 지도에 들어오면 오늘 사진 임무까지 해낸 장소를 받아 둠 (회색 핀의 보라 점). 오늘 것을 이미 받았으면 아무것도 안 함
+    LaunchedEffect(Unit) { vm.loadMissionDone() }
+    val missionDotColor = MaterialTheme.colorScheme.primary.toArgb() // 사진 임무 완료 점의 색 (테마 보라)
+
+    // 지도가 준비됐을 때, 그리고 장소 목록·고른 카테고리·진행 중인 퀘스트·길잡이·사진 임무를 해낸 장소가 바뀔 때마다 마커를 다시 그림.
     // 길잡이 중에는 그 퀘스트의 핀만 그림 (다른 핀에 묻혀 어디인지 찾기 어렵지 않게. 길잡이를 닫으면 다시 다 보임)
-    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding, ui.focus, ui.selected) {
+    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding, ui.focus, ui.selected, ui.missionDone) {
         // 상세를 연 장소의 핀은 검색 결과에 없거나 카테고리로 걸러져도 그림 (파티의 [지도에서 보기]처럼 먼 곳을 바로 열었을 때)
         val filtered = ui.places.filter { ui.category == null || it.category == ui.category }
         // 길잡이 중이면 그 퀘스트 핀만, 목록에서 장소를 열었으면 그 장소 핀만
         val only = ui.guiding ?: ui.focus
         val shown = onlyGuided(withSelected(filtered, ui.selected), only) { it.placeId }
-        map?.let { showMarkers(it, shown, onlyGuided(accepted, only) { it.placeId }, density) }
+        map?.let {
+            showMarkers(it, shown, onlyGuided(accepted, only) { it.placeId }, ui.missionDone.on(seoulToday()), missionDotColor, density)
+        }
     }
     // 내 위치가 바뀔 때마다 파란 점을 옮김
     LaunchedEffect(map, myLocation) {
@@ -1712,6 +1747,15 @@ internal fun MapUiState.markedCompleted(placeId: Long): MapUiState = copy(
     selected = selected?.let { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
 )
 
+/**
+ * 오늘(today, 한국 시간) 사진 임무까지 해낸 장소를 더함 → 그 장소의 회색 핀에 보라 점 (MapPin.kt의 MissionDonePlaces).
+ * 시트와 상관없이 지도에 남고, 날짜가 바뀌면 어제 것은 버림
+ */
+internal fun MapUiState.withMissionDone(today: LocalDate, placeIds: Collection<Long>): MapUiState {
+    val added = missionDone.adding(today, placeIds)
+    return if (added === missionDone) this else copy(missionDone = added)
+}
+
 /** 다시 시도해도 사진을 올릴 수 없는 거절인지 (마감이 지났거나 이미 올림) */
 internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.code) {
     "COMPLETION4004", "COMPLETION4091" -> true
@@ -1850,14 +1894,21 @@ private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
 }
 
 /**
- * 지도 위 마커를 지금 장소 목록으로 바꿈. 핀 색 = 카테고리 색(Color.kt의 categoryColor).
- *   - 진행 중인 퀘스트: 속까지 칠한 큰 핀. 검색 범위나 고른 카테고리 밖이어도 항상 그림
- *   - 오늘 인증 완료: 회색 핀에 체크
+ * 지도 위 마커를 지금 장소 목록으로 바꿈. 핀 색 = 카테고리 색(Color.kt의 categoryColor). 모양 규칙은 MapPin.kt의 pinLook.
+ *   - 진행 중인 퀘스트: 속까지 칠한 큰 핀 + 핀 위 "!" 말풍선. 검색 범위나 고른 카테고리 밖이어도 항상 그림
+ *   - 오늘 인증 완료: 회색 핀에 체크. 사진 임무까지 해낸 곳(missionDone)은 오른쪽 위에 보라 점(missionDotColor)
  *   - 뽈뽈 추천: 핀 오른쪽 위에 노란 점
  * 핀과 이름을 다른 레이어에 그림: 핀은 항상 다 보여주고, 이름은 서로 겹치면 한쪽을 숨김.
  * (한 레이어에서 겹침을 막으면 가까이 붙은 장소는 핀까지 사라짐)
  */
-private fun showMarkers(map: KakaoMap, places: List<Place>, accepted: List<AcceptedQuest>, density: Float) {
+private fun showMarkers(
+    map: KakaoMap,
+    places: List<Place>,
+    accepted: List<AcceptedQuest>,
+    missionDone: Set<Long>,
+    missionDotColor: Int,
+    density: Float,
+) {
     val manager = map.labelManager ?: return
     // 레이어는 한 번만 만듦. Lower = 우리 마커와 겹치는 카카오 기본 장소 이름을 숨김
     val dots = manager.getLayer("places")
@@ -1882,23 +1933,24 @@ private fun showMarkers(map: KakaoMap, places: List<Place>, accepted: List<Accep
         .map { Place(it.placeId, it.name, it.lat, it.lng, isHot = false, isCompleted = false, category = it.category) }
     (places + far).forEach { place ->
         val position = LatLng.from(place.lat, place.lng)
-        val inProgress = place.placeId in acceptedIds && !place.isCompleted
-        val hot = place.isHot && !place.isCompleted
-        val color = if (place.isCompleted) 0xFFB4B1C8.toInt() else categoryColor(place.category).toArgb()
-        // 같은 모양의 핀은 한 번만 만들어 다시 씀 (id가 같으면 markerStyle이 만들어 둔 것을 돌려줌)
-        val dot = markerStyle(map, "pin-$color-$inProgress-${place.isCompleted}-$hot", density) {
-            // 진행 중인 핀은 1.3배로 크게
-            pinBitmap(color, if (inProgress) density * 1.3f else density, check = place.isCompleted, filled = inProgress, badge = hot)
-        }
+        val look = pinLook(
+            place,
+            accepted = place.placeId in acceptedIds,
+            missionDone = place.placeId in missionDone,
+            categoryColor = categoryColor(place.category).toArgb(),
+        )
+        // 같은 모양의 핀은 한 번만 만들어 다시 씀 (id가 같으면 markerStyle이 만들어 둔 것을 돌려줌).
+        // 그림이 달라지는 상태(진행 중, 오늘 완료, 추천, 사진 임무 완료)는 모두 id에 들어 있음 (PinLook.styleId)
+        val dot = markerStyle(map, look.styleId, density) { pinBitmap(look, density, missionDotColor) }
         // tag = 눌렀을 때 어떤 장소인지 알려고 붙여 둠. 동그라미를 눌러도 이름을 눌러도 열림
         dots.addLabel(LabelOptions.from(position).setStyles(dot).setTag(place))
         names.addLabel(
             LabelOptions.from(position)
                 // 투명한 핀 아래에 이름만 보임
-                .setStyles(markerStyle(map, "name", density) { pinBitmap(Color.TRANSPARENT, density) })
+                .setStyles(markerStyle(map, "name", density) { blankPinBitmap(density) })
                 .setTexts(LabelTextBuilder().setTexts(place.name))
                 // 이름끼리 겹치면 rank가 큰 쪽을 남김: 진행 중인 퀘스트 > 추천 장소 > 그 밖의 장소 > 오늘 인증한 장소
-                .setRank(if (inProgress) 3 else if (place.isCompleted) 0 else if (place.isHot) 2 else 1)
+                .setRank(look.nameRank)
                 .setTag(place),
         )
     }
@@ -1924,49 +1976,105 @@ private fun markerStyle(map: KakaoMap, id: String, density: Float, anchorY: Floa
 /** 체크 표시(24x24 기준 path). 오늘 인증을 마친 장소의 핀에 그림 */
 private const val CheckPath = "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z"
 
+/** 이름 라벨용으로 자리만 차지하는 투명한 그림. 보통 핀(말풍선 없음, 1배)과 같은 크기 */
+private fun blankPinBitmap(density: Float): Bitmap {
+    val size = pinSize(density, alert = false)
+    return Bitmap.createBitmap(size.width.toInt(), size.height.toInt(), Bitmap.Config.ARGB_8888)
+}
+
+/** 뽈뽈 추천 장소의 핀에 붙이는 점의 노랑 */
+private const val HOT_DOT_COLOR = 0xFFFFC94D.toInt()
+
 /**
- * 물방울 모양 핀. 색이 투명이면 이름 라벨용으로 자리만 차지하는 빈 그림.
- *   check  = 발바닥 대신 체크를 그림 (오늘 인증 완료)
- *   filled = 흰 동그라미 없이 속까지 칠하고 그림을 흰색으로 (진행 중인 퀘스트)
- *   badge  = 오른쪽 위에 노란 점 (뽈뽈 추천)
+ * 물방울 모양 핀. 모양은 look이 정함 (MapPin.kt의 PinLook).
+ *   오늘 인증 완료(completed) = 발바닥 대신 체크. 사진 임무까지 해냈으면(missionDone) 오른쪽 위에 보라 점(missionDotColor)
+ *   진행 중(inProgress)       = 흰 동그라미 없이 속까지 칠하고 그림을 흰색으로, 1.3배, 핀 위에 "!" 말풍선
+ *   뽈뽈 추천(hot)            = 오른쪽 위에 노란 점
+ * 말풍선이 붙으면 그림이 위로만 길어지고(PinSize.headTop) 핀의 뾰족한 끝은 그대로 그림 맨 아래 가운데
+ * → markerStyle의 anchor(0.5, 1)를 바꾸지 않아도 끝이 장소 좌표를 가리킴
  */
-private fun pinBitmap(color: Int, density: Float, check: Boolean = false, filled: Boolean = false, badge: Boolean = false): Bitmap {
-    val r = 15 * density // 머리(동그란 부분) 반지름
-    val height = 38 * density
-    val bitmap = Bitmap.createBitmap((2 * r).toInt(), height.toInt(), Bitmap.Config.ARGB_8888)
-    if (color == Color.TRANSPARENT) return bitmap
+private fun pinBitmap(look: PinLook, baseDensity: Float, missionDotColor: Int): Bitmap {
+    val density = baseDensity * look.scale // 진행 중인 핀은 1.3배로 크게
+    val size = pinSize(density, alert = look.inProgress)
+    val r = size.r // 머리(동그란 부분) 반지름
+    val top = size.headTop // 머리의 맨 위. 말풍선이 있으면 그만큼 아래에서 시작함
+    val bitmap = Bitmap.createBitmap(size.width.toInt(), size.height.toInt(), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = color
-    canvas.drawCircle(r, r, r, paint)
+    paint.color = look.color
+    canvas.drawCircle(r, top + r, r, paint)
     // 꼬리: 머리 양옆에서 아래 끝으로 모이는 세모
     canvas.drawPath(
         Path().apply {
-            moveTo(r * 0.24f, r * 1.65f)
-            lineTo(r, height)
-            lineTo(r * 1.76f, r * 1.65f)
+            moveTo(r * 0.24f, top + r * 1.65f)
+            lineTo(r, size.height)
+            lineTo(r * 1.76f, top + r * 1.65f)
             close()
         },
         paint,
     )
-    if (!filled) {
+    if (!look.inProgress) {
         paint.color = Color.WHITE
-        canvas.drawCircle(r, r, r * 0.66f, paint)
+        canvas.drawCircle(r, top + r, r * 0.66f, paint)
     }
     // 발바닥이나 체크(24x24 기준 path)를 14dp 크기로 줄여 머리 한가운데에 그림
-    paint.color = if (filled) Color.WHITE else color
+    paint.color = if (look.inProgress) Color.WHITE else look.color
     val scale = 14 * density / 24
-    val icon = PathParser.createPathFromPathData(if (check) CheckPath else PawPath)
+    val icon = PathParser.createPathFromPathData(if (look.completed) CheckPath else PawPath)
     // 발바닥은 path가 조금 아래로 치우쳐 있어서 살짝 올림
-    icon.transform(Matrix().apply { setScale(scale, scale); postTranslate(r - 12 * scale, r - (if (check) 12.5f else 11.3f) * scale) })
+    icon.transform(
+        Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(r - 12 * scale, top + r - (if (look.completed) 12.5f else 11.3f) * scale)
+        },
+    )
     canvas.drawPath(icon, paint)
-    if (badge) {
+
+    /** 머리 오른쪽 위의 작은 점 (흰 테두리 + 색). 추천은 오늘 완료한 곳에 안 붙고 임무 점은 완료한 곳에만 붙어서 둘이 겹치지 않음 */
+    fun cornerDot(color: Int) {
         paint.color = Color.WHITE
-        canvas.drawCircle(r * 1.6f, r * 0.4f, r * 0.36f, paint)
-        paint.color = 0xFFFFC94D.toInt()
-        canvas.drawCircle(r * 1.6f, r * 0.4f, r * 0.25f, paint)
+        canvas.drawCircle(r * 1.6f, top + r * 0.4f, r * 0.36f, paint)
+        paint.color = color
+        canvas.drawCircle(r * 1.6f, top + r * 0.4f, r * 0.25f, paint)
     }
+    if (look.hot) cornerDot(HOT_DOT_COLOR)
+    if (look.missionDone) cornerDot(missionDotColor)
+    if (look.inProgress) drawAlertBubble(canvas, paint, look.color, size)
     return bitmap
+}
+
+/**
+ * 진행 중인 핀 위의 "!" 말풍선: 흰 바탕 + 핀 색 테두리의 동그란 말풍선(아래에 작은 꼬리)과 그 안의 핀 색 굵은 "!".
+ * 추천의 노란 점(머리 오른쪽 위, 색만 칠한 작은 점)과 헷갈리지 않게 머리 위 가운데에, 흰 말풍선 모양으로 그림.
+ * 자리: 그림 맨 위에서 시작해 꼬리 끝이 머리 맨 위(size.headTop)에 닿음. 크기는 MapPin.kt의 ALERT_RADIUS, ALERT_TAIL
+ */
+private fun drawAlertBubble(canvas: Canvas, paint: Paint, color: Int, size: PinSize) {
+    val r = size.r
+    val stroke = r * 0.1f // 테두리 굵기
+    val cy = r * ALERT_RADIUS // 말풍선 동그라미의 가운데 높이
+    // 테두리 선의 한가운데를 지나는 반지름. 선의 바깥 끝이 그림 맨 위·양옆에 딱 붙어 잘리지 않게 조금(0.02r) 안으로 들임
+    val rc = r * (ALERT_RADIUS - 0.02f) - stroke / 2
+    // 동그라미 + 아래로 모이는 세모 꼬리를 한 모양으로 합침 (합치지 않으면 테두리를 그릴 때 겹친 안쪽 선까지 그려짐)
+    val bubble = Path().apply { addCircle(r, cy, rc, Path.Direction.CW) }
+    val tail = Path().apply {
+        moveTo(r * 0.84f, cy + rc * 0.8f)
+        lineTo(r, size.headTop)
+        lineTo(r * 1.16f, cy + rc * 0.8f)
+        close()
+    }
+    // 합치지 못하면(거의 없음) 꼬리를 그대로 덧붙임: 안쪽 선이 조금 보여도 말풍선 모양은 남음
+    if (!bubble.op(tail, Path.Op.UNION)) bubble.addPath(tail)
+    paint.color = Color.WHITE
+    canvas.drawPath(bubble, paint)
+    paint.color = color
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = stroke
+    paint.strokeJoin = Paint.Join.ROUND
+    canvas.drawPath(bubble, paint)
+    paint.style = Paint.Style.FILL
+    // "!": 둥근 막대 + 아래 점. 글꼴에 기대지 않고 직접 그려서 어느 기기에서나 같은 굵기로 가운데에 옴
+    canvas.drawRoundRect(r * 0.925f, cy - r * 0.27f, r * 1.075f, cy + r * 0.07f, r * 0.075f, r * 0.075f, paint)
+    canvas.drawCircle(r, cy + r * 0.225f, r * 0.085f, paint)
 }
 
 private fun dotBitmap(color: Int, density: Float): Bitmap {
