@@ -345,7 +345,10 @@ internal fun QuestDrawSheet(
                     onAccept = {
                         // 지도 상세의 [퀘스트 수락]과 같이 기기에 저장함. 지도에서 그 장소의 길잡이 카드가 열림
                         QuestStore.accept(
-                            AcceptedQuest(result.placeId, result.name, result.lat, result.lng, result.radius, result.expectedPoint, result.category),
+                            AcceptedQuest(
+                                result.placeId, result.name, result.lat, result.lng, result.radius, result.expectedPoint, result.category,
+                                availableUntil = result.availableUntil, // 행사 장소면 종료일. 지나면 진행 중에서 빠짐
+                            ),
                         )
                         onAcceptPlace(result.placeId)
                     },

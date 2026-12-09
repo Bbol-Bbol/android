@@ -87,13 +87,15 @@ internal data class DrawCandidate(
     val expectedPoint: Int,
     val visitedBefore: Boolean,
     val isCompleted: Boolean,
+    // 기간 한정 행사 장소의 종료일 "2026-12-25". 일반 장소는 null. 뽑은 곳을 수락할 때 진행 중인 퀘스트에 같이 저장함 (QuestStore)
+    val availableUntil: String? = null,
 )
 
 internal fun Place.toCandidate() =
-    DrawCandidate(placeId, name, category, lat, lng, distance, radius, expectedPoint, visitedBefore, isCompleted)
+    DrawCandidate(placeId, name, category, lat, lng, distance, radius, expectedPoint, visitedBefore, isCompleted, availableUntil)
 
 internal fun RecommendedPlace.toCandidate() =
-    DrawCandidate(placeId, name, category, lat, lng, distance, radius, expectedPoint, visitedBefore, isCompleted)
+    DrawCandidate(placeId, name, category, lat, lng, distance, radius, expectedPoint, visitedBefore, isCompleted, availableUntil)
 
 /** 뽑는 범위: 추천 퀘스트, 또는 카테고리 하나 (한 번에 하나만 고름) */
 internal sealed interface DrawSource {

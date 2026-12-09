@@ -295,8 +295,23 @@ class MapViewModel : ViewModel() {
                     _ui.update { it.copy(detail = data) }
                     findPhotoTarget(data)
                 }
-                .onFailure { e -> _ui.update { it.copy(detailError = e.message) } }
+                .onFailure { e ->
+                    val message = detailFailure(place.placeId, e) // update { } 밖에서 한 번만 부름 (진행 중에서 빼는 일이 들어 있음)
+                    _ui.update { it.copy(detailError = message) }
+                }
         }
+    }
+
+    /**
+     * 장소 상세를 못 불러왔을 때 보여줄 문구.
+     * 진행 중인 퀘스트의 장소가 서버에서 없어졌으면(questPlaceGone: 행사 기간이 끝남 등) 진행 중에서 빼고 그 안내를,
+     * 그 밖의 실패(인터넷 끊김, 서버 오류)면 아무것도 빼지 않고 받은 문구를 그대로 돌려줌.
+     * 진행 중에서 빼는 일을 하므로 _ui.update { } 안에서 부르지 않음 (update는 겹치면 다시 돌 수 있어서, 두 번째에는 이미 빠져 있어 문구가 달라짐)
+     */
+    private fun detailFailure(placeId: Long, e: Throwable): String? {
+        if (!questPlaceGone(e, placeId, QuestStore.accepted.value.map { it.placeId })) return e.message
+        QuestStore.remove(placeId)
+        return QUEST_GONE_MESSAGE
     }
 
     /**
@@ -339,7 +354,11 @@ class MapViewModel : ViewModel() {
                     if (checkInWith != null && !detail.isCompleted) checkIn(placeId, checkInWith)
                     findPhotoTarget(detail)
                 }
-                .onFailure { e -> _ui.update { it.copy(error = e.message) } }
+                .onFailure { e ->
+                    val message = detailFailure(placeId, e) // update { } 밖에서 한 번만 부름 (진행 중에서 빼는 일이 들어 있음)
+                    // 시트가 뜨지 않으니 focus도 비움. 남겨 두면 닫을 시트가 없어서 지도에 그 장소 핀만(= 핀이 하나도 안) 보이는 채로 남음
+                    _ui.update { it.copy(error = message, focus = null) }
+                }
         }
     }
 
@@ -824,7 +843,14 @@ fun MapScreen(
                     blocker = ui.detail?.let { checkInBlocker(it, coarse, fine, distance) },
                     accepted = accepted.any { it.placeId == place.placeId },
                     distance = distance,
-                    onAccept = { ui.detail?.let { QuestStore.accept(AcceptedQuest(it.placeId, it.name, it.lat, it.lng, it.radius, it.expectedPoint, it.category)) } },
+                    // 행사 장소면 종료일(availableUntil)도 같이 저장함. 종료일이 지나면 진행 중에서 빠짐 (QuestStore.dropExpired)
+                    onAccept = {
+                        ui.detail?.let {
+                            QuestStore.accept(
+                                AcceptedQuest(it.placeId, it.name, it.lat, it.lng, it.radius, it.expectedPoint, it.category, availableUntil = it.availableUntil),
+                            )
+                        }
+                    },
                     onGiveUp = { QuestStore.remove(place.placeId) },
                     onCheckIn = { vm.checkIn(place.placeId) { locationClient.freshLocation() } },
                     onTakePhoto = ::takePhoto,
@@ -1282,6 +1308,18 @@ internal fun rejectMessage(e: Throwable?): String? = when ((e as? ApiException)?
     "COMPLETION4091" -> "이 인증에는 이미 사진을 올렸어요."
     else -> e?.message
 }
+
+/** 진행 중인 퀘스트의 장소가 서버에서 없어져서 진행 중에서 뺐을 때의 안내 (MapViewModel.detailFailure) */
+internal const val QUEST_GONE_MESSAGE = "기간이 끝났거나 없어진 장소라 진행 중에서 뺐어요."
+
+/**
+ * 장소 상세(GET /places/{placeId})를 못 불러왔을 때, 그 장소를 진행 중인 퀘스트에서 빼야 하는지.
+ * 서버가 "없는 장소"(PLACE404: 행사 기간이 끝났거나 내려간 장소)라고 답했고, 그 장소가 진행 중일 때만 true.
+ * 인터넷이 끊겼거나(NETWORK) 서버 오류(COMMON500 등)면 장소가 없어진 게 아니라서 false → 진행 중인 퀘스트를 잃지 않음
+ *   acceptedIds = 진행 중인 퀘스트의 장소 id들 (QuestStore)
+ */
+internal fun questPlaceGone(e: Throwable?, placeId: Long, acceptedIds: Collection<Long>): Boolean =
+    (e as? ApiException)?.code == "PLACE404" && placeId in acceptedIds
 
 /** 다시 시도해도 사진을 올릴 수 없는 거절인지 (마감이 지났거나 이미 올림) */
 internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.code) {

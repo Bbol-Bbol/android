@@ -46,6 +46,16 @@ class QuestDrawTest {
     }
 
     @Test
+    fun candidatesKeepTheEventEndDate() {
+        // 기간 한정 행사 장소의 종료일은 후보까지 넘어와서, 뽑은 곳을 수락할 때 진행 중인 퀘스트에 같이 저장됨
+        assertEquals("2026-12-25", place(1, "EVENT").copy(availableUntil = "2026-12-25").toCandidate().availableUntil)
+        assertEquals("2026-12-25", recommended(2, 300).copy(availableUntil = "2026-12-25").toCandidate().availableUntil)
+        // 일반 장소는 null
+        assertNull(place(3).toCandidate().availableUntil)
+        assertNull(recommended(4, 300).toCandidate().availableUntil)
+    }
+
+    @Test
     fun candidatesComeFromTheChosenSource() {
         val places = listOf(place(1, "CAFE"), place(2, "PARK"))
         val recommended = listOf(cand(9))

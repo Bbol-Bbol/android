@@ -7,6 +7,7 @@ import com.bbolbbol.app.data.Badge
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.data.PlaceListResponse
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlaceListResponse
 import org.junit.Assert.assertEquals
@@ -52,6 +53,30 @@ class PlaceDetailTest {
         assertTrue(photoClosed(ApiException("COMPLETION4004", "사진 업로드 마감 시각이 지났습니다.")))
         assertTrue(photoClosed(ApiException("COMPLETION4091", "이미 사진을 올렸습니다.")))
         assertFalse(photoClosed(ApiException("NETWORK", "인터넷 연결을 확인해 주세요.")))
+    }
+
+    @Test
+    fun questIsDroppedOnlyWhenTheServerSaysItsPlaceIsGone() {
+        val accepted = listOf(1L, 4001L)
+        // 진행 중인 퀘스트의 장소가 없는 장소(PLACE404: 행사 기간이 끝났거나 내려감)로 오면 진행 중에서 뺌
+        assertTrue(questPlaceGone(ApiException("PLACE404", "장소를 찾을 수 없습니다."), 4001, accepted))
+        // 진행 중이 아닌 장소면 뺄 것이 없음
+        assertFalse(questPlaceGone(ApiException("PLACE404", "장소를 찾을 수 없습니다."), 77, accepted))
+        assertFalse(questPlaceGone(ApiException("PLACE404", "장소를 찾을 수 없습니다."), 4001, emptyList()))
+        // 인터넷 끊김, 서버 오류, 로그인 만료, 코드 없는 404 등 그 밖의 실패로는 절대 빼지 않음
+        listOf(
+            ApiException("NETWORK", "인터넷 연결을 확인해 주세요."),
+            ApiException("COMMON500", "잠시 후 다시 시도해 주세요."),
+            ApiException("HTTP500", "잠시 후 다시 시도해 주세요."),
+            ApiException("HTTP502", "잠시 후 다시 시도해 주세요."),
+            ApiException("HTTP404", "잠시 후 다시 시도해 주세요."),
+            ApiException("COMMON404", "요청한 주소를 찾을 수 없습니다."),
+            ApiException("AUTH401", "로그인이 만료되었습니다."),
+            ApiException("place404", "소문자 코드"),
+            Exception("PLACE404"),
+            null,
+        ).forEach { e -> assertFalse(e.toString(), questPlaceGone(e, 4001, accepted)) }
+        assertEquals("기간이 끝났거나 없어진 장소라 진행 중에서 뺐어요.", QUEST_GONE_MESSAGE)
     }
 
     @Test
@@ -137,6 +162,53 @@ class PlaceDetailTest {
         ).data!!
         // 분류 칩(유적지)과 뽈뽈 추천 칩은 이미 있으니 겹치는 배지는 빼고 인기 배지만
         assertEquals(listOf(RowTag("20대 인기", TagKind.POPULAR)), detailBadgeTags(withBadges))
+    }
+
+    @Test
+    fun eventPeriodAndImageAreReadAndAreNullOnOldServers() {
+        // 상세: 옛 서버 응답(body)에는 availableFrom, availableUntil, imageUrl 키가 없음 → null
+        val old = Network.json.decodeFromString<ApiResponse<PlaceDetail>>(body).data!!
+        assertNull(old.availableFrom)
+        assertNull(old.availableUntil)
+        assertNull(old.imageUrl)
+        // 새 서버는 일반 장소에 null을 적어 보냄 → 옛 응답을 읽은 것과 같음
+        val nulls = Network.json.decodeFromString<ApiResponse<PlaceDetail>>(
+            body.replace(""""myLastCompletedAt":null""", """"myLastCompletedAt":null,"badges":[],"availableFrom":null,"availableUntil":null,"imageUrl":null"""),
+        ).data!!
+        assertEquals(old, nulls)
+        // 기간 한정 행사 장소: 날짜는 "2026-12-25" 모양의 글자 그대로 받음
+        val eventDetail = Network.json.decodeFromString<ApiResponse<PlaceDetail>>(
+            body.replace(""""myLastCompletedAt":null""", """"myLastCompletedAt":null,"availableFrom":"2026-12-12","availableUntil":"2026-12-25","imageUrl":"https://culture.seoul.go.kr/cmmn/file/getImage.do?atchFileId=abc123&thumb=Y""""),
+        ).data!!
+        assertEquals("2026-12-12", eventDetail.availableFrom)
+        assertEquals("2026-12-25", eventDetail.availableUntil)
+        assertEquals("https://culture.seoul.go.kr/cmmn/file/getImage.do?atchFileId=abc123&thumb=Y", eventDetail.imageUrl)
+
+        // GET /places: 행사 장소는 기간이 오고, 일반 장소는 null, 옛 서버는 키가 없음
+        val event = """{"placeId":4001,"name":"서울라이트 광화문","category":"EVENT","lat":37.5759,"lng":126.9768,"distance":180,"radius":300,"notifyRadius":500,"rewardPoint":500,"expectedPoint":500,"isHot":true,"hotType":"CURATED","visitedBefore":false,"isCompleted":false,"isAccepted":false,"availableFrom":"2026-12-12","availableUntil":"2026-12-25"}"""
+        val normal = """{"placeId":1,"name":"경복궁","category":"HERITAGE","lat":37.5796,"lng":126.977,"distance":250,"radius":300,"notifyRadius":400,"rewardPoint":300,"expectedPoint":300,"isHot":true,"hotType":"CURATED","visitedBefore":false,"isCompleted":false,"isAccepted":false,"availableFrom":null,"availableUntil":null}"""
+        val oldPlace = """{"placeId":2,"name":"정독도서관","category":"LIBRARY","lat":37.5813,"lng":126.9836,"distance":640,"radius":100,"notifyRadius":200,"rewardPoint":300,"expectedPoint":300,"isHot":false,"hotType":null,"visitedBefore":false,"isCompleted":false,"isAccepted":false}"""
+        val places = Network.json.decodeFromString<ApiResponse<PlaceListResponse>>(
+            """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"places":[$event,$normal,$oldPlace]}}""",
+        ).data!!.places
+        assertEquals(listOf("2026-12-12", null, null), places.map { it.availableFrom })
+        assertEquals(listOf("2026-12-25", null, null), places.map { it.availableUntil })
+        assertEquals("EVENT", places[0].category)
+
+        // GET /places/recommendations: 같은 필드 + 기간 배지. 기간 키가 없어도(옛 서버) 읽힘
+        val recommendedEvent = event.dropLast(1) + ""","badges":[{"type":"CURATED","label":"뽈뽈 추천"},{"type":"EVENT","label":"12/25까지"}]}"""
+        val recommendedOld = oldPlace.dropLast(1) + ""","badges":[{"type":"INTEREST","label":"도서관"}]}"""
+        val section = Network.json.decodeFromString<ApiResponse<RecommendedPlaceListResponse>>(
+            """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"sections":[{"type":"CURATED","title":"뽈뽈 추천","category":null,"places":[$recommendedEvent,$recommendedOld]}]}}""",
+        ).data!!.sections.single()
+        assertEquals(listOf("2026-12-12", null), section.places.map { it.availableFrom })
+        assertEquals(listOf("2026-12-25", null), section.places.map { it.availableUntil })
+        // 기간 배지: 앱이 모르는 종류 EVENT도 깨지지 않고 인기 색 꼬리표가 되고, 글자는 서버가 준 그대로
+        assertEquals(
+            listOf(RowTag("뽈뽈 추천", TagKind.CURATED), RowTag("12/25까지", TagKind.POPULAR), RowTag("행사", TagKind.CATEGORY)),
+            questTags(section.places[0].badges, isHot = true, categoryName = "행사"),
+        )
+        assertEquals(RowTag("12/25까지", TagKind.POPULAR), badgeTag(Badge("EVENT", "12/25까지")))
     }
 
     @Test

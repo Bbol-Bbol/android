@@ -112,6 +112,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 //   순서: 핀을 누름 → 막대 두 개만 붙은 채 아래에서 올라옴 → 다 올라오면 종이가 위에서 아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
 //   종이 안(가운데 정렬): 분홍 발바닥 사이 "퀘스트 의뢰서" / 장소 이름(크게) / 분류 칩 / 주소 · 거리
 //           / 목표 2줄(연보라 칸, 점선 동그라미) / 보상 칸 2개(분홍) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
+//   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지, 맨 아래에 "행사 정보 보기"와 출처가 더 붙음 (QuestEvent.kt)
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
@@ -397,7 +398,11 @@ private fun QuestPaperContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             detail.phone?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            // 행사 기간 "기간 12/12 ~ 12/25" (QuestEvent.kt). 기간이 없는 장소는 아무것도 그리지 않음
+                            QuestPeriodLine(detail.availableFrom, detail.availableUntil)
                         }
+                        // 행사 이미지 (QuestEvent.kt). 이미지 주소가 없거나 못 받으면 아무것도 그리지 않아서 줄 간격도 생기지 않음
+                        EventPoster(detail.imageUrl)
                         // ---- 목표 두 줄 (연보라 둥근 칸) ----
                         // "목표"/"보상" 칸 이름과 구분선은 없애고 칸 모양만으로 구분
                         questGoals(arrived, photoDone = ui.photo != null, accepted, distance, detail.radius).forEach { GoalRow(it) }
@@ -521,17 +526,22 @@ private fun QuestPaperContent(
                         }
                         // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
                         // 덜 중요한 기능이라 버튼 대신 맨 아래 작은 밑줄 링크로만 둠 (높이 32dp, 가운데).
+                        // 행사 장소는 kakaoPlaceUrl에 행사 상세 페이지 주소가 들어 있어서 글자만 "행사 정보 보기"로 바뀜 (placeLinkLabel, QuestEvent.kt)
                         TextButton(
                             onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
                             modifier = Modifier.height(32.dp), // Column이 가운데 정렬이라 align 없이도 가운데
                             contentPadding = PaddingValues(horizontal = 8.dp),
                         ) {
                             Text(
-                                "카카오맵에서 보기",
+                                placeLinkLabel(detail.category),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 textDecoration = TextDecoration.Underline,
                             )
+                        }
+                        // 행사 장소에만: 행사 정보 출처 한 줄 (작은 글씨). 그 밖의 장소는 아무것도 그리지 않음
+                        eventSourceText(detail.category)?.let {
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
