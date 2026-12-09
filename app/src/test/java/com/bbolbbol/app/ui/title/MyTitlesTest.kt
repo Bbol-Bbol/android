@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 /**
  * 내 칭호의 규칙과 문구 (MyTitles.kt): 칭호마다 받는 경계, 모르는 칭호를 다루는 법, 다음 칭호 고르기, 방금 한 인증으로 새로 받은 칭호.
@@ -443,6 +444,29 @@ class MyTitlesTest {
         // 알던 것에서 올랐을 때만
         assertEquals(listOf("카페 탐험가 Lv.1", "궁궐 지킴이"), newTitles(titles(cafes(2), course(visited = setOf(1, 2, 3, 4))), after))
         assertEquals(emptyList<String>(), newTitles(after, after))
+    }
+
+    // 칭호를 받을 수도 있는 인증일 때만 활동 일지를 받음: 카페, 오전 7시대까지, 이번에 코스를 완주함
+    @Test
+    fun logIsFetchedOnlyWhenATitleMayBeGained() {
+        val noon = LocalDateTime.parse("2026-12-10T12:00:00")
+        // 한낮에 공원을 인증함: 받을 칭호가 없음
+        assertFalse(mayGainTitle("PARK", noon, null, null))
+        assertFalse(mayGainTitle(null, noon, null, null))
+        // 카페
+        assertTrue(mayGainTitle("CAFE", noon, null, null))
+        assertFalse(mayGainTitle("STUDY_CAFE", noon, null, null))
+        // 새벽: 7시대까지는 받아 봄 (서버가 적은 시각이 6시 59분일 수 있음). 8시부터는 받지 않음
+        assertTrue(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T06:30:00"), null, null))
+        assertTrue(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T07:59:59"), null, null))
+        assertFalse(mayGainTitle("PARK", LocalDateTime.parse("2026-12-10T08:00:00"), null, null))
+        // 코스: 이번 인증으로 완주했을 때만
+        val four = course(visited = setOf(1, 2, 3, 4))
+        assertTrue(mayGainTitle("HERITAGE", noon, four, four.afterVisit(5)))
+        val two = course(visited = setOf(1, 2))
+        assertFalse(mayGainTitle("HERITAGE", noon, two, two.afterVisit(3)))
+        val done = course(visited = allPalaces)
+        assertFalse(mayGainTitle("HERITAGE", noon, done, done.afterVisit(5)))
     }
 
     @Test

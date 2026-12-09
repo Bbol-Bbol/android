@@ -6,6 +6,7 @@ import com.bbolbbol.app.ui.course.PALACE_TOUR
 import com.bbolbbol.app.ui.course.QuestCourse
 import com.bbolbbol.app.ui.mission.parseServerTime
 import com.bbolbbol.app.ui.mission.passedMission
+import java.time.LocalDateTime
 
 // =====================================================================================
 // 내 칭호 (20단계): 활동 일지와 연작 퀘스트 진행률만으로 앱이 계산하는 칭호. 화면과 서버 요청 없이 단위 테스트로 확인함 (MyTitlesTest)
@@ -210,6 +211,16 @@ fun titlesGainedBy(
     val before = earnedTitles(log.filter { it.completionId != completionId }, courseBefore, course)
     return newTitles(before, earnedTitles(log, courseAfter, course))
 }
+
+/**
+ * 방금 한 도착 인증으로 칭호를 새로 받을 수도 있는 경우인지. 아니면 활동 일지를 받지 않음 (인증할 때마다 일지 전체를 받지 않으려는 것).
+ *   category = 인증한 장소의 카테고리. 카페면 카페 탐험가의 단계가 오를 수 있음
+ *   now      = 인증한 때 (한국 시간). 오전 7시대까지는 새벽 산책자일 수 있다고 봄: 휴대폰 시계와 서버가 적은 인증 시각이 7시 앞뒤로
+ *              어긋날 수 있어서 한 시간 넉넉히 받음. 실제 판단은 받은 일지의 인증 시각으로 함 (titlesGainedBy)
+ *   courseBefore / courseAfter = 인증 전과 후의 연작 퀘스트 진행률. 이번에 완주했으면 완주 칭호
+ */
+fun mayGainTitle(category: String?, now: LocalDateTime, courseBefore: CourseProgress?, courseAfter: CourseProgress?): Boolean =
+    category == TITLE_CAFE_CATEGORY || now.hour <= TITLE_DAWN_HOUR || (courseBefore?.complete == false && courseAfter?.complete == true)
 
 /** 축하 창에 더할 줄: "새 칭호: 카페 탐험가 Lv.1". 새 칭호가 없으면 빈 목록 */
 fun newTitleLines(names: List<String>): List<String> = names.map { "새 칭호: $it" }

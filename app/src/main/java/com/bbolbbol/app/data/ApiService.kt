@@ -174,6 +174,7 @@ data class PhotoUploadResponse(
  * 활동 일지(내 도착 인증 기록) 한 페이지. GET users/me/completions 의 data.
  *   - 지도 화면(MapScreen.kt): myCompletions(from, to)로 오늘 기록만 받아서 사진 업로드 가능 여부를 봄
  *   - 마이페이지(ActivityLogScreen.kt, MyPageScreen.kt): completionLog(cursor, size)로 최신순 20개씩 이어 받음
+ *   - 내 칭호(ui/title/TitleLoader.kt): completionLog(cursor, size = 50)로 전체를 끝까지 이어 받아 칭호를 셈 (마이페이지 카드, 도착 인증 축하 창)
  * nextCursor / hasNext 는 커서 페이징용. 지도 화면처럼 기간으로만 받을 때는 안 써서 기본값을 둠
  */
 @Serializable
