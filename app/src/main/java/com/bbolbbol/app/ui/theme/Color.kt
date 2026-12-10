@@ -90,10 +90,10 @@ val QuestGoalBg = Color(0xFFF1EEFF)
 /** 목표 칸의 아직 안 끝낸 점선 동그라미 */
 val QuestGoalDash = Color(0xFFA99BE8)
 
-/** 의뢰서 보상 칸(RewardBox) 바탕 분홍 (시안 v10. 예전에는 QuestRewardBg 연보라) */
+/** 의뢰서의 받은 점수 칸(EarnedBox) 바탕 분홍 (시안 v10의 보상 칸 색. 보상 칸 두 개는 12-10에 목표 줄의 점수로 합쳐 없앰) */
 val QuestRewardPink = Color(0xFFFBE8EE)
 
-/** 보상 칸 점수 글씨. 분홍 바탕 위에서 잘 읽히게 진한 자주 */
+/** 받은 점수 칸의 점수 글씨. 분홍 바탕 위에서 잘 읽히게 진한 자주 */
 val QuestRewardInk = Color(0xFF4A1F2E)
 
 /** 의뢰서 아래 버튼 줄([카드로 공유], [파티 퀘스트 만들기]) 바탕. 흰 종이와 구분되게 아주 연한 보라 (예전에는 보상 칸 바탕도 이 색) */

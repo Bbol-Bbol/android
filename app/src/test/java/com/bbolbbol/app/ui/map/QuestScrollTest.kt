@@ -14,7 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 퀘스트 의뢰서(QuestScroll.kt)의 목표 줄과 보상 칸 글을 확인함 */
+/** 퀘스트 의뢰서(QuestScroll.kt)의 목표 줄과 줄 끝의 점수, 큰 버튼, 주소 줄, 분류 칩 줄의 규칙을 확인함 */
 class QuestScrollTest {
     // PlaceDetailTest와 같은 GET /places/1 응답 (첫 방문, 사진 보너스 있음, 반경 300m)
     private val body = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"placeId":1,"name":"경복궁","category":"HERITAGE","categoryName":"유적지","address":"서울 종로구 세종로 1-1","roadAddress":"서울 종로구 사직로 161","phone":null,"lat":37.5796,"lng":126.977,"radius":300,"notifyRadius":400,"kakaoPlaceUrl":"https://example.com/sample-place/1","rewardPoint":300,"expectedPoint":300,"photoBonusAvailable":true,"isHot":true,"hotType":"CURATED","completedCount":2,"visitedBefore":false,"isCompleted":false,"myLastCompletedAt":null}}"""
@@ -62,15 +62,57 @@ class QuestScrollTest {
     }
 
     @Test
-    fun rewardCellsUseExpectedThenActualPoints() {
+    fun goalPointsUseExpectedThenActualPoints() {
         // 인증 전 첫 방문: 예상 점수 + 명세의 사진 보너스 50점
-        assertEquals(listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점")), rewardCells(first, null))
+        assertEquals(GoalPoints("+300점", "+50점"), goalPoints(first, null))
         // 재방문: 사진 보너스 없음
         val revisit = first.copy(visitedBefore = true, expectedPoint = 150, photoBonusAvailable = false)
-        assertEquals(listOf(RewardCell("재방문", "150점"), RewardCell("사진", "보너스 없음")), rewardCells(revisit, null))
-        // 인증 뒤: 서버가 준 값
+        assertEquals(GoalPoints("+150점", "보너스 없음"), goalPoints(revisit, null))
+        // 인증 뒤: 서버가 준 값 (장소 상세의 예상 값이 달라도 서버 값을 씀)
         val done = CompletionResponse(completionId = 9, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50)
-        assertEquals(listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점")), rewardCells(first, done))
+        assertEquals(GoalPoints("+300점", "+50점"), goalPoints(first.copy(isCompleted = true, visitedBefore = true, expectedPoint = 150), done))
+    }
+
+    @Test
+    fun aReopenedPlaceShowsTheVisitPointFromTheActivityLogNotTheNextVisitPoint() {
+        // 오늘 첫 방문으로 300점을 받은 곳을 다시 엶: 상세의 expectedPoint(150)는 다음에 올 때의 점수라 도착하기 줄에 쓰지 않음
+        val reopened = first.copy(isCompleted = true, visitedBefore = true, expectedPoint = 150)
+        // 활동 일지를 아직 못 받음: 방문 점수를 모름
+        assertNull(goalPoints(reopened, null).visit)
+        // 일지를 받음 (사진 전이라 그 인증의 점수 = 방문 점수)
+        assertEquals("+300점", goalPoints(reopened, null, todayEarned = 300).visit)
+        // 사진이 이미 올라가 있으면 일지의 점수에 보너스가 섞여 있어서 방문 점수만 알 수 없음
+        assertNull(goalPoints(reopened, null, todayEarned = 380, photoAlready = true).visit)
+        // 인증 전에는 일지 값을 넘겨도 쓰지 않음
+        assertEquals("+300점", goalPoints(first, null, todayEarned = 999).visit)
+    }
+
+    @Test
+    fun goalsCarryThePointsAtTheRightEndUnlessTheEarnedBoxShowsThem() {
+        val goals = questGoals(false, false, accepted = true, distance = 1200f, radius = 300, points = goalPoints(first, null))
+        assertEquals(QuestGoal("도착하기 · 남은 거리 1.2km", done = false, point = "+300점"), goals[0])
+        assertEquals(QuestGoal("사진 남기기", done = false, point = "+50점"), goals[1])
+        // 받은 점수 칸이 따로 있으면(다 끝남) 줄에는 점수를 붙이지 않음: 같은 숫자가 두 번 나오지 않게
+        val finished = questGoals(true, true, accepted = false, distance = null, radius = 300, points = null)
+        assertEquals(listOf(null, null), finished.map { it.point })
+        // 방문 점수를 모르면 그 줄만 비움
+        assertEquals(listOf(null, "+50점"), questGoals(true, false, false, null, 300, points = GoalPoints(null, "+50점")).map { it.point })
+    }
+
+    @Test
+    fun theRevisitChipShowsOnlyWhenTheVisitIsKnownToBeARevisit() {
+        // 첫 방문: 칩 없음
+        assertFalse(revisitChip(first, null))
+        // 전에 온 적이 있는 곳 (인증 전): 점수가 낮고 사진 보너스가 없는 까닭을 알림
+        val revisit = first.copy(visitedBefore = true, expectedPoint = 150, photoBonusAvailable = false)
+        assertTrue(revisitChip(revisit, null))
+        // 방금 인증함: 서버가 알려 준 값을 따름 (인증 뒤에는 상세의 visitedBefore가 늘 true라서 그것으로는 알 수 없음)
+        val done = CompletionResponse(completionId = 9, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50)
+        val afterCheckIn = first.copy(isCompleted = true, visitedBefore = true)
+        assertFalse(revisitChip(afterCheckIn, done))
+        assertTrue(revisitChip(afterCheckIn, done.copy(isFirstVisit = false, earnedPoint = 150, photoBonusPoint = 0)))
+        // 오늘 인증해 둔 곳을 다시 엶: 그 인증이 첫 방문이었는지 알 수 없어서 붙이지 않음
+        assertFalse(revisitChip(afterCheckIn, null))
     }
 
     @Test

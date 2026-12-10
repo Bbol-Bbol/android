@@ -523,7 +523,7 @@ class MapViewModel : ViewModel() {
                     mission = it.mission.copy(deadline = missionDeadlineAfter(target?.completedAt)),
                 )
             }
-            // 그 인증의 임무 결과(활동 일지, 서버 19)와 받은 사진 보너스(포인트 내역)를 찾음 → 다시 열어도 "임무 완료" 도장과 보상 칸 점수가 그대로 보임.
+            // 그 인증의 임무 결과(활동 일지, 서버 19)와 받은 사진 보너스(포인트 내역)를 찾음 → 다시 열어도 "임무 완료" 도장과 받은 점수 칸(목표 줄의 점수)이 그대로 보임.
             // 포인트 내역을 못 받으면 활동 일지만으로 정함. 옛 서버에서 둘 다 없으면 도장 없이 둠
             if (todays != null && uploaded) {
                 val histories = apiCall { Network.api.pointHistories(size = 50) }.getOrNull()?.histories
@@ -1372,7 +1372,7 @@ fun MapScreen(
     // 찍지 않고 돌아오면 이 창으로 돌아와서 앞 사진을 그대로 올릴 수 있음
     ui.mission.result?.let { result ->
         val reward = missionReward(ui.mission, ui.checkIn, ui.photo, completedToday = ui.detail?.isCompleted == true, now = seoulNow())
-        // 그냥 올려도 받는 사진 보너스: 방금 인증했으면 서버가 준 값, 아니면 장소 상세로 (rewardCells와 같은 규칙)
+        // 그냥 올려도 받는 사진 보너스: 방금 인증했으면 서버가 준 값, 아니면 장소 상세로 (QuestScroll.kt의 goalPoints와 같은 규칙)
         val photoBonus = ui.checkIn?.photoBonusPoint ?: if (ui.detail?.photoBonusAvailable == true) PHOTO_BONUS_POINT else 0
         MissionResultDialog(missionDialogText(result, reward, photoBonus)) { action ->
             when (action) {

@@ -540,7 +540,7 @@ private fun TagCountCard(bars: List<TagBar>) {
 
 /**
  * "한줄평을 안 쓴 방문이 2번 있어요 / 12월 7일 · 11월 30일 방문" + [한줄평 쓰기].
- * 의뢰서 보상 칸과 같은 톤 (분홍 바탕 QuestRewardPink, 진한 자주 글자 QuestRewardInk).
+ * 의뢰서의 받은 점수 칸과 같은 톤 (분홍 바탕 QuestRewardPink, 진한 자주 글자 QuestRewardInk).
  * enabled: 목록을 다시 받는 중에는 false → 배너는 그대로 두고(깜빡이지 않게) 버튼만 끔. 그동안의 방문 목록은 옛 값이라
  *          눌러도 쓰기를 시작하지 않음 (PlaceReviewState.kt의 startWrite)
  */

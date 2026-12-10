@@ -147,7 +147,7 @@ data class CompletionRequest(
 
 /**
  * 도착 인증 결과. 서버는 필드를 더 주지만 지금 쓰는 것만 적음.
- * mission으로 시작하는 두 필드는 장소 임무(ui/mission/)가 씀. 임무를 모르는 옛 서버는 안 줘서 null이고, 그러면 임무 보상 칸과 도장을 숨김
+ * mission으로 시작하는 두 필드는 장소 임무(ui/mission/)가 씀. 임무를 모르는 옛 서버는 안 줘서 null이고, 그러면 의뢰서의 임무 점수와 도장을 숨김
  */
 @Serializable
 data class CompletionResponse(

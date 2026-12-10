@@ -65,7 +65,7 @@ internal val CUSTOM_MISSION_CLASSES: Map<String, Set<String>> = mapOf(
  * 이 기기에서 전용 모델을 못 쓰는지. 판정하다가 기본 모델은 사진을 읽었는데 전용 모델만 실패하면(파일을 못 읽음, 라이브러리 오류)
  * true가 되고, 앱을 다시 켤 때까지 그대로임. 시간 안에 못 끝낸 것은 고장으로 보지 않음.
  * true면 전용 모델을 부르지 않고(usesCustomModel), 전용 모델로만 판정하던 임무(도서관의 책)는 판정 없는 임무로 돌아감 (PlaceMission.judged)
- * → 받을 수 없는 임무 보너스를 의뢰서의 보상 칸에 보이지 않음. 보상 칸과 [사진 올리기]는 그릴 때마다 judged를 다시 봄
+ * → 받을 수 없는 임무 보너스를 의뢰서의 목표 줄 점수에 보이지 않음. 목표 줄 점수와 [사진 올리기]는 그릴 때마다 judged를 다시 봄
  */
 @Volatile
 internal var customModelBroken = false

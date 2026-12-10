@@ -12,7 +12,8 @@ import java.time.ZoneId
 // 퀘스트 의뢰서(ui/map/QuestScroll.kt)에 붙는 장소 임무의 상태와 문구 규칙. 화면 없이 테스트함 (QuestMissionTest)
 //
 //   목표 둘째 줄   "사진 남기기" 대신 오늘의 임무 문장. 체크는 전처럼 사진을 올렸는지로 정함
-//   보상 칸        [첫 방문 300점] [사진 임무 +80점]. 판정하는 임무일 때만 사진 칸이 사진 임무 칸(합계)이 되고, 임무를 모르는 옛 서버면 [사진 +50점] 그대로
+//   둘째 줄의 점수  줄 오른쪽 끝 "+80점". 판정하는 임무일 때만 사진 + 임무 보너스 합계가 되고, 임무를 모르는 옛 서버면 사진 보너스 "+50점" 그대로
+//                  (12-10까지는 목표 줄 아래 분홍 보상 칸 [첫 방문 300점] [사진 임무 +80점]에 있던 값. 아래 주석의 "임무 칸"은 이 임무 점수 자리를 가리킴)
 //   [사진 올리기]  카메라 → "뽈뽈이 사진을 보는 중…" → 결과 창
 //                    통과      "뽈뽈이 음료를 찾았어요!"  [올리기]                  → 임무 통과로 올림
 //                    불통과    "뽈뽈이 음료를 못 찾았어요" [다시 찍기] [그냥 올리기]  → 그냥 올리면 임무 불통과로 올림
@@ -47,7 +48,7 @@ data class MissionUi(
 
 /**
  * 오늘 인증해 둔 장소를 다시 열었는데 사진이 이미 올라가 있을 때, 그 인증의 임무 결과와 받은 보너스 (MapViewModel.findPhotoTarget).
- * 다시 열어도 "임무 완료" 도장과 보상 칸 점수를 그대로 보이려고 씀.
+ * 다시 열어도 "임무 완료" 도장과 받은 점수를 그대로 보이려고 씀.
  *   mission, passed = 활동 일지 줄의 missionBonusPoint, missionPassed (서버 19부터). 옛 서버면 포인트 내역의 MISSION_BONUS로 mission만 앎
  *   photo = 포인트 내역의 PHOTO_BONUS (활동 일지에는 사진 보너스만 따로 없음). 포인트 내역을 못 받았으면 null(모름)
  */
@@ -77,9 +78,9 @@ internal fun parseServerTime(text: String?): LocalDateTime? =
 /** 활동 일지의 인증 시각으로 임무 보너스 마감을 계산함: 인증 + 1시간 (서버 규칙과 같게) */
 internal fun missionDeadlineAfter(completedAt: String?): LocalDateTime? = parseServerTime(completedAt)?.plusHours(1)
 
-// ---------------- 보상 칸의 임무 칸 ----------------
+// ---------------- 임무 칸 (둘째 목표 줄 끝의 임무 점수) ----------------
 
-/** 보상 칸의 임무 칸에 보일 것. 칸을 숨길 때는 null (missionReward) */
+/** 임무 칸(둘째 목표 줄 끝의 임무 점수)에 보일 것. 숨길 때는 null (missionReward) */
 internal sealed interface MissionReward {
     /** 아직 받을 수 있음 → "+30점" */
     data class Open(val point: Int) : MissionReward
@@ -95,7 +96,7 @@ internal sealed interface MissionReward {
 }
 
 /**
- * 보상 칸의 임무 칸. 숨길 때는 null.
+ * 임무 칸(둘째 목표 줄 끝의 임무 점수). 숨길 때는 null이고 그 줄에는 사진 보너스만 보임.
  *   done  = 이 시트에서 방금 한 도착 인증 (없으면 null)
  *   photo = 이 시트에서 방금 올린 사진 (없으면 null)
  *   completedToday = 오늘 인증한 장소인지 (PlaceDetail.isCompleted)
@@ -145,7 +146,7 @@ internal fun missionReward(
     return if (expired) MissionReward.Expired else MissionReward.Open(point)
 }
 
-/** 임무 칸의 큰 글자 */
+/** 임무 칸의 글자 (임무 보너스만. 의뢰서는 사진 보너스와 더한 글을 씀: ui/map/QuestScroll.kt의 photoMissionText) */
 internal fun MissionReward.text(): String = when (this) {
     is MissionReward.Open -> "+${point}점"
     is MissionReward.Earned -> "+${point}점"

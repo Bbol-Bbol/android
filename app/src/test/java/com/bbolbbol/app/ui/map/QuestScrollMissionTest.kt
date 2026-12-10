@@ -30,7 +30,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
- * 퀘스트 의뢰서에 얹은 장소 임무의 글 (QuestScroll.kt의 questGoals·rewardCells, MapScreen.kt의 photoButtonText·photoHint·celebrationLines)과
+ * 퀘스트 의뢰서에 얹은 장소 임무의 글 (QuestScroll.kt의 questGoals·goalPoints, MapScreen.kt의 photoButtonText·photoHint·celebrationLines)과
  * 사진 판정·올리기가 끝났을 때의 화면 상태 (MapScreen.kt의 afterJudging·afterUpload), 시트를 닫을 때 임무 상태를 비우는지 (MapUiState.withoutSheet).
  * 임무 규칙 자체는 ui/mission/의 테스트가 봄
  */
@@ -59,7 +59,7 @@ class QuestScrollMissionTest {
         val goals = questGoals(arrived = false, photoDone = false, accepted = false, distance = null, radius = 100, photoGoal = cafeMission.goal)
         assertEquals("도착하기", goals[0].text)
         assertTrue(goals[1].text in setOf("음료 한 잔 찍기", "디저트 찍기"))
-        assertTrue(goals[1].bonus) // "보너스" 표시는 그대로
+        assertNull(goals[1].point) // 줄 끝의 점수는 따로 넘김 (goalPoints). 안 넘기면 없음
         assertFalse(goals[1].done)
         // 판정 없는 임무도 문장은 보임
         assertEquals("오늘 본 영화 포스터 찍기", questGoals(false, false, false, null, 100, photoGoal = movieMission.goal)[1].text)
@@ -75,53 +75,46 @@ class QuestScrollMissionTest {
         assertFalse(questGoals(arrived = true, photoDone = false, accepted = false, distance = null, radius = 100, photoGoal = cafeMission.goal)[1].done)
     }
 
-    // ---------------- 보상 칸 ----------------
+    // ---------------- 목표 줄 끝의 점수 ----------------
 
     @Test
-    fun aJudgedMissionMergesThePhotoAndMissionBonusIntoOneCell() {
+    fun aJudgedMissionAddsThePhotoAndMissionBonusOnTheSecondGoal() {
         val first = detail("CAFE")
-        // 인증 전: 사진 보너스 50점 + 앱에 정해 둔 임무 30점을 한 칸에
+        // 인증 전: 사진 보너스 50점 + 앱에 정해 둔 임무 30점을 둘째 줄에 합쳐서
         val before = missionReward(MissionUi(current = cafeMission), done = null, photo = null, completedToday = false, now = now)
-        assertEquals(
-            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진 임무", "+${PHOTO_BONUS_POINT + MISSION_BONUS_POINT}점")),
-            rewardCells(first, null, before),
-        )
+        assertEquals(GoalPoints("+300점", "+${PHOTO_BONUS_POINT + MISSION_BONUS_POINT}점"), goalPoints(first, null, before))
         // 재방문: 사진 보너스는 없어도 임무 보너스는 있음
         val revisit = detail("CAFE", visitedBefore = true)
-        assertEquals(
-            listOf(RewardCell("재방문", "150점"), RewardCell("사진 임무", "+30점")),
-            rewardCells(revisit, null, before),
-        )
-        // 그 밖의 사진 임무 칸 글 (첫 방문 인증 = 사진 보너스 50점)
-        assertEquals(RewardCell("사진 임무", "시간 지남"), rewardCells(first, checkIn(), MissionReward.Expired)[1])
-        assertEquals(RewardCell("사진 임무", "+50점"), rewardCells(first, checkIn(), MissionReward.Missed)[1])
-        assertEquals(RewardCell("사진 임무", "+80점"), rewardCells(first, checkIn(), MissionReward.Earned(30))[1])
+        assertEquals(GoalPoints("+150점", "+30점"), goalPoints(revisit, null, before))
+        // 그 밖의 둘째 줄 글 (첫 방문 인증 = 사진 보너스 50점)
+        assertEquals("시간 지남", goalPoints(first, checkIn(), MissionReward.Expired).photo)
+        assertEquals("+50점", goalPoints(first, checkIn(), MissionReward.Missed).photo)
+        assertEquals("+80점", goalPoints(first, checkIn(), MissionReward.Earned(30)).photo)
+        assertEquals("+80점", goalPoints(first, checkIn(), MissionReward.Open(30)).photo)
         // 재방문 인증 = 사진 보너스 없음
-        assertEquals(RewardCell("사진 임무", "보너스 없음"), rewardCells(revisit, checkIn(firstVisit = false), MissionReward.Missed)[1])
-        assertEquals(RewardCell("사진 임무", "+30점"), rewardCells(revisit, checkIn(firstVisit = false), MissionReward.Earned(30))[1])
-        assertEquals(2, rewardCells(first, checkIn(), MissionReward.Open(30)).size)
-        // 도서관의 책도 판정하는 임무(뽈뽈 전용 모델)라서 사진 칸이 사진 임무 칸이 됨
+        assertEquals("보너스 없음", goalPoints(revisit, checkIn(firstVisit = false), MissionReward.Missed).photo)
+        assertEquals("+30점", goalPoints(revisit, checkIn(firstVisit = false), MissionReward.Earned(30)).photo)
+        // 방금 인증했으면 첫 줄은 서버가 준 방문 점수
+        assertEquals("+150점", goalPoints(revisit, checkIn(firstVisit = false), MissionReward.Earned(30)).visit)
+        // 도서관의 책도 판정하는 임무(뽈뽈 전용 모델)라서 둘째 줄이 합계가 됨
         val library = missionReward(MissionUi(current = missionFor("LIBRARY", 7, day)), done = null, photo = null, completedToday = false, now = now)
-        assertEquals(
-            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진 임무", "+${PHOTO_BONUS_POINT + MISSION_BONUS_POINT}점")),
-            rewardCells(detail("LIBRARY"), null, library),
-        )
+        assertEquals(GoalPoints("+300점", "+${PHOTO_BONUS_POINT + MISSION_BONUS_POINT}점"), goalPoints(detail("LIBRARY"), null, library))
     }
 
     @Test
-    fun withoutAJudgedMissionOrOnAnOldServerThereAreTwoCells() {
-        val two = listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점"))
+    fun withoutAJudgedMissionOrOnAnOldServerTheSecondGoalShowsOnlyThePhotoBonus() {
+        val plain = GoalPoints("+300점", "+50점")
         // 판정 없는 임무(영화관)
         val movie = missionReward(MissionUi(current = movieMission), null, null, completedToday = false, now = now)
         assertNull(movie)
-        assertEquals(two, rewardCells(detail("MOVIE"), null, movie))
+        assertEquals(plain, goalPoints(detail("MOVIE"), null, movie))
         // 임무를 모르는 옛 서버: 방금 한 인증의 응답에 임무 점수가 없음
         val oldServer = checkIn(missionBonusPoint = null)
         val hidden = missionReward(MissionUi(current = cafeMission), oldServer, null, completedToday = true, now = now)
         assertNull(hidden)
-        assertEquals(two, rewardCells(detail("CAFE"), oldServer, hidden))
+        assertEquals(plain, goalPoints(detail("CAFE"), oldServer, hidden))
         // 임무 칸을 안 넘기면 전과 같음
-        assertEquals(two, rewardCells(detail("CAFE"), null))
+        assertEquals(plain, goalPoints(detail("CAFE"), null))
     }
 
     // ---------------- [사진 올리기] 버튼과 안내 ----------------
@@ -285,9 +278,9 @@ class QuestScrollMissionTest {
     }
 
     @Test
-    fun aFinishedQuestShowsOneEarnedScoreInsteadOfTheTwoRewardCells() {
+    fun aFinishedQuestShowsOneEarnedScoreInsteadOfThePointsOnTheGoals() {
         val done = CompletionResponse(completionId = 41, placeId = 7, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50, missionBonusPoint = 30)
-        // 사진 전: 보상 칸 두 개 그대로
+        // 사진 전: 받은 점수 칸 없이 목표 줄의 점수 그대로
         assertNull(earnedSummary(done, null, null, photoAlready = false, earlier = null))
         // 이 시트에서 임무 사진까지 올림
         val photo = PhotoUploadResponse(completionId = 41, bonusPoint = 50, totalPoint = 1380, missionBonusPoint = 30)
@@ -301,7 +294,7 @@ class QuestScrollMissionTest {
         assertEquals(EarnedSummary(380, "방문 300 · 사진 50 · 임무 30"), earnedSummary(null, null, 380, photoAlready = true, earlier = EarlierBonus(photo = 50, mission = 30, passed = true)))
         // 포인트 내역을 못 받아 사진 보너스를 모름: 합계만
         assertEquals(EarnedSummary(380, ""), earnedSummary(null, null, 380, photoAlready = true, earlier = EarlierBonus(photo = null, mission = 30, passed = true)))
-        // 사진이 이미 있다는 것(4091)만 알고 받은 점수는 모름: 보상 칸 그대로
+        // 사진이 이미 있다는 것(4091)만 알고 받은 점수는 모름: 목표 줄의 점수 그대로
         assertNull(earnedSummary(done, null, null, photoAlready = true, earlier = null))
     }
 
@@ -348,22 +341,20 @@ class QuestScrollMissionTest {
         assertEquals(earlier, earlierBonus(CompletionLogItem(completionId = 41, placeId = 7, photoUrl = "/p.jpg"), histories))
 
         val reopened = MissionUi(current = cafeMission, earlier = earlier)
-        // 도장과 "사진 임무 +80점"이 그대로 보임
+        // 도장과 둘째 줄의 "+80점"(사진 50 + 임무 30)이 그대로 보임.
+        // 첫 줄의 방문 점수는 비움: 일지의 합계(380)에 보너스가 섞여 있어서 방문 점수만 알 수 없음 (화면에서는 받은 점수 칸이 대신 보임)
         assertTrue(missionStamped(null, null, earlier))
         val reward = missionReward(reopened, null, null, completedToday = true, now = now, photoAlready = true)
         assertEquals(MissionReward.Earned(30), reward)
         assertEquals(
-            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진 임무", "+80점")),
-            rewardCells(detail("CAFE", completed = true), null, reward, photoEarned = earlier.photo),
+            GoalPoints(null, "+80점"),
+            goalPoints(detail("CAFE", completed = true), null, reward, photoEarned = earlier.photo, todayEarned = 380, photoAlready = true),
         )
         // 임무 보너스가 없었으면 도장도 임무 칸도 없음 (받은 사진 보너스만)
         val photoOnly = MissionUi(current = cafeMission, earlier = earlierBonus(histories, 40))
         assertFalse(missionStamped(null, null, photoOnly.earlier))
         assertNull(missionReward(photoOnly, null, null, completedToday = true, now = now, photoAlready = true))
-        assertEquals(
-            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점")),
-            rewardCells(detail("CAFE", completed = true), null, null, photoEarned = 50),
-        )
+        assertEquals("+50점", goalPoints(detail("CAFE", completed = true), null, null, photoEarned = 50, todayEarned = 350, photoAlready = true).photo)
         // 포인트 내역을 아직 못 받았으면(earlier == null) 전처럼 도장 없음
         assertFalse(missionStamped(null, null, null))
         assertNull(missionReward(MissionUi(current = cafeMission), null, null, completedToday = true, now = now, photoAlready = true))
@@ -385,8 +376,8 @@ class QuestScrollMissionTest {
         assertFalse(missionStamped(already.photo, already.mission.reported))
         assertNull(missionReward(already.mission, already.checkIn, already.photo, completedToday = true, now = now, photoAlready = already.photoAlready))
         assertEquals(
-            listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점")),
-            rewardCells(detail("CAFE", completed = true), already.checkIn, null),
+            GoalPoints("+300점", "+50점"),
+            goalPoints(detail("CAFE", completed = true), already.checkIn, null, photoAlready = already.photoAlready),
         )
         // 다시 받은 누적 점수를 방금 한 인증의 결과에 넣음. 다른 인증의 시트나 방금 한 인증이 없는 시트는 그대로
         assertEquals(1380L, already.withTotalPoint(41, 1380).checkIn?.totalPoint)

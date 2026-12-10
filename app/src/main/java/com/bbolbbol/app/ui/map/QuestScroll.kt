@@ -80,6 +80,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
@@ -125,17 +126,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 //   다 펼쳐진 크기의 자리를 처음부터 잡아 두고, 위 막대는 그 자리 맨 위에 고정, 아래 막대가 내려가며 종이가 위에서 아래로 펼쳐짐
 //   순서: 핀을 누름 → 막대 두 개만 붙은 채 아래에서 올라옴 → 다 올라오면 종이가 위에서 아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
 //   종이 안(가운데 정렬): 분홍 발바닥 사이 "퀘스트 의뢰서" / 장소 이름(크게) / 분류 칩 / 주소 · 거리
-//           / 목표 2줄(연보라 칸, 점선 동그라미) / 보상 칸 2개(분홍) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
+//           / 목표 2줄(연보라 칸, 점선 동그라미, 줄 오른쪽 끝에 그 목표의 점수) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
 //   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지, 맨 아래에 "행사 정보 보기"와 출처가 더 붙음 (QuestEvent.kt)
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
 //   오늘 인증을 마친 곳은 분류 칩 줄 맨 앞에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
-//   사진까지 올려 다 끝나면 보상 칸 두 개가 "받은 점수" 한 칸이 됨 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 두고 키움)
+//   사진까지 올려 다 끝나면 목표 줄의 점수 대신 그 아래에 분홍 "받은 점수" 한 칸이 생김 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 둠)
+//   재방문이면 분류 칩 줄에 옅은 "재방문" 칩이 붙음 (점수가 낮고 사진 보너스가 없는 까닭. 12-10까지 분홍 보상 칸 두 개에 있던 이름과 점수를 칩과 목표 줄로 옮김)
 //   연작 퀘스트 코스의 장소(궁궐 순례의 다섯 궁, 내 관심사 코스의 장소)면 한줄평 띠 바로 위에 "궁궐 순례 2/5 · 다음: 창경궁 ›" 띠가 붙음 (QuestCourseStrip.kt, 규칙은 ui/course/)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
 //
 // 장소 임무 (ui/mission/): 목표 둘째 줄이 "사진 남기기" 대신 그 장소의 오늘 임무 문장("음료 한 잔 찍기")이 되고,
-//   판정하는 임무면 보상 칸의 사진 칸이 "사진 임무" 칸(사진 + 임무 보너스 합계)이 되고, 임무를 해낸 사진을 올리면 보라색 "임무 완료" 도장이 CLEAR 도장 맞은편(왼쪽 위)에 찍힘.
+//   판정하는 임무면 그 줄 끝의 점수가 사진 + 임무 보너스 합계가 되고, 임무를 해낸 사진을 올리면 보라색 "임무 완료" 도장이 CLEAR 도장 맞은편(왼쪽 위)에 찍힘.
 //   규칙과 문구는 ui/mission/QuestMission.kt, 사진 판정과 결과 창은 MapScreen.kt(MapViewModel.photoTaken)
 //
 // 쓰는 API (api-docs.json, API.csv 확인):
@@ -143,7 +145,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 //                                             photoBonusAvailable(사진 보너스가 있는지), isCompleted(오늘 인증했는지), radius
 //   POST /places/{placeId}/completions     → CompletionResponse: isFirstVisit, earnedPoint, photoBonusPoint (도착 인증)
 //   POST /completions/{completionId}/photo → PhotoUploadResponse: bonusPoint (인증 사진)
-//   GET  /places/{placeId}/reviews         → PlaceReviewPage: 보상 칸 아래의 한줄평 띠(한줄평 수, 많이 고른 키워드, 최신 한 줄)와
+//   GET  /places/{placeId}/reviews         → PlaceReviewPage: 목표 줄 아래의 한줄평 띠(한줄평 수, 많이 고른 키워드, 최신 한 줄)와
 //                                             인증 뒤 [한줄평 남기기]. 상태와 규칙은 QuestReview.kt, 그리기는 QuestReviewStrip.kt
 //   퀘스트 "수락"은 서버 API가 없어서 지금처럼 앱 안의 QuestStore에만 저장함
 // ======================================================================
@@ -182,9 +184,9 @@ private const val STAMP_TILT = -14f
  * 의뢰서 목표 한 줄.
  *   text  = 보여줄 글 (예: "도착하기 · 남은 거리 120m")
  *   done  = 끝냈는지. true면 체크 표시
- *   bonus = 보너스 목표인지. true면 줄 오른쪽 끝에 보라 글씨 "보너스"를 붙임
+ *   point = 줄 오른쪽 끝에 보라 글씨로 붙는 점수 글 ("+300점", "+80점", "시간 지남", "보너스 없음"). 없으면 null이고 아무것도 안 붙임
  */
-internal data class QuestGoal(val text: String, val done: Boolean, val bonus: Boolean = false)
+internal data class QuestGoal(val text: String, val done: Boolean, val point: String? = null)
 
 /**
  * 목표 체크리스트 두 줄을 만듦. 화면과 떼어 놓아서 단위 테스트(QuestScrollTest)로 확인함.
@@ -195,6 +197,7 @@ internal data class QuestGoal(val text: String, val done: Boolean, val bonus: Bo
  *   radius   = 인증 반경(m). 이 안이면 "도착했어요"라고 붙임
  *   photoGoal = 둘째 줄의 글 = 이 장소의 오늘 임무 문장("음료 한 잔 찍기", ui/mission/PlaceMission.kt). 아직 모르면 null이고 "사진 남기기".
  *               임무가 판정하는 임무든 아니든 체크는 사진을 올렸는지(photoDone)로만 정함
+ *   points   = 두 줄의 오른쪽 끝에 붙일 점수 글 (goalPoints). null이면 두 줄 모두 점수 없이 (받은 점수 칸이 따로 있을 때)
  */
 internal fun questGoals(
     arrived: Boolean,
@@ -203,6 +206,7 @@ internal fun questGoals(
     distance: Float?,
     radius: Int,
     photoGoal: String? = null,
+    points: GoalPoints? = null,
 ): List<QuestGoal> {
     // 첫 줄 뒤에 붙는 말. 이미 도착했거나, 수락 전이거나, 위치를 모르면 아무것도 안 붙임
     val suffix = when {
@@ -211,51 +215,78 @@ internal fun questGoals(
         else -> " · 남은 거리 ${distanceText(distance)}" // distanceText: MapScreen.kt (120m, 1.2km)
     }
     return listOf(
-        QuestGoal("도착하기$suffix", arrived),
-        // 줄 오른쪽 끝에 따로 "보너스"를 씀 (GoalRow)
-        QuestGoal(photoGoal ?: "사진 남기기", photoDone, bonus = true),
+        QuestGoal("도착하기$suffix", arrived, points?.visit),
+        QuestGoal(photoGoal ?: "사진 남기기", photoDone, points?.photo),
     )
 }
 
 /**
- * 보상 칸 하나. label = 위 작은 글 ("첫 방문"), point = 아래 큰 글 ("300점")
+ * 목표 줄 오른쪽 끝의 점수 글 두 개. 12-10까지는 목표 줄 아래 분홍 보상 칸 두 개([첫 방문 300점] [사진 임무 +80점])에 따로 있던 값이고,
+ * "글이 많다"는 의견으로 칸을 없애고 목표 줄에 합침 (둘째 줄 끝에 있던 "보너스" 글자 자리).
+ *   visit = 도착하기 줄의 방문 점수 "+300점". 모르면 null
+ *   photo = 사진·임무 줄의 보너스 "+50점", "+80점", "시간 지남", "보너스 없음"
  */
-internal data class RewardCell(val label: String, val point: String)
+internal data class GoalPoints(val visit: String?, val photo: String)
 
 /**
- * 보상 칸 두 개 (방문 점수, 사진 점수). 장소 임무가 판정하는 임무면 사진 칸이 "사진 임무" 칸 하나로 사진 보너스와 임무 보너스를 합쳐 보임
- * (12-09 사용자 결정: 임무 사진 한 장이 곧 인증 사진이라 칸을 나누지 않음. 서버 적립은 PHOTO_BONUS, MISSION_BONUS 두 건 그대로).
- *   방금 인증했으면(done != null) 서버가 실제로 준 값(earnedPoint, photoBonusPoint)을 쓰고,
- *   아직이면 장소 상세의 예상 값(expectedPoint)과, 사진 보너스는 명세 값(PHOTO_BONUS_POINT = 50, MapScreen.kt)을 씀.
- *   (사진 보너스 점수는 인증 전에는 서버가 주지 않음. PlaceDetail에는 있는지 없는지(photoBonusAvailable)만 있음)
+ * 목표 줄 오른쪽 끝의 점수 글을 만듦.
+ * 방문 점수 (도착하기 줄)
+ *   방금 인증했으면(done != null) 서버가 실제로 준 값(earnedPoint), 인증 전이면 장소 상세의 예상 값(expectedPoint).
+ *   오늘 인증해 둔 곳을 다시 열었으면 활동 일지에서 찾은 그 인증의 점수(todayEarned): 상세의 expectedPoint는 다음에 올 때 받을 점수라 쓰지 않음.
+ *   일지를 아직 못 받았거나, 사진이 이미 올라가 있어(photoAlready) 그 점수에 보너스가 섞여 있으면 모르는 것으로 봄(null)
+ * 사진 점수 (사진·임무 줄). 장소 임무가 판정하는 임무면 사진 보너스와 임무 보너스를 합쳐 보임
+ * (12-09 사용자 결정: 임무 사진 한 장이 곧 인증 사진이라 나누지 않음. 서버 적립은 PHOTO_BONUS, MISSION_BONUS 두 건 그대로).
+ *   방금 인증했으면 서버가 준 값(photoBonusPoint), 아직이면 명세 값(PHOTO_BONUS_POINT = 50, MapScreen.kt)을 씀
+ *   (사진 보너스 점수는 인증 전에는 서버가 주지 않음. PlaceDetail에는 있는지 없는지(photoBonusAvailable)만 있음).
  *   재방문이면 사진 보너스가 없어서 "보너스 없음"
  *   mission = 임무 보너스 상태 (ui/mission/QuestMission.kt의 missionReward).
- *             null이면(판정 없는 임무, 임무를 모르는 옛 서버) 지금까지처럼 "사진" 칸. 재방문도 임무 보너스는 받을 수 있음
+ *             null이면(판정 없는 임무, 임무를 모르는 옛 서버) 사진 보너스만. 재방문도 임무 보너스는 받을 수 있음
+ *   photoEarned = 다시 연 장소에서 그 인증으로 이미 받은 사진 보너스 (포인트 내역, EarlierBonus.photo)
  */
-internal fun rewardCells(
+internal fun goalPoints(
     detail: PlaceDetail,
     done: CompletionResponse?,
     mission: MissionReward? = null,
-    photoEarned: Int? = null, // 다시 연 장소에서 그 인증으로 이미 받은 사진 보너스 (포인트 내역, EarlierBonus.photo)
-): List<RewardCell> {
-    val firstVisit = done?.isFirstVisit ?: !detail.visitedBefore
-    val visitPoint = done?.earnedPoint ?: detail.expectedPoint
+    photoEarned: Int? = null,
+    todayEarned: Int? = null,
+    photoAlready: Boolean = false,
+): GoalPoints {
+    val visitPoint = when {
+        done != null -> done.earnedPoint
+        detail.isCompleted -> todayEarned.takeIf { !photoAlready }
+        else -> detail.expectedPoint
+    }
     val photoBonus = done?.photoBonusPoint ?: photoEarned ?: if (detail.photoBonusAvailable) PHOTO_BONUS_POINT else 0
-    return listOf(
-        RewardCell(if (firstVisit) "첫 방문" else "재방문", "${visitPoint}점"),
-        if (mission == null) RewardCell("사진", if (photoBonus > 0) "+${photoBonus}점" else "보너스 없음")
-        else RewardCell("사진 임무", photoMissionText(photoBonus, mission)),
+    return GoalPoints(
+        visit = visitPoint?.let { "+${it}점" },
+        photo = when {
+            mission != null -> photoMissionText(photoBonus, mission)
+            photoBonus > 0 -> "+${photoBonus}점"
+            else -> "보너스 없음"
+        },
     )
+}
+
+/**
+ * 분류 칩 줄에 "재방문" 칩을 붙일지. 보상 칸에 있던 "첫 방문/재방문" 이름을 대신함: 점수가 낮고 사진 보너스가 없는 까닭을 알려 주는 칩이라
+ * 재방문일 때만 붙이고 첫 방문에는 아무것도 붙이지 않음.
+ *   방금 인증했으면 서버가 알려 준 값(isFirstVisit), 인증 전이면 전에 온 적이 있는지(visitedBefore).
+ *   오늘 인증해 둔 곳을 다시 열었으면 붙이지 않음: 오늘 인증 때문에 visitedBefore가 늘 true라서, 그 인증이 첫 방문이었는지 알 수 없음
+ */
+internal fun revisitChip(detail: PlaceDetail, done: CompletionResponse?): Boolean = when {
+    done != null -> !done.isFirstVisit
+    detail.isCompleted -> false
+    else -> detail.visitedBefore
 }
 
 /**
  * 다 끝난 의뢰서(도착 + 사진)의 "받은 점수" 칸. total = 이 방문으로 받은 점수 합계, parts = "방문 300 · 사진 50 · 임무 30"(모르면 빈 글).
- * 12-10 사용자 결정(A안): 다 끝났으면 보상 칸 두 개(받을 점수처럼 보임) 대신 받은 점수 한 칸
+ * 12-10 사용자 결정(A안): 다 끝났으면 받을 점수처럼 보이는 줄별 점수 대신 받은 점수 한 칸
  */
 internal data class EarnedSummary(val total: Int, val parts: String)
 
 /**
- * 받은 점수 칸에 쓸 값. 아직 사진 전이거나 받은 점수를 모르면 null이고, 그러면 보상 칸 두 개를 그대로 보임.
+ * 받은 점수 칸에 쓸 값. 아직 사진 전이거나 받은 점수를 모르면 null이고, 그러면 목표 줄 오른쪽 끝에 줄별 점수를 그대로 보임 (goalPoints).
  *   photo = 이 시트에서 방금 올린 사진. 방문 점수는 방금 한 인증(done)이나, 다시 연 장소면 활동 일지의 점수(todayEarned, 사진 전이라 방문 점수만)
  *   다시 연 장소에 사진이 이미 있으면(photoAlready + earlier): 활동 일지의 합계(todayEarned)에서 보너스를 빼서 방문 점수를 셈.
  *     사진 보너스를 모르면(포인트 내역을 못 받음) 합계만 보임
@@ -281,7 +312,7 @@ internal fun earnedSummary(
 }
 
 /**
- * "사진 임무" 칸의 점수 글. 사진 보너스와 임무 보너스를 더해 보임.
+ * 판정하는 임무가 있을 때 사진·임무 줄의 점수 글. 사진 보너스와 임무 보너스를 더해 보임.
  *   받을 수 있음·받음: 두 보너스의 합 ("+80점", 재방문이면 "+30점")
  *   시간 지남: 첫 방문 사진 보너스도 같은 1시간 마감이라 함께 끝남 → "시간 지남"
  *   임무는 못 함: 사진 보너스만 ("+50점"), 그것도 없으면 "보너스 없음"
@@ -503,6 +534,8 @@ private fun QuestPaperContent(
                     if (detail.isHot) QuestChip(HOT_LABEL, MaterialTheme.colorScheme.tertiaryContainer)
                     detailBadgeTags(detail).forEach { QuestChip(it.text, it.kind.color()) }
                     if (accepted) QuestChip("진행 중", MaterialTheme.colorScheme.primary)
+                    // 재방문일 때만: 점수가 낮고 사진 보너스가 없는 까닭 (보상 칸에 있던 "첫 방문/재방문" 이름을 대신함. 첫 방문은 칩 없음)
+                    if (revisitChip(detail, ui.checkIn)) QuietChip("재방문")
                 }
                 when {
                     error != null -> Text(error, color = MaterialTheme.colorScheme.error)
@@ -510,7 +543,7 @@ private fun QuestPaperContent(
                     else -> {
                         val done = ui.checkIn
                         val arrived = done != null || detail.isCompleted
-                        // 장소 임무의 보상 (ui/mission/QuestMission.kt). 판정 없는 임무와 임무를 모르는 옛 서버에서는 null이라 임무 칸이 없음.
+                        // 장소 임무의 보상 (ui/mission/QuestMission.kt). 판정 없는 임무와 임무를 모르는 옛 서버에서는 null이라 둘째 목표 줄의 점수가 사진 보너스뿐임.
                         // 시각을 30초마다 다시 읽어서, 열어 둔 채 임무 보너스 마감(인증 + 1시간)이 지나면 "시간 지남"으로 바뀜
                         val now by rememberSeoulNow()
                         val missionBonus = missionReward(ui.mission, done, ui.photo, completedToday = detail.isCompleted, now = now, photoAlready = ui.photoAlready)
@@ -530,23 +563,19 @@ private fun QuestPaperContent(
                         }
                         // 행사 이미지 (QuestEvent.kt). 이미지 주소가 없거나 못 받으면 아무것도 그리지 않아서 줄 간격도 생기지 않음
                         EventPoster(detail.imageUrl)
-                        // ---- 목표 두 줄 (연보라 둥근 칸) ----
-                        // "목표"/"보상" 칸 이름과 구분선은 없애고 칸 모양만으로 구분
+                        // ---- 목표 두 줄 (연보라 둥근 칸). 줄 오른쪽 끝에 그 목표의 점수 ----
                         // 둘째 줄은 이 장소의 오늘 임무 문장 (ui/mission/PlaceMission.kt)
                         // 체크는 사진이 올라가 있는지 (ui.photoDone: 방금 올렸거나, 올리려 했더니 이미 올라가 있었음)
-                        questGoals(arrived, photoDone = ui.photoDone, accepted, distance, detail.radius, photoGoal = ui.mission.current?.goal)
-                            .forEach { GoalRow(it) }
-
-                        // ---- 보상 칸 두 개 (판정하는 임무가 있으면 둘째 칸이 "사진 임무") ----
-                        // 다 끝났으면(도착 + 사진) 받은 점수 한 칸 (earnedSummary)
+                        // 점수는 12-10까지 아래의 분홍 보상 칸 두 개에 따로 있던 값 (goalPoints). 판정하는 임무가 있으면 둘째 줄이 사진 + 임무 보너스 합계.
+                        // 다 끝났으면(도착 + 사진) 받은 점수 한 칸이 생기고(earnedSummary), 같은 숫자를 두 번 보이지 않게 줄의 점수는 숨김
                         val earned = earnedSummary(done, ui.photo, ui.todayEarned, ui.photoAlready, ui.mission.earlier)
-                        if (earned != null) {
-                            EarnedBox(earned)
-                        } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rewardCells(detail, done, missionBonus, photoEarned = ui.mission.earlier?.photo).forEach { RewardBox(it, Modifier.weight(1f)) }
-                            }
-                        }
+                        val points = if (earned != null) null else goalPoints(
+                            detail, done, missionBonus,
+                            photoEarned = ui.mission.earlier?.photo, todayEarned = ui.todayEarned, photoAlready = ui.photoAlready,
+                        )
+                        questGoals(arrived, photoDone = ui.photoDone, accepted, distance, detail.radius, photoGoal = ui.mission.current?.goal, points = points)
+                            .forEach { GoalRow(it) }
+                        if (earned != null) EarnedBox(earned)
                         if (detail.completedCount > 0) {
                             Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -788,6 +817,20 @@ private fun QuestChip(text: String, color: Color) = Surface(color = color, shape
 }
 
 /**
+ * 눈에 덜 띄는 칩: 흰 바탕에 연한 테두리, 옅은 글자 (한줄평의 키워드 칩 ReviewTagChip과 같은 색). 크기는 분류 칩(QuestChip)과 같음.
+ * 장소의 종류가 아니라 곁들이는 사실("재방문")에 씀
+ */
+@Composable
+private fun QuietChip(text: String) = Surface(
+    color = MaterialTheme.colorScheme.surface,
+    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    shape = CircleShape,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+) {
+    Text(text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+}
+
+/**
  * [퀘스트 포기]: 빨간 테두리만 있는 버튼. [도착 완료] 옆의 좁은 칸(폭 1칸)에 들어가므로 좌우 여백을 줄여 글자가 안 잘리게 함
  *   modifier = 폭 (옆에 [도착 완료]가 있으면 weight(1f), 혼자면 fillMaxWidth)
  */
@@ -823,9 +866,11 @@ private fun DoneTodayChip() = Surface(color = QuestDoneGray, contentColor = Mate
 }
 
 /**
- * 목표 한 줄: 연보라 둥근 칸(QuestGoalBg) 안에 [동그라미] 글 ...... [보너스].
+ * 목표 한 줄: 연보라 둥근 칸(QuestGoalBg) 안에 [동그라미] 글 ...... [점수].
  *   아직이면 점선 동그라미(QuestGoalDash), 끝냈으면 보라로 채운 동그라미 + 흰 체크. 끝낸 목표는 글이 옅어짐
- *   goal.bonus면 줄 오른쪽 끝에 보라 글씨 "보너스"
+ *   goal.point가 있으면 줄 오른쪽 끝에 보라 글씨로 그 점수 ("+300점", "시간 지남")
+ * 늘 한 줄 높이(44dp). 글이 길면("도착하기 · 남은 거리 1.2km" + 점수) 왼쪽 글만 줄어듦: 한 줄에 들어갈 때까지 글자를 줄이고,
+ * 가장 작게 줄여도 안 들어가면(큰 글자 설정) 끝이 "…"이 됨. 점수는 줄이지도 자르지도 않음
  */
 @Composable
 private fun GoalRow(goal: QuestGoal) {
@@ -853,39 +898,25 @@ private fun GoalRow(goal: QuestGoal) {
             Spacer(Modifier.width(12.dp))
             Text(
                 goal.text,
-                modifier = Modifier.weight(1f), // 남은 폭을 다 써서 "보너스"를 오른쪽 끝으로 밀어 냄
+                // 남은 폭을 다 써서 점수를 오른쪽 끝으로 밀어 냄. Row는 weight 없는 점수의 폭을 먼저 정하므로 점수는 잘리지 않음
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (goal.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            )
-            if (goal.bonus) Text("보너스", style = MaterialTheme.typography.labelLarge, color = primary)
-        }
-    }
-}
-
-/**
- * 보상 칸 하나: 둥근 칸 안에 작은 이름("첫 방문")과 큰 점수("300점").
- * 바탕을 분홍(QuestRewardPink)으로, 이름은 진분홍(tertiary), 점수는 진한 자주(QuestRewardInk)
- */
-@Composable
-private fun RewardBox(cell: RewardCell, modifier: Modifier) {
-    Surface(color = QuestRewardPink, shape = MaterialTheme.shapes.medium, modifier = modifier) {
-        // 위아래 여백 5dp: 보상 칸이 버튼보다 커 보이지 않게 낮춤
-        Column(Modifier.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(cell.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-            // 16sp. "보너스 없음"처럼 긴 글이 좁은 화면에서 두 줄로 넘어가지 않게 한 줄에 들어갈 때까지만 글자를 줄임
-            Text(
-                cell.point,
-                style = MaterialTheme.typography.titleMedium,
-                color = QuestRewardInk,
                 maxLines = 1,
-                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 16.sp, stepSize = 1.sp),
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
             )
+            goal.point?.let {
+                Spacer(Modifier.width(8.dp))
+                Text(it, style = MaterialTheme.typography.labelLarge, color = primary, maxLines = 1, softWrap = false)
+            }
         }
     }
 }
 
 /**
- * 다 끝난 의뢰서의 받은 점수 칸 (보상 칸과 같은 분홍). "받은 점수" / 큰 합계 "380점" / 나눈 점수 "방문 300 · 사진 50 · 임무 30"
+ * 다 끝난 의뢰서의 받은 점수 칸 (분홍 QuestRewardPink, 글자는 진분홍 tertiary와 진한 자주 QuestRewardInk).
+ * "받은 점수" / 큰 합계 "380점" / 나눈 점수 "방문 300 · 사진 50 · 임무 30"
  */
 @Composable
 private fun EarnedBox(earned: EarnedSummary) {
