@@ -791,7 +791,8 @@ class MapViewModel : ViewModel() {
             // 임무를 해낸 사진이었으면 그 장소의 회색 핀에 보라 점을 붙임 (MapPin.kt). 시트를 닫았어도 붙임
             if (placeId != null && result.getOrNull()?.missionDone() == true) MissionDoneStore.add(seoulToday(), placeId)
             // 사진이 이미 올라가 있었으면(앞서 올린 것이 서버에는 닿았는데 응답만 못 받음 등) 그때 받은 보너스를 모름.
-            // 의뢰서의 "지금까지 모은 점수"가 낡은 값으로 남지 않게 누적 점수를 다시 받음. 못 받으면 그대로 둠
+            // 방금 한 인증의 누적 점수(checkIn.totalPoint)가 낡은 값으로 남지 않게 다시 받음. 못 받으면 그대로 둠
+            // (그 값을 보여 주던 의뢰서의 "지금까지 모은 점수는 N점이에요" 글은 12-10에 뺐고, 지금은 화면에 쓰는 곳이 없음)
             if (photoAlreadyUploaded(result.exceptionOrNull())) {
                 apiCall { Network.api.pointSummary() }
                     .onSuccess { point -> _ui.update { it.withTotalPoint(completionId, point.totalPoint) } }
@@ -838,8 +839,9 @@ internal fun MapUiState.afterUpload(completionId: Long, result: Result<PhotoUplo
 }
 
 /**
- * 다시 받은 누적 점수를 방금 한 인증의 결과 글("지금까지 모은 점수는 N점이에요")에 넣음 (MapViewModel.upload).
- * 그 인증(completionId)의 시트가 떠 있을 때만. 오늘 인증해 둔 장소를 다시 연 시트에는 점수 글이 없어서 그대로 둠
+ * 다시 받은 누적 점수를 방금 한 인증의 결과(checkIn.totalPoint)에 넣음 (MapViewModel.upload).
+ * 그 인증(completionId)의 시트가 떠 있을 때만. 오늘 인증해 둔 장소를 다시 연 시트에는 방금 한 인증이 없어서 그대로 둠.
+ * 이 값을 보여 주던 의뢰서의 글("지금까지 모은 점수는 N점이에요")은 12-10에 뺌
  */
 internal fun MapUiState.withTotalPoint(completionId: Long, totalPoint: Long): MapUiState {
     val done = checkIn?.takeIf { it.completionId == completionId } ?: return this
@@ -1791,24 +1793,24 @@ internal fun pointText(detail: PlaceDetail): String = when {
 }
 
 /**
- * [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null.
- *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스 (ui/mission/). 받을 수 없으면(판정 없는 임무, 1시간이 지남, 옛 서버) 0이고 전과 같은 안내
+ * [사진 올리기] 아래의 안내 한 문장. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null.
+ *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스 (ui/mission/). 받을 수 없으면(판정 없는 임무, 1시간이 지남, 옛 서버) 0
+ * 점수는 목표 줄과 버튼 글자에 이미 나오므로 여기에는 기한만 남김 (12-10: 글이 많다는 의견으로 줄임).
+ *   다시 연 장소            일지에는 첫 방문인지가 없어서, 올릴 수 있는지(첫 방문은 1시간이 지나면 서버가 받지 않음)는 올려 봐야 앎 → 그 기한을 알림
+ *   방금 인증, 받을 점수 있음  사진 보너스(첫 방문)와 임무 보너스 모두 인증하고 1시간 안에 올려야 받음
+ *   그 밖                   재방문이고 받을 임무 보너스도 없음: 기한 없이 올릴 수 있음
  */
 internal fun photoHint(done: CompletionResponse?, missionPoint: Int = 0): String = when {
-    // 일지에는 첫 방문인지가 없어서, 올릴 수 있는지(첫 방문은 1시간이 지나면 서버가 받지 않음)는 올려 봐야 앎
-    done == null && missionPoint > 0 ->
-        "인증하고 1시간 안에 임무 사진을 올리면 ${missionPoint}점을 더 받아요. 첫 방문이었다면 1시간이 지나면 사진을 올릴 수 없어요."
-    done == null -> "오늘 인증에 사진을 올릴 수 있어요. 첫 방문이었다면 인증하고 1시간 안에 올려야 해요."
-    done.photoBonusPoint > 0 && missionPoint > 0 ->
-        "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점, 임무까지 해내면 ${missionPoint}점을 더 받아요."
-    done.photoBonusPoint > 0 -> "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
-    missionPoint > 0 -> "1시간 안에 임무 사진을 올리면 ${missionPoint}점을 더 받아요."
+    done == null -> "첫 방문 사진은 인증 뒤 1시간 안에만 올릴 수 있어요."
+    done.photoBonusPoint > 0 || missionPoint > 0 -> "1시간 안에 올려야 점수를 받아요."
     else -> "사진을 올리면 활동 일지에 남아요."
 }
 
 /**
  * [도착 완료]를 누를 수 없는 이유. 누를 수 있으면 null.
  * distance = 내 위치에서 장소까지의 거리(m). 내 위치를 아직 모르면 null
+ * 오늘 이미 인증한 곳의 이유는 의뢰서에 보이지 않음: 그런 곳에는 [도착 완료]를 아예 그리지 않음 (QuestScroll.kt의 questAction).
+ * 버튼을 다시 그리게 되더라도 눌리지 않게 이유는 그대로 돌려줌
  */
 internal fun checkInBlocker(detail: PlaceDetail, coarse: Boolean, fine: Boolean, distance: Float?): String? = when {
     detail.isCompleted -> "오늘은 이미 인증했어요. 내일 다시 인증할 수 있어요."

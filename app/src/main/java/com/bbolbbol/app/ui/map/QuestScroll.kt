@@ -294,6 +294,37 @@ internal fun photoMissionText(photoBonus: Int, mission: MissionReward): String =
 }
 
 /**
+ * 의뢰서의 큰 버튼 자리에 그릴 것.
+ *   ACCEPT   = [퀘스트 수락] (아직 수락 전)
+ *   CHECK_IN = [도착 완료 | 퀘스트 포기] (수락해서 진행 중)
+ *   GIVE_UP  = [퀘스트 포기] 혼자 (도착 인증은 끝났는데 진행 중인 퀘스트로 남아 있음)
+ *   NONE     = 아무것도 그리지 않음 (도착 인증을 끝냄)
+ */
+internal enum class QuestAction { ACCEPT, CHECK_IN, GIVE_UP, NONE }
+
+/**
+ * 큰 버튼 자리에 무엇을 그릴지.
+ *   arrived  = 도착 인증을 끝냈는지 (이 시트에서 방금 인증했거나, 오늘 이미 인증한 장소)
+ *   accepted = 수락해서 진행 중인지 (QuestStore)
+ * 도착 인증을 끝낸 곳에는 버튼도 안내 글도 두지 않음: CLEAR 도장, "오늘 완료" 칩, 체크된 목표 줄이 이미 알려 줌.
+ * GIVE_UP은 지금 흐름에서는 생기지 않음: 인증에 성공할 때(MapViewModel.checkIn)와 오늘 인증해 둔 장소의 상세를 받을 때(findPhotoTarget)
+ * 모두 그 장소를 진행 중에서 바로 뺌. 그래도 진행 중 목록은 여러 화면이 고치는 저장소라, 어긋난 채 남으면 포기할 길이 막히지 않게 둠
+ */
+internal fun questAction(arrived: Boolean, accepted: Boolean): QuestAction = when {
+    arrived && accepted -> QuestAction.GIVE_UP
+    arrived -> QuestAction.NONE
+    accepted -> QuestAction.CHECK_IN
+    else -> QuestAction.ACCEPT
+}
+
+/**
+ * 주소 줄 끝에 붙일 거리 글 ("350m", "1.2km"). 붙이지 않으면 null.
+ * 수락 전에만 붙임: 수락하면 목표 첫 줄에 "남은 거리 350m"가 붙어서 같은 거리가 두 번 나옴. 도착 인증을 끝냈거나 내 위치를 모르면 없음
+ */
+internal fun addressDistance(distance: Float?, arrived: Boolean, accepted: Boolean): String? =
+    if (distance == null || arrived || accepted) null else distanceText(distance) // distanceText: MapScreen.kt
+
+/**
  * 장소 시트 전체 = 두루마리 퀘스트 의뢰서. MapScreen에서 QuestScrollPanel 안에 넣어 부름.
  * 퀘스트 흐름: [퀘스트 수락] → 진행 중(목표 첫 줄에 남은 거리, 버튼이 [도착 완료]) → 인증하면 CLEAR 도장 → [사진 올리기](보너스)
  *   dragY    = 손가락으로 아래로 끌어 내린 거리(px)를 읽는 함수 (QuestScrollPanel). 끄는 동안 위 막대이 손가락을 따라 내려오며 종이를 감음.
@@ -483,17 +514,17 @@ private fun QuestPaperContent(
                         // 시각을 30초마다 다시 읽어서, 열어 둔 채 임무 보너스 마감(인증 + 1시간)이 지나면 "시간 지남"으로 바뀜
                         val now by rememberSeoulNow()
                         val missionBonus = missionReward(ui.mission, done, ui.photo, completedToday = detail.isCompleted, now = now, photoAlready = ui.photoAlready)
-                        // 주소 · 거리 한 줄. 거리는 위치를 알고 아직 도착 인증 전일 때만 붙임 (distanceText: MapScreen.kt)
+                        // 주소 · 거리 한 줄. 거리는 수락 전에만 붙임: 수락하면 목표 첫 줄에 남은 거리가 붙어서 두 번 나오게 됨 (addressDistance)
+                        // 전화번호 줄은 뺌 (12-10: 글이 많다는 의견. 맨 아래 [카카오맵]에서 볼 수 있음)
                         val address = detail.roadAddress ?: detail.address
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                if (distance != null && !arrived) "$address · ${distanceText(distance)}" else address,
+                                addressDistance(distance, arrived, accepted)?.let { "$address · $it" } ?: address,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            detail.phone?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             // 행사 기간 "기간 12/12 ~ 12/25" (QuestEvent.kt). 기간이 없는 장소는 아무것도 그리지 않음
                             QuestPeriodLine(detail.availableFrom, detail.availableUntil)
                         }
@@ -530,55 +561,43 @@ private fun QuestPaperContent(
                         // dropUnlessResumed: 연타해도 한줄평 화면이 두 겹 쌓이지 않게 (아래 [파티 퀘스트 만들기]와 같음)
                         ReviewStrip(reviewStripOf(ui.review), onClick = dropUnlessResumed(block = onOpenReviews))
 
-                        // ---- 버튼 (예전 PlaceSheet와 같은 규칙) ----
-                        // 방금 완료했으면 결과를, 아직 수락 전이면 [퀘스트 수락]을, 진행 중이면 [도착 완료]를 보여줌
-                        if (done != null) {
-                            Text(
-                                "${if (done.isFirstVisit) "첫 방문" else "재방문"} ${done.earnedPoint}점을 받았어요! " +
-                                        "지금까지 모은 점수는 ${done.totalPoint}점이에요.",
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        } else if (!accepted && !detail.isCompleted) {
-                            Button(onClick = onAccept, modifier = Modifier.fillMaxWidth().height(48.dp), shape = CircleShape) {
+                        // ---- 큰 버튼 (questAction) ----
+                        // 수락 전이면 [퀘스트 수락], 진행 중이면 [도착 완료 | 퀘스트 포기], 도착 인증을 끝냈으면 아무것도 그리지 않음.
+                        // 12-10 "글이 많다"는 의견으로 같은 말을 두 번 하던 것을 뺌:
+                        //   - 인증을 끝낸 곳의 꺼진 [도착 완료]와 "오늘은 이미 인증했어요…", 인증 직후의 "첫 방문 N점을 받았어요!…"
+                        //     (CLEAR 도장, "오늘 완료" 칩, 체크된 목표 줄과 그 점수가 이미 알려 줌)
+                        //   - [퀘스트 수락] 아래 "수락하면 홈과 지도에…", 누를 수 있는 [도착 완료] 아래 "장소에 도착했어요!…" (목표 줄에 "도착했어요!"가 붙음)
+                        when (questAction(arrived, accepted)) {
+                            QuestAction.ACCEPT -> Button(onClick = onAccept, modifier = Modifier.fillMaxWidth().height(48.dp), shape = CircleShape) {
                                 Text("퀘스트 수락", style = MaterialTheme.typography.titleMedium)
                             }
-                            Text("수락하면 홈과 지도에 진행 중인 퀘스트로 표시돼요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            // 오늘 이미 인증한 곳도 여기로 옴 (버튼은 꺼져 있고 아래에 이유가 보임)
-                            // 진행 중(수락함)이면 [도착 완료 | 퀘스트 포기]를 한 줄에 나란히 둠
-                            //   도착 완료 = 진한 보라, 폭 2칸 → 해야 할 일이라 크게
-                            //   퀘스트 포기 = 빨간 테두리만, 폭 1칸 → 있다는 건 바로 보이지만 실수로 누르기는 어렵게
-                            // 수락하지 않은 채 오늘 이미 인증한 곳이면 포기할 퀘스트가 없으니 [도착 완료] 혼자 폭을 다 씀
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = onCheckIn,
-                                    enabled = blocker == null && !ui.checkingIn,
-                                    modifier = Modifier.weight(2f).height(48.dp),
-                                    shape = CircleShape,
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, Modifier.size(22.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(if (ui.checkingIn) "완료하는 중..." else "도착 완료", style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                                }
-                                if (accepted) {
-                                    OutlinedButton(
-                                        onClick = onGiveUp,
-                                        modifier = Modifier.weight(1f).height(48.dp),
+                            QuestAction.CHECK_IN -> {
+                                // [도착 완료 | 퀘스트 포기]를 한 줄에 나란히 둠
+                                //   도착 완료 = 진한 보라, 폭 2칸 → 해야 할 일이라 크게
+                                //   퀘스트 포기 = 빨간 테두리만, 폭 1칸 → 있다는 건 바로 보이지만 실수로 누르기는 어렵게
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = onCheckIn,
+                                        enabled = blocker == null && !ui.checkingIn,
+                                        modifier = Modifier.weight(2f).height(48.dp),
                                         shape = CircleShape,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                        contentPadding = PaddingValues(horizontal = 8.dp), // 좁은 칸이라 좌우 여백을 줄여 글자가 안 잘리게
-                                    ) { Text("퀘스트 포기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                                    ) {
+                                        Icon(Icons.Default.Check, contentDescription = null, Modifier.size(22.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (ui.checkingIn) "완료하는 중..." else "도착 완료", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                    }
+                                    GiveUpButton(onGiveUp, Modifier.weight(1f))
+                                }
+                                // 완료에 실패했으면 그 이유를, 아니면 버튼을 누를 수 없는 이유를 보여줌. 누를 수 있으면 아무 글도 없음
+                                if (ui.checkInError != null) {
+                                    Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
+                                } else if (blocker != null) {
+                                    Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            // 완료에 실패했으면 그 이유를, 아니면 버튼을 누를 수 없는 이유나 도착 안내를 보여줌
-                            if (ui.checkInError != null) {
-                                Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
-                            } else if (blocker != null) {
-                                Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            } else {
-                                Text("장소에 도착했어요! 도착 완료를 눌러 주세요.", color = MaterialTheme.colorScheme.primary)
-                            }
+                            // 인증은 끝났는데 진행 중인 퀘스트로 남아 있음: 포기할 길은 남겨 둠 (지금 흐름에서는 생기지 않는 상태, questAction 참고)
+                            QuestAction.GIVE_UP -> GiveUpButton(onGiveUp, Modifier.fillMaxWidth())
+                            QuestAction.NONE -> Unit
                         }
 
                         // 방금 올렸으면 결과를, 올릴 수 있는 인증이 있으면 [사진 올리기]를 보여줌
@@ -611,6 +630,7 @@ private fun QuestPaperContent(
                                 Text(photoHint(done, missionBonus.openPoint()), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 // 올린 사진이 임무 인식을 다듬는 데 쓰일 수 있다는 안내. 판정하는 임무는 판정 결과 창 아래에 있고,
                                 // 판정 없는 임무는 결과 창 없이 바로 올라가서 여기에 작게 둠
+                                // (12-10 글 줄이기에서도 지우지 않음: [사진 올리기]가 카메라 앱을 바로 열어서, 찍기 전에 뜨는 창이 없어 옮길 자리가 없음)
                                 if (ui.mission.current?.judged != true) {
                                     Text(MISSION_PHOTO_NOTICE, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -765,6 +785,22 @@ private fun ScrollRod(modifier: Modifier = Modifier) {
 @Composable
 private fun QuestChip(text: String, color: Color) = Surface(color = color, shape = CircleShape) {
     Text(text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+}
+
+/**
+ * [퀘스트 포기]: 빨간 테두리만 있는 버튼. [도착 완료] 옆의 좁은 칸(폭 1칸)에 들어가므로 좌우 여백을 줄여 글자가 안 잘리게 함
+ *   modifier = 폭 (옆에 [도착 완료]가 있으면 weight(1f), 혼자면 fillMaxWidth)
+ */
+@Composable
+private fun GiveUpButton(onClick: () -> Unit, modifier: Modifier) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+    ) { Text("퀘스트 포기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
 }
 
 /**

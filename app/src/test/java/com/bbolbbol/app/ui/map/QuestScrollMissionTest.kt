@@ -147,22 +147,25 @@ class QuestScrollMissionTest {
     }
 
     @Test
-    fun thePhotoHintExplainsTheMissionBonus() {
-        assertEquals("1시간 안에 사진을 올리면 50점, 임무까지 해내면 30점을 더 받아요.", photoHint(checkIn(), missionPoint = 30))
-        assertEquals("1시간 안에 임무 사진을 올리면 30점을 더 받아요.", photoHint(checkIn(firstVisit = false), missionPoint = 30))
-        assertEquals(
-            "인증하고 1시간 안에 임무 사진을 올리면 30점을 더 받아요. 첫 방문이었다면 1시간이 지나면 사진을 올릴 수 없어요.",
-            photoHint(null, missionPoint = 30),
-        )
-        // 임무 보너스를 받을 수 없으면 전과 같은 안내
-        assertEquals("1시간 안에 사진을 올리면 50점을 더 받아요.", photoHint(checkIn()))
+    fun thePhotoHintKeepsOnlyTheDeadline() {
+        // 점수는 목표 줄과 버튼 글자에 나오므로 안내에는 기한만: 방금 인증했고 받을 점수(사진 보너스나 임무 보너스)가 있으면 1시간 안에 올려야 함
+        val bonus = "1시간 안에 올려야 점수를 받아요."
+        assertEquals(bonus, photoHint(checkIn(), missionPoint = 30))
+        assertEquals(bonus, photoHint(checkIn(firstVisit = false), missionPoint = 30)) // 재방문도 임무 보너스는 1시간 안에
+        assertEquals(bonus, photoHint(checkIn())) // 임무 보너스는 없어도 첫 방문 사진 보너스가 있음
+        // 재방문이고 받을 임무 보너스도 없으면 기한 없이 올릴 수 있음
         assertEquals("사진을 올리면 활동 일지에 남아요.", photoHint(checkIn(firstVisit = false)))
-        assertEquals("오늘 인증에 사진을 올릴 수 있어요. 첫 방문이었다면 인증하고 1시간 안에 올려야 해요.", photoHint(null))
+        // 오늘 인증해 둔 장소를 다시 엶: 첫 방문이었는지 몰라서 서버 규칙(첫 방문 사진은 1시간 뒤 거절)을 알림. 임무 점수가 있어도 같은 글
+        val reopened = "첫 방문 사진은 인증 뒤 1시간 안에만 올릴 수 있어요."
+        assertEquals(reopened, photoHint(null))
+        assertEquals(reopened, photoHint(null, missionPoint = 30))
+        // 어느 안내든 한 문장
+        listOf(bonus, reopened, photoHint(checkIn(firstVisit = false))).forEach { hint -> assertEquals(hint, 1, hint.count { it == '.' }) }
     }
 
     @Test
     fun theHintStopsPromisingTheBonusAfterTheDeadline() {
-        // 인증하고 1시간이 지나면 임무 칸이 "시간 지남"이 되고, 버튼과 안내에서 임무 점수가 빠짐
+        // 인증하고 1시간이 지나면 임무 칸이 "시간 지남"이 되고, 버튼에서 임무 점수가 빠지고 안내도 점수를 말하지 않음
         val ui = MissionUi(current = cafeMission, deadline = LocalDateTime.of(2026, 12, 9, 15, 5))
         val revisit = checkIn(firstVisit = false)
         val open = missionReward(ui, revisit, null, completedToday = true, now = now).openPoint()
@@ -171,6 +174,7 @@ class QuestScrollMissionTest {
         assertEquals(0, late)
         assertEquals("임무 사진 올리고 +30점 받기", photoButtonText(revisit, uploading = false, judging = false, missionPoint = open))
         assertEquals("사진 올리기", photoButtonText(revisit, uploading = false, judging = false, missionPoint = late))
+        assertEquals("1시간 안에 올려야 점수를 받아요.", photoHint(revisit, open))
         assertEquals("사진을 올리면 활동 일지에 남아요.", photoHint(revisit, late))
     }
 
@@ -384,7 +388,7 @@ class QuestScrollMissionTest {
             listOf(RewardCell("첫 방문", "300점"), RewardCell("사진", "+50점")),
             rewardCells(detail("CAFE", completed = true), already.checkIn, null),
         )
-        // 다시 받은 누적 점수를 인증 결과 글에 넣음. 다른 인증의 시트나 점수 글이 없는 시트는 그대로
+        // 다시 받은 누적 점수를 방금 한 인증의 결과에 넣음. 다른 인증의 시트나 방금 한 인증이 없는 시트는 그대로
         assertEquals(1380L, already.withTotalPoint(41, 1380).checkIn?.totalPoint)
         assertEquals(already, already.withTotalPoint(52, 1380))
         assertEquals(uploading, uploading.withTotalPoint(41, 1380))

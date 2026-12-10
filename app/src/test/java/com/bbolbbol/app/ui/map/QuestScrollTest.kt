@@ -10,6 +10,7 @@ import com.bbolbbol.app.ui.theme.BbolColors
 import com.bbolbbol.app.ui.theme.QuestDoneGray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,6 +34,31 @@ class QuestScrollTest {
         assertTrue(done[0].done)
         assertFalse(done[1].done)
         assertTrue(questGoals(true, true, accepted = true, distance = null, radius = 300)[1].done)
+    }
+
+    @Test
+    fun theBigButtonFollowsTheQuestState() {
+        // 수락 전: [퀘스트 수락]
+        assertEquals(QuestAction.ACCEPT, questAction(arrived = false, accepted = false))
+        // 진행 중: [도착 완료 | 퀘스트 포기]
+        assertEquals(QuestAction.CHECK_IN, questAction(arrived = false, accepted = true))
+        // 도착 인증을 끝낸 곳(방금 인증, 오늘 인증해 둔 곳): 꺼진 [도착 완료]도 안내 글도 두지 않음
+        assertEquals(QuestAction.NONE, questAction(arrived = true, accepted = false))
+        // 인증은 끝났는데 진행 중으로 남아 있으면 [퀘스트 포기]에는 닿을 수 있게 함
+        assertEquals(QuestAction.GIVE_UP, questAction(arrived = true, accepted = true))
+    }
+
+    @Test
+    fun theAddressLineShowsTheDistanceOnlyBeforeAccepting() {
+        // 수락 전: 주소 줄에 거리를 붙임
+        assertEquals("350m", addressDistance(350f, arrived = false, accepted = false))
+        assertEquals("1.2km", addressDistance(1200f, arrived = false, accepted = false))
+        // 수락하면 목표 첫 줄에 남은 거리가 붙으므로 주소 줄에서는 뺌 (같은 거리가 두 번 나오지 않게)
+        assertNull(addressDistance(350f, arrived = false, accepted = true))
+        assertEquals("도착하기 · 남은 거리 350m", questGoals(false, false, accepted = true, distance = 350f, radius = 300)[0].text)
+        // 도착 인증을 끝냈거나 내 위치를 모르면 없음
+        assertNull(addressDistance(350f, arrived = true, accepted = false))
+        assertNull(addressDistance(null, arrived = false, accepted = false))
     }
 
     @Test
