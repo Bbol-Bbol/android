@@ -78,6 +78,9 @@ dependencies {
     implementation(libs.kakao.map)
     implementation(libs.kakao.user)
     implementation(libs.play.services.location)
+    // 19단계 장소 임무: 사진 인식(ML Kit, 기기 안 번들 모델). 맞춤판은 뽈뽈 전용 모델(19-C-3)용
+    implementation(libs.mlkit.image.labeling)
+    implementation(libs.mlkit.image.labeling.custom)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
 }

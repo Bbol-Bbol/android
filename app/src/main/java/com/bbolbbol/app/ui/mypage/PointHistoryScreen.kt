@@ -38,6 +38,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bbolbbol.app.data.ApiException
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PointHistoryItem
 import com.bbolbbol.app.data.PointSummary
@@ -60,7 +61,7 @@ import java.util.Locale
 //   1. 요약        누적 포인트
 //                  1,300 점                    (숫자 크게, "점"은 작게)
 //                  오늘 +350점 · 인증 6회       (보라색)                GET /users/me/points
-//   2. 필터                               [전체 ⌄]  (누르면 전체 / 퀘스트 / 사진 보너스)  → 목록 요청의 type 값
+//   2. 필터                               [전체 ⌄]  (누르면 전체 / 퀘스트 / 사진 보너스 / 임무 보너스)  → 목록 요청의 type 값
 //   3. 날짜별 목록  오늘 ............................ +350점   ← 그 날짜에 받은 합계
 //                  [아이콘] 광장시장                  +350     ← 같은 방문(completionId)은 한 줄로 합침
 //                           14:20 · 사진 보너스 포함
@@ -69,27 +70,30 @@ import java.util.Locale
 //                  커서로 20개씩, 끝까지 내리면 자동으로 다음 페이지 (MyPageCommon.kt의 Paged, pagingFooter)
 //
 // "같은 방문은 한 줄로":
-//   서버는 적립을 건마다 따로 줌 (도착 인증 QUEST_COMPLETE 한 건 + 사진 보너스 PHOTO_BONUS 한 건).
-//   두 건의 completionId(도착 인증 ID)가 같으면 같은 방문이라 점수를 더해서 한 줄로 보여줌.
+//   서버는 적립을 건마다 따로 줌 (도착 인증 QUEST_COMPLETE 한 건 + 사진 보너스 PHOTO_BONUS 한 건 + 장소 임무 보너스 MISSION_BONUS 한 건).
+//   completionId(도착 인증 ID)가 같으면 같은 방문이라 점수를 더해서 한 줄로 보여줌.
 //   서버 응답은 그대로 두고, 화면에 그리기 직전에 묶음 (PointHistoryUiState.dayGroups)
 //   같이 퀘스트 성공 보너스(USER_QUEST_BONUS)는 방문이 아니라서 묶지 않고 따로 한 줄 (pointVisitKey)
 
 /**
  * 목록 필터. type은 서버에 보내는 값 (null이면 보내지 않음 = 전체).
- * 서버 PointType과 같은 이름: QUEST_COMPLETE(도착 인증 기본 점수), PHOTO_BONUS(인증 사진 보너스)
+ * 서버 PointType과 같은 이름: QUEST_COMPLETE(도착 인증 기본 점수), PHOTO_BONUS(인증 사진 보너스), MISSION_BONUS(장소 임무 보너스).
+ * 임무를 모르는 옛 서버는 MISSION_BONUS를 입력값 오류로 거절해서, 그 필터를 고르면 목록 자리에 오류 문구가 보임
  */
 enum class PointFilter(val label: String, val type: String?) {
     ALL("전체", null),
     QUEST("퀘스트", "QUEST_COMPLETE"),
     PHOTO("사진 보너스", "PHOTO_BONUS"),
+    MISSION("임무 보너스", MISSION_BONUS),
 }
 
 /**
  * 목록 한 줄 = 한 번의 방문 (같은 completionId의 적립을 합친 것)
- *   point         : 이 방문으로 받은 점수 합계 (기본 + 사진 보너스)
- *   visitedAt     : 방문(도착 인증) 시각. 사진 보너스만 받아 온 경우엔 그 보너스 시각
+ *   point         : 이 방문으로 받은 점수 합계 (기본 + 사진 보너스 + 임무 보너스)
+ *   visitedAt     : 방문(도착 인증) 시각. 보너스만 받아 온 경우엔 그 보너스 시각
  *   hasQuest      : 도착 인증 점수가 들어 있는지
  *   hasPhotoBonus : 사진 보너스 점수가 들어 있는지
+ *   hasMissionBonus : 장소 임무 보너스 점수가 들어 있는지 (첫 방문·재방문 모두 받을 수 있음)
  *   placeId       : 장소 ID. 재방문인지 볼 때 씀
  *   isRevisit     : 재방문으로 보이는지 (서버가 알려 주지 않아서 화면에서 추정한 값. dayGroups 설명 참고)
  *   isUserQuestBonus : 같이 퀘스트 성공 보너스 줄. completionId·placeId가 null이고 placeName은 퀘스트 제목
@@ -104,6 +108,7 @@ data class PointVisit(
     val visitedAt: String,
     val hasQuest: Boolean,
     val hasPhotoBonus: Boolean,
+    val hasMissionBonus: Boolean = false,
     val isRevisit: Boolean = false,
     val isUserQuestBonus: Boolean = false,
     val key: String = "v$completionId",
@@ -112,9 +117,12 @@ data class PointVisit(
 /** 서버 적립 종류: 같이 퀘스트 성공 보너스 */
 internal const val USER_QUEST_BONUS = "USER_QUEST_BONUS"
 
+/** 서버 적립 종류: 장소 임무 보너스 (임무를 통과한 인증 사진을 1시간 안에 올림. ui/mission/) */
+internal const val MISSION_BONUS = "MISSION_BONUS"
+
 /**
  * 적립 한 건을 어느 줄에 묶을지 정하는 열쇠.
- * 도착 인증·사진 보너스는 completionId가 같으면 같은 방문("v{completionId}").
+ * 도착 인증·사진 보너스·임무 보너스는 completionId가 같으면 같은 방문("v{completionId}").
  * 같이 퀘스트 보너스나 completionId가 없는 건은 방문이 아니라서 자기 historyId로 따로 한 줄("b{historyId}").
  * null끼리 한 줄로 뭉치지 않게 하려는 것
  */
@@ -147,15 +155,15 @@ data class PointHistoryUiState(
 
     /**
      * 받아 온 적립 목록을 "날짜 → 방문" 두 단계로 묶은 것. 화면은 이것만 보고 그림.
-     *  1) completionId가 같은 적립(도착 인증 + 사진 보너스)을 한 방문으로 합침
-     *     - 사진 보너스는 방문보다 나중에 생겨서 목록에서 더 위(최신)에 있을 수 있음.
+     *  1) completionId가 같은 적립(도착 인증 + 사진 보너스 + 임무 보너스)을 한 방문으로 합침
+     *     - 사진·임무 보너스는 방문보다 나중에 생겨서 목록에서 더 위(최신)에 있을 수 있음.
      *       그래서 순서와 상관없이 completionId로 모은 뒤, 시각은 도착 인증 쪽 시각을 씀
      *  2) 재방문 추정: 포인트 내역 API(PointHistoryItem)에는 재방문인지 알려 주는 값이 없음
      *     (api-docs 기준. isFirstVisit은 도착 인증 응답에만 있음).
      *     그래서 받아 온 내역 안에서 "같은 장소(placeId)의 더 예전 도착 인증"이 있으면 재방문으로 봄.
      *     - 첫 방문 기록이 아직 안 받아 온 예전 페이지에 있으면, 그 페이지를 받기 전까지는 표시가 안 붙음
      *       (스크롤해서 더 받으면 다시 계산돼서 붙음). 반대로 첫 방문을 재방문으로 잘못 붙이는 일은 없음
-     *     - 사진 보너스만 있는 줄(필터가 "사진 보너스"일 때)은 방문 기록이 아니라서 따지지 않음
+     *     - 보너스만 있는 줄(필터가 "사진 보너스", "임무 보너스"일 때)은 방문 기록이 아니라서 따지지 않음
      *  3) 방문 시각의 날짜로 다시 묶고, 날짜·방문 모두 최신순으로 정렬
      * 페이지를 더 받으면 histories.items가 늘어나니 매번 다시 계산함 (한 페이지 20개라 가벼움)
      */
@@ -174,6 +182,7 @@ data class PointHistoryUiState(
                     visitedAt = first.createdAt,
                     hasQuest = quest != null,
                     hasPhotoBonus = records.any { it.type == "PHOTO_BONUS" },
+                    hasMissionBonus = records.any { it.type == MISSION_BONUS },
                     isUserQuestBonus = first.type == USER_QUEST_BONUS,
                     key = key,
                 )
@@ -183,7 +192,7 @@ data class PointHistoryUiState(
                 val seenPlaces = mutableSetOf<Long>() // 지금까지 도착 인증한 적 있는 장소들
                 oldestFirst.map { visit ->
                     val placeId = visit.placeId
-                    if (!visit.hasQuest || placeId == null) return@map visit // 사진 보너스만 있는 줄, 같이 퀘스트 보너스 줄은 그대로
+                    if (!visit.hasQuest || placeId == null) return@map visit // 보너스만 있는 줄, 같이 퀘스트 보너스 줄은 그대로
                     val revisit = !seenPlaces.add(placeId) // add가 false = 이미 본 장소 = 재방문
                     visit.copy(isRevisit = revisit)
                 }
@@ -191,6 +200,18 @@ data class PointHistoryUiState(
             .reversed() // 화면은 최신순
             .groupBy { it.visitedAt.substringBefore('T') }
             .map { (date, visits) -> PointDay(date, visits) }
+}
+
+/**
+ * 목록 받기가 실패한 뒤의 목록 상태. 보통은 받는 중 표시를 끄고 문구(e.message)를 남김.
+ * [임무 보너스] 필터의 첫 페이지가 입력값 오류(COMMON400)로 거절되면, 임무 보너스를 아직 모르는 옛 서버가
+ * type=MISSION_BONUS를 거절한 것 → 오류가 아니라 받은 임무 보너스가 없는 빈 목록으로 봄 (화면에는 "임무 보너스 내역이 없어요.").
+ * 다른 필터, 다른 오류(인터넷 끊김 등)는 그대로 오류 문구
+ */
+internal fun Paged<PointHistoryItem>.afterLoadFailure(filter: PointFilter, e: Throwable): Paged<PointHistoryItem> {
+    val unknownToServer = filter == PointFilter.MISSION && items.isEmpty() && (e as? ApiException)?.code == "COMMON400"
+    return if (unknownToServer) copy(hasNext = false, loaded = true, loading = false, error = null)
+    else copy(loading = false, error = e.message)
 }
 
 class PointHistoryViewModel : ViewModel() {
@@ -251,7 +272,7 @@ class PointHistoryViewModel : ViewModel() {
                     }
                 }
                 .onFailure { e ->
-                    _ui.update { it.copy(histories = it.histories.copy(loading = false, error = e.message)) }
+                    _ui.update { it.copy(histories = it.histories.afterLoadFailure(state.filter, e)) }
                 }
         }
     }
@@ -365,7 +386,7 @@ private fun SummarySection(ui: PointHistoryUiState) {
 
 /**
  *                                   [전체 ⌄]
- * 오른쪽 끝의 작은 글자 버튼. 누르면 아래로 메뉴가 열림: 전체 / 퀘스트 / 사진 보너스.
+ * 오른쪽 끝의 작은 글자 버튼. 누르면 아래로 메뉴가 열림: 전체 / 퀘스트 / 사진 보너스 / 임무 보너스.
  * 같은 항목을 다시 골랐을 때 무시하는 건 ViewModel의 selectFilter가 해 줌
  */
 @Composable
@@ -457,8 +478,8 @@ private val VISIT_ICON_BOX = 48.dp
  *
  * - 아이콘: ui/theme/Paw.kt의 PlaceIcon. 카테고리 색(Color.kt의 categoryColor, 지도 마커와 같은 색)을
  *   연하게 깐 둥근 네모 + 같은 색 발바닥. 홈·지도 퀘스트 줄, 활동 일지와 같은 모양. 카테고리는 색으로 구분함
- * - 아래 줄: 방문 시각 + 사진 보너스가 들어 있으면 "사진 보너스 포함"
- *   (사진 보너스만 받아 온 줄 = 필터가 "사진 보너스"일 때는 "사진 보너스")
+ * - 아래 줄: 방문 시각 + 재방문이면 "재방문" + 보너스가 들어 있으면 "사진 보너스 포함", "임무 보너스 포함", "사진·임무 보너스 포함"
+ *   (보너스만 받아 온 줄 = 필터가 "사진 보너스"나 "임무 보너스"일 때는 "사진 보너스", "임무 보너스"). 글은 visitDetail이 만듦
  * - 점수: 이 방문으로 받은 합계, 굵은 보라색. 단위 "점"은 빼고 숫자만
  */
 @Composable
@@ -495,17 +516,24 @@ private fun VisitRow(visit: PointVisit) {
     }
 }
 
-/** 방문 줄의 아래 글자: "14:20", "14:20 · 사진 보너스 포함", "14:20 · 사진 보너스", "14:20 · 재방문", "14:20 · 파티 퀘스트 성공" */
-private fun visitDetail(visit: PointVisit): String {
+/**
+ * 방문 줄의 아래 글자: 시각 · 재방문 · 들어 있는 보너스.
+ *   "14:20", "14:20 · 사진 보너스 포함", "14:20 · 사진·임무 보너스 포함", "14:20 · 재방문", "14:20 · 재방문 · 임무 보너스 포함",
+ *   "14:20 · 사진 보너스", "14:20 · 임무 보너스" (보너스만 받아 온 줄), "14:20 · 파티 퀘스트 성공"
+ * 재방문은 사진 보너스가 없지만 임무 보너스는 받을 수 있어서, "재방문"과 보너스가 한 줄에 같이 나올 수 있음
+ */
+internal fun visitDetail(visit: PointVisit): String {
     val time = visit.visitedAt.substringAfter('T', "").take(5) // "2026-12-01T14:20:00" → "14:20"
-    val extra = when {
-        visit.isUserQuestBonus -> "파티 퀘스트 성공" // 파티 퀘스트 보너스 줄 (이름 자리는 퀘스트 제목)
-        visit.hasQuest && visit.hasPhotoBonus -> "사진 보너스 포함" // 도착 인증 + 사진 보너스를 합친 줄
-        !visit.hasQuest && visit.hasPhotoBonus -> "사진 보너스" // 사진 보너스만 (필터가 사진 보너스일 때 등)
-        visit.isRevisit -> "재방문" // 같은 장소의 예전 도착 인증이 있음 (재방문은 사진 보너스가 없어서 위 두 경우와 안 겹침)
-        else -> null // 도착 인증만
+    if (visit.isUserQuestBonus) return listOfNotNull(time.ifEmpty { null }, "파티 퀘스트 성공").joinToString(" · ") // 이름 자리는 퀘스트 제목
+    // 들어 있는 보너스 이름. 둘 다면 "사진·임무"
+    val bonus = listOfNotNull(if (visit.hasPhotoBonus) "사진" else null, if (visit.hasMissionBonus) "임무" else null).joinToString("·")
+    val bonusText = when {
+        bonus.isEmpty() -> null // 도착 인증만
+        visit.hasQuest -> "$bonus 보너스 포함" // 도착 인증에 보너스를 합친 줄
+        else -> "$bonus 보너스" // 보너스만 (필터가 사진 보너스·임무 보너스일 때 등)
     }
-    return listOfNotNull(time.ifEmpty { null }, extra).joinToString(" · ")
+    // 재방문 = 같은 장소의 예전 도착 인증이 있음
+    return listOfNotNull(time.ifEmpty { null }, if (visit.isRevisit) "재방문" else null, bonusText).joinToString(" · ")
 }
 
 /**

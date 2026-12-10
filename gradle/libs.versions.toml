@@ -15,6 +15,8 @@ kakaoMap = "2.15.2"
 kakaoSdk = "2.20.6"
 playServicesLocation = "21.4.0"
 junit = "4.13.2"
+mlkitImageLabeling = "17.0.9"
+mlkitImageLabelingCustom = "17.0.3"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -36,6 +38,8 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kakao-map = { group = "com.kakao.maps.open", name = "android", version.ref = "kakaoMap" }
 kakao-user = { group = "com.kakao.sdk", name = "v2-user", version.ref = "kakaoSdk" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
+mlkit-image-labeling = { group = "com.google.mlkit", name = "image-labeling", version.ref = "mlkitImageLabeling" }
+mlkit-image-labeling-custom = { group = "com.google.mlkit", name = "image-labeling-custom", version.ref = "mlkitImageLabelingCustom" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

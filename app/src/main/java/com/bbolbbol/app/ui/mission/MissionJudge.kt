@@ -1,0 +1,56 @@
+package com.bbolbbol.app.ui.mission
+
+// ======================================================================
+// 임무 판정 규칙. 모델이 사진에 붙인 이름표를 보고 통과 여부를 정함. 화면도 모델도 쓰지 않아서 단위 테스트로 확인함 (MissionJudgeTest)
+//
+// 2026-12-09 휴대폰 시험(갤럭시 A13, ML Kit 기본 모델)에서 정한 값:
+//   - 확신도 0.6 이상만 인정 (0.5에서는 거의 모든 사진이 통과했음)
+//   - 화면을 찍은 사진(Screenshot, Web page)은 통과시키지 않음
+//   - 기본 모델은 "흔한 물건이 크게 찍힌 사진"만 잘 알아봄. 테이크아웃 잔은 Musical instrument 0.94로 봤고 Cup은 나오지 않았음
+//     → 모델이 붙이지 않은 이름표는 값을 조정해도 살릴 수 없어서, 판정은 보너스로만 쓰고 못 찾아도 사진은 올림
+// ======================================================================
+
+/** 모델이 사진에 붙인 이름표 하나. text = 이름(기본 모델은 영어. 예: "Cup"), confidence = 확신도(0~1) */
+data class MissionLabel(val text: String, val confidence: Float)
+
+/** 판정 결과. UNKNOWN = 판정 못 함 (모델이 이름표를 하나도 못 붙였거나, 실패했거나, 시간 안에 끝나지 않음) */
+enum class MissionVerdict { PASSED, FAILED, UNKNOWN }
+
+/** 기본 모델 이름표를 통과로 볼 최소 확신도 */
+internal const val DEFAULT_LABEL_CONFIDENCE = 0.6f
+
+/** 뽈뽈 전용 모델의 분류를 통과로 볼 최소 확신도. 분류가 몇 개뿐이라 아무 사진에나 높게 나오기 쉬워서 더 높게 잡음 */
+internal const val CUSTOM_LABEL_CONFIDENCE = 0.8f
+
+/** 화면을 찍은 사진에 붙는 기본 모델 이름표 (소문자). 이 확신도 이상이면 임무를 통과시키지 않음 */
+private val SCREEN_LABELS = setOf("screenshot", "web page")
+private const val SCREEN_LABEL_CONFIDENCE = 0.6f
+
+/**
+ * 사진의 이름표로 임무를 판정함.
+ *   labels        = 기본 모델이 붙인 이름표. 이름은 대소문자를 가리지 않고 견줌
+ *   mission       = 오늘의 임무
+ *   customLabels  = 뽈뽈 전용 모델이 붙인 분류. 모델이 없거나 실패했으면 null
+ *   customClasses = 이 임무로 인정하는 전용 모델 분류 (MissionLabeler.kt의 CUSTOM_MISSION_CLASSES)
+ *
+ * 규칙
+ *   1) 화면을 찍은 사진이면 불통과 (전용 모델이 통과시켜도)
+ *   2) 판정할 수 있는 모델이 없으면 판정 못 함: 기본 모델이 이름표를 하나도 못 붙였거나 이 임무에 기본 이름표가 없고,
+ *      전용 모델도 결과가 없거나 이 임무에 이어진 분류가 없음
+ *   3) 기본 모델(확신도 mission.threshold 이상)과 전용 모델(CUSTOM_LABEL_CONFIDENCE 이상) 중 하나라도 통과면 통과
+ *   4) 그 밖에는 불통과
+ */
+internal fun judge(
+    labels: List<MissionLabel>,
+    mission: PlaceMission,
+    customLabels: List<MissionLabel>? = null,
+    customClasses: Set<String> = CUSTOM_MISSION_CLASSES[mission.code].orEmpty(),
+): MissionVerdict {
+    if (labels.any { it.confidence >= SCREEN_LABEL_CONFIDENCE && it.text.lowercase() in SCREEN_LABELS }) return MissionVerdict.FAILED
+    val byDefault = labels.isNotEmpty() && mission.labels.isNotEmpty()
+    val byCustom = !customLabels.isNullOrEmpty() && customClasses.isNotEmpty()
+    if (!byDefault && !byCustom) return MissionVerdict.UNKNOWN
+    val passedDefault = byDefault && labels.any { it.confidence >= mission.threshold && it.text.lowercase() in mission.labels }
+    val passedCustom = byCustom && customLabels.orEmpty().any { it.confidence >= CUSTOM_LABEL_CONFIDENCE && it.text in customClasses }
+    return if (passedDefault || passedCustom) MissionVerdict.PASSED else MissionVerdict.FAILED
+}

@@ -119,7 +119,7 @@ data class ShareCardData(
     val category: String, // 카테고리 코드 (색을 정함)
     val categoryName: String, // 화면용 이름 (예: 유적지)
     val date: String, // "12월 6일" (shareCardDate). 비어 있으면 안 그림
-    val point: Int, // 이 방문으로 받은 점수 합계 (사진 보너스 포함)
+    val point: Int, // 이 방문으로 받은 점수 합계 (사진 보너스와 임무 보너스 포함)
     val photo: Bitmap?,
 )
 
