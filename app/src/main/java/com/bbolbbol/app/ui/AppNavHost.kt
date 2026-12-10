@@ -104,6 +104,8 @@ fun AppNavHost() {
     LaunchedEffect(isLoggedIn) {
         if (!isLoggedIn && loggedOutScreens.none { nav.currentDestination?.hasRoute(it) == true }) {
             nav.navigateClearingBackStack(Route.Start)
+            // 탭마다 저장해 둔 화면도 지움: 다른 계정으로 들어왔을 때 앞 계정이 보던 지도·랭킹·마이 화면이 되살아나지 않게
+            nav.clearSavedTabs()
         }
     }
 
@@ -248,4 +250,20 @@ fun AppNavHost() {
 /** 이동하면서 이전 화면들을 모두 지움 (뒤로가기로 로그인 화면에 돌아가지 않게) */
 private fun NavHostController.navigateClearingBackStack(route: Route) {
     navigate(route) { popUpTo(graph.id) { inclusive = true } }
+}
+
+/**
+ * 아래 탭마다 저장해 둔 화면을 지움. 로그아웃(또는 토큰 만료)으로 시작 화면에 나온 바로 뒤에 부름.
+ *
+ * 탭 이동(openTab)은 떠나는 탭의 화면과 그 ViewModel을 저장해 두었다가(saveState) 돌아오면 되살림(restoreState).
+ * navigateClearingBackStack은 지금 쌓여 있는 화면만 지우고 이렇게 저장해 둔 탭은 남겨서, 지우지 않으면 다른 계정으로 로그인한 뒤
+ * 그 탭을 열 때 앞 계정의 화면이 그대로 되살아남 (지도 탭: 앞 계정이 오늘 인증한 곳의 회색 핀, 열어 둔 의뢰서의 인증 결과와 한줄평의 "나").
+ *
+ * clearBackStack = 그 탭으로 저장해 둔 화면을 저장 없이 걷어냄 (ViewModel도 같이 없어짐). 저장해 둔 것이 없는 탭에는 아무 일도 하지 않음.
+ * 그 뒤에 그 탭을 열면 화면과 ViewModel이 새로 만들어짐. 홈 탭은 저장해 두지 않고 로그아웃할 때 지워지지만, 탭 목록 그대로 같이 부름
+ */
+private fun NavHostController.clearSavedTabs() {
+    tabs.forEach { clearBackStack(it.route::class) }
+    // 위에서 걷어내지 못한 화면이 시작 화면 위에 남는 일이 없게 한 번 더 확인함: 남아 있으면 저장 없이 걷어내고, 평소처럼 없으면 아무 일도 없음
+    popBackStack<Route.Start>(inclusive = false)
 }
