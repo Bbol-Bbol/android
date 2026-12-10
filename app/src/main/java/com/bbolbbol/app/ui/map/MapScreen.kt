@@ -701,7 +701,7 @@ class MapViewModel : ViewModel() {
         reviewActions.loadTags() // 축하 창의 빠른 키워드(QuestReviewQuickPick.kt)에 쓸 목록을 인증하는 동안 미리 받음. 받아 뒀으면 아무것도 안 함
         viewModelScope.launch {
             val location = freshLocation()
-            val result = if (location == null) {
+            val answer = if (location == null) {
                 Result.failure(Exception("지금 위치를 찾지 못했어요. 잠시 후 다시 시도해 주세요."))
             } else {
                 val body = CompletionRequest(
@@ -712,10 +712,17 @@ class MapViewModel : ViewModel() {
                 )
                 apiCall { Network.api.complete(placeId, body) }
             }
+            // 서버가 "오늘은 이미 인증함"(COMPLETION409)이라고 했으면, 앞서 누른 [도착 완료]가 서버에는 닿았는데 응답만 못 받은 것일 수 있음 (느린 와이파이).
+            // 오늘 활동 일지에서 그 인증을 찾아 방금 성공한 것처럼 이어 감 (CheckInRecovery.kt). 되살리지 못하면 거절을 그대로 두고, 맨 아래에서 상세를 다시 받음
+            val already = alreadyCheckedIn(answer.exceptionOrNull())
+            val result = if (already) recoverCheckIn(placeId) ?: answer else answer
             // 새 칭호 (ui/title/): 칭호를 받을 수도 있는 인증이면 견줄 값을 만들어 둠. 이 장소의 시트가 떠 있을 때만 (아니면 축하 창도 뜨지 않음).
             // 아래 update가 연작 퀘스트 진행률을 바꾸기 전의 값(인증 전)을 읽음
             val before = _ui.value.takeIf { it.selected?.placeId == placeId }
             val titleCheck = result.getOrNull()?.let { done -> before?.let { titleCheckFor(done, it) } }
+            // 서버가 "없는 장소"(PLACE404: 행사 기간이 끝났거나 내려감)라고 거절했으면 상세를 못 받았을 때처럼 진행 중에서 빼고 그 안내를 의뢰서에 보임.
+            // update { } 밖에서 한 번만 부름 (detailFailure)
+            val gone = result.exceptionOrNull()?.takeIf(::placeNotFound)?.let { detailFailure(placeId, it) }
             if (result.isSuccess) {
                 AppIcon.onProgress() // 아이콘의 발바닥이 다시 기운을 차림
                 QuestStore.remove(placeId) // 진행 중 → 완료
@@ -732,7 +739,10 @@ class MapViewModel : ViewModel() {
                     checkingIn = false,
                     checkIn = result.getOrNull(),
                     celebrate = result.isSuccess,
-                    checkInError = rejectMessage(result.exceptionOrNull()),
+                    // 없는 장소라는 거절은 상세를 못 받았을 때와 같은 자리에 보임 (detailError: 의뢰서에 그 안내만 남음). [도착 완료] 아래의 빨간 글로는 두지 않음:
+                    // 진행 중에서 빠지면 그 버튼 자리가 [퀘스트 수락]으로 바뀌어 글이 같이 사라짐
+                    checkInError = if (gone != null) null else rejectMessage(result.exceptionOrNull()),
+                    detailError = gone ?: ui.detailError,
                     photoFor = result.getOrNull()?.completionId,
                     // 임무 보너스 마감은 서버가 정해 줌(인증 + 1시간). 임무를 모르는 옛 서버면 없음(null)
                     mission = result.getOrNull()?.let { ui.mission.copy(deadline = parseServerTime(it.missionDeadline)) } ?: ui.mission,
@@ -747,7 +757,44 @@ class MapViewModel : ViewModel() {
             if (result.isSuccess) reviewActions.startWrite()
             // 이번 인증으로 새로 받은 칭호가 있으면 잡아 둔 자리에 이름을 채움
             titleCheck?.let(::loadNewTitles)
+            if (already) {
+                val done = result.getOrNull()
+                when {
+                    // 되살린 인증: 활동 일지에는 누적 점수가 없어서 0으로 채워 둠 → 다시 받아 넣음. 못 받으면 그대로 둠 (지금 화면에 쓰는 곳은 없음)
+                    done != null -> apiCall { Network.api.pointSummary() }
+                        .onSuccess { point -> _ui.update { it.withTotalPoint(done.completionId, point.totalPoint) } }
+                    // 되살리지 못한 "이미 인증함": 상세를 다시 받아 오늘 인증해 둔 곳으로 보임.
+                    // 활동 일지를 못 받아서(인터넷 끊김) 실패한 것이면 위에서 그 문구를 보였고 여기서는 아무것도 안 함 (다시 누르면 또 되살리기를 해 봄)
+                    alreadyCheckedIn(result.exceptionOrNull()) -> showCompletedToday(placeId)
+                }
+            }
         }
+    }
+
+    /**
+     * 서버가 "오늘은 이미 인증함"(COMPLETION409)이라고 거절한 도착 인증을 오늘 활동 일지에서 찾아 되살림 (CheckInRecovery.kt의 recoveredCheckIn).
+     *   성공 = 되살린 인증. checkIn이 방금 성공한 것처럼 이어 감 (축하 창, [사진 올리기], 임무, 진행 중에서 빼기)
+     *   실패 = 활동 일지를 못 받음 (인터넷 끊김 등). checkIn이 그 문구를 보여 줌
+     *   null = 되살릴 수 없음: 그 장소의 의뢰서가 떠 있지 않거나, 방금 한 인증으로 볼 수 없음 (다른 기기에서 사진까지 올림 등) → showCompletedToday
+     */
+    private suspend fun recoverCheckIn(placeId: Long): Result<CompletionResponse>? {
+        val before = _ui.value.detail?.takeIf { it.placeId == placeId } ?: return null
+        val today = seoulToday() // 서버의 "오늘"은 한국 시간 기준
+        val log = apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }
+            .getOrElse { return Result.failure(it) }
+        return recoveredCheckIn(before, log.completions, seoulNow())?.let { Result.success(it) }
+    }
+
+    /**
+     * [도착 완료]를 눌렀더니 오늘 이미 인증돼 있었는데(COMPLETION409) 방금 한 인증으로 되살리지 못했을 때 부름.
+     * 오늘 인증된 것은 맞으니 진행 중에서 빼고 핀을 회색으로 바꿈. 그 장소의 의뢰서가 떠 있으면 상세를 다시 받아 "오늘 인증해 둔 곳"으로 보임
+     * (의뢰서를 닫았다 다시 여는 것과 같음: openPlace → findPhotoTarget이 CLEAR 도장, 사진을 안 올렸으면 [사진 올리기], 받은 점수를 채우고,
+     *  그 사이 장소가 없어졌으면 detailFailure가 안내함). 지도는 옮기지 않음
+     */
+    private fun showCompletedToday(placeId: Long) {
+        QuestStore.remove(placeId)
+        _ui.update { it.markedCompleted(placeId) }
+        if (_ui.value.selected?.placeId == placeId) openPlace(placeId, moveCamera = false)
     }
 
     /**
