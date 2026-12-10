@@ -56,16 +56,14 @@ class QuestReviewTest {
     }
 
     @Test
-    fun stripInvitesTheFirstReviewWhenThePlaceHasNone() {
+    fun stripSaysThereAreNoReviewsYetWhenThePlaceHasNone() {
+        // 한 줄짜리 띠라서 안내는 한 마디만 (전의 둘째 줄 "다녀오면 첫 한줄평을 남길 수 있어요"는 뺌)
         val strip = reviewStripOf(loaded(reviewPage()))
-        assertEquals(
-            ReviewStripContent(title = "아직 한줄평이 없어요", count = null, chips = emptyList(), line = "다녀오면 첫 한줄평을 남길 수 있어요"),
-            strip,
-        )
+        assertEquals(ReviewStripContent(title = "아직 한줄평이 없어요", count = null, chips = emptyList(), line = null), strip)
     }
 
     @Test
-    fun stripShowsCountTopTwoKeywordsAndTheLatestLine() {
+    fun stripShowsCountAndTopTwoKeywordsWithoutTheLatestLine() {
         val page = reviewPage(
             items = listOf(
                 reviewItem(3, content = "야경이 정말 예뻐요", tags = listOf("QUIET" to "조용해요")),
@@ -75,14 +73,15 @@ class QuestReviewTest {
             tagCounts = listOf(quiet, photoSpot, cozy), // 서버가 많은 순으로 줌
             totalCount = 12,
         )
+        // 칩이 있으면 최신 한 줄은 띠에 올리지 않음 (한 줄에 같이 넣을 폭이 없음. 띠를 누르면 가는 한줄평 화면에 있음)
         assertEquals(
-            ReviewStripContent(title = "한줄평", count = "12", chips = listOf("조용해요 5", "사진 명소 3"), line = "“야경이 정말 예뻐요”", author = "뽈뽈이"),
+            ReviewStripContent(title = "한줄평", count = "12", chips = listOf("조용해요 5", "사진 명소 3"), line = null),
             reviewStripOf(loaded(page)),
         )
     }
 
     @Test
-    fun stripAuthorIsTheWriterOfTheChosenLine() {
+    fun stripLineSkipsHiddenAndKeywordOnlyReviews() {
         val items = listOf(
             reviewItem(4, isMine = true, content = "숨겨진 내 글", hidden = true), // 숨김은 건너뜀
             reviewItem(3, content = null, tags = listOf("QUIET" to "조용해요"), nickname = "키워드만"), // 한 줄 없음은 건너뜀
@@ -90,28 +89,30 @@ class QuestReviewTest {
             reviewItem(1, content = "또 올게요", nickname = "종로탐험가"),
         )
         assertEquals("“돌담길이 예뻐요”", reviewStripLine(items))
-        assertEquals("궁궐수집가", reviewStripAuthor(items)) // 글과 쓴 사람이 같은 한줄평에서 나옴
-        assertEquals("나", reviewStripAuthor(listOf(reviewItem(1, isMine = true, content = "내 글"))))
-        assertNull(reviewStripAuthor(listOf(reviewItem(1, content = null, tags = listOf("QUIET" to "조용해요"))))) // 키워드만
-        assertNull(reviewStripAuthor(listOf(reviewItem(1, content = "숨김", hidden = true))))
-        assertNull(reviewStripAuthor(emptyList()))
+        // 보여 줄 한 줄이 없으면 null (안내 문장으로 채우지 않음)
+        assertNull(reviewStripLine(listOf(reviewItem(1, content = null, tags = listOf("QUIET" to "조용해요"))))) // 키워드만
+        assertNull(reviewStripLine(listOf(reviewItem(1, content = "숨김", hidden = true))))
+        assertNull(reviewStripLine(emptyList()))
     }
 
     @Test
-    fun stripWithASingleKeywordlessReviewHasNoChips() {
+    fun stripWithoutKeywordChipsShowsTheLatestLineInTheirPlace() {
         val strip = reviewStripOf(loaded(reviewPage(items = listOf(reviewItem(1, content = "조용하고 좋았어요")))))
-        assertEquals(ReviewStripContent(title = "한줄평", count = "1", chips = emptyList(), line = "“조용하고 좋았어요”", author = "뽈뽈이"), strip)
+        assertEquals(ReviewStripContent(title = "한줄평", count = "1", chips = emptyList(), line = "“조용하고 좋았어요”"), strip)
+        // 집계에 고른 수가 0인 키워드만 있어도 칩이 없는 것이라 최신 한 줄을 보임
+        val zero = reviewPage(items = listOf(reviewItem(1, content = "조용하고 좋았어요")), tagCounts = listOf(quiet.copy(count = 0)))
+        assertEquals(strip, reviewStripOf(loaded(zero)))
     }
 
     @Test
-    fun stripWithKeywordOnlyReviewsShowsChipsAndAHint() {
-        // 한 줄을 적은 한줄평이 없음: 키워드는 첫 줄의 칩에 있고, 둘째 줄은 안내
+    fun stripWithKeywordOnlyReviewsShowsOnlyTheChips() {
+        // 한 줄을 적은 한줄평이 없음: 키워드 칩만 보임
         val page = reviewPage(
             items = listOf(reviewItem(1, content = null, tags = listOf("QUIET" to "조용해요"))),
             tagCounts = listOf(quiet.copy(count = 1)),
         )
         assertEquals(
-            ReviewStripContent(title = "한줄평", count = "1", chips = listOf("조용해요 1"), line = "다녀온 사람들이 키워드를 남겼어요"),
+            ReviewStripContent(title = "한줄평", count = "1", chips = listOf("조용해요 1"), line = null),
             reviewStripOf(loaded(page)),
         )
     }
@@ -147,12 +148,12 @@ class QuestReviewTest {
     }
 
     @Test
-    fun latestLineFallsBackWhenEveryFetchedReviewIsHidden() {
-        // 받아 온 최신 3개가 모두 숨겨진 내 한줄평: 남의 글을 지어내지 않고 안내로 대신함 (한줄평 수는 서버가 숨긴 것을 빼고 셈)
+    fun stripShowsOnlyTheCountWhenEveryFetchedReviewIsHidden() {
+        // 받아 온 최신 3개가 모두 숨겨진 내 한줄평: 남의 글을 지어내지 않고 한줄평 수만 보임 (한줄평 수는 서버가 숨긴 것을 빼고 셈)
         val items = (3 downTo 1).map { reviewItem(it.toLong(), isMine = true, content = "숨겨진 글 $it", hidden = true) }
-        assertEquals("다녀온 사람들의 한줄평을 볼 수 있어요", reviewStripLine(items))
+        assertNull(reviewStripLine(items))
         val strip = reviewStripOf(loaded(reviewPage(items = items, totalCount = 4)))
-        assertEquals(ReviewStripContent(title = "한줄평", count = "4", line = "다녀온 사람들의 한줄평을 볼 수 있어요"), strip)
+        assertEquals(ReviewStripContent(title = "한줄평", count = "4", line = null), strip)
     }
 
     @Test

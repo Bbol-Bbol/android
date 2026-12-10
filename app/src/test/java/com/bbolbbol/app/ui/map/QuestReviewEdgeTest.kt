@@ -79,28 +79,25 @@ class QuestReviewEdgeTest {
     fun aPlaceWithOnlyMyHiddenReviewShowsTheEmptyStrip() {
         // 숨겨진 한줄평은 한줄평 수에서 빠짐(서버): 내 숨겨진 한줄평 하나뿐이면 수가 0이라 "아직 한줄평이 없어요"
         val page = reviewPage(items = listOf(reviewItem(1, isMine = true, content = "숨겨진 글", hidden = true)), totalCount = 0)
-        assertEquals(
-            ReviewStripContent(title = "아직 한줄평이 없어요", line = "다녀오면 첫 한줄평을 남길 수 있어요"),
-            reviewStripOf(loaded(page)),
-        )
+        assertEquals(ReviewStripContent(title = "아직 한줄평이 없어요", line = null), reviewStripOf(loaded(page)))
     }
 
     @Test
-    fun aCountWithNoFetchedItemsFallsBackToTheSeeAllLine() {
-        // 한줄평 수는 있는데 받은 줄이 없음(그 사이 지워짐 등): 남의 글을 지어내지 않고 안내
-        assertEquals("다녀온 사람들의 한줄평을 볼 수 있어요", reviewStripLine(emptyList()))
+    fun aCountWithNoFetchedItemsShowsOnlyTheCount() {
+        // 한줄평 수는 있는데 받은 줄이 없음(그 사이 지워짐 등): 남의 글을 지어내지 않고 한줄평 수만 보임
+        assertNull(reviewStripLine(emptyList()))
         val strip = reviewStripOf(loaded(reviewPage(items = emptyList(), totalCount = 2)))
-        assertEquals(ReviewStripContent(title = "한줄평", count = "2", line = "다녀온 사람들의 한줄평을 볼 수 있어요"), strip)
+        assertEquals(ReviewStripContent(title = "한줄평", count = "2", line = null), strip)
     }
 
     @Test
     fun aHiddenReviewIsSkippedEvenWhenItIsTheOnlyOneWithALine() {
-        // 숨겨진 내 한줄평만 한 줄을 적었고 나머지는 키워드만: 숨긴 글을 올리지 않고 키워드 안내
+        // 숨겨진 내 한줄평만 한 줄을 적었고 나머지는 키워드만: 숨긴 글을 올리지 않음 (보일 한 줄이 없음)
         val items = listOf(
             reviewItem(3, isMine = true, content = "숨겨진 글", hidden = true),
             reviewItem(2, content = null, tags = listOf("QUIET" to "조용해요")),
         )
-        assertEquals("다녀온 사람들이 키워드를 남겼어요", reviewStripLine(items))
+        assertNull(reviewStripLine(items))
     }
 
     // ---------------- 장소 시트를 닫음 ----------------

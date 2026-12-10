@@ -44,7 +44,7 @@ import java.util.concurrent.TimeUnit
 //   의뢰서에 더하는 것:
 //     - 주소 아래 "기간 12/12 ~ 12/25" 한 줄 (QuestPeriodLine)
 //     - 그 아래 행사 이미지 (EventPoster). 못 받으면 자리째 숨김
-//     - 맨 아래 링크 글자 "카카오맵에서 보기" → "행사 정보 보기" (placeLinkLabel). 링크는 그대로 kakaoPlaceUrl
+//     - 맨 아래 버튼 [카카오맵] → [행사 정보] (placeLinkLabel). 여는 주소는 그대로 kakaoPlaceUrl
 //     - 그 아래 출처 한 줄 "행사 정보: 서울 열린데이터광장" (eventSourceText)
 //   새 값이 모두 null이고 행사 장소가 아니면 아무것도 그리지 않아서 의뢰서가 전과 똑같음
 //   기간 배지("12/25까지")는 서버가 badges에 넣어 주고 의뢰서가 글자 그대로 칩으로 그림 (MapScreen.kt의 detailBadgeTags)
@@ -72,10 +72,11 @@ private const val EVENT_IMAGE_CACHE_BYTES = 12 * 1024 * 1024
 internal fun isEventPlace(category: String): Boolean = category == EVENT_CATEGORY
 
 /**
- * 의뢰서 맨 아래 링크의 글자. 링크 주소는 어느 쪽이든 PlaceDetail.kakaoPlaceUrl.
- * 행사 장소는 그 주소에 카카오맵이 아니라 행사 상세 페이지(culture.seoul.go.kr)가 들어 있어서 글자를 바꿈
+ * 의뢰서 맨 아래 버튼 줄에서 바깥 페이지를 여는 버튼의 글자. 여는 주소는 어느 쪽이든 PlaceDetail.kakaoPlaceUrl.
+ * 행사 장소는 그 주소에 카카오맵이 아니라 행사 상세 페이지(culture.seoul.go.kr)가 들어 있어서 글자를 바꿈.
+ * 12-10까지는 밑줄 링크 "카카오맵에서 보기" / "행사 정보 보기"였고, 버튼 줄의 한 칸이 되면서 짧게 줄임
  */
-internal fun placeLinkLabel(category: String): String = if (isEventPlace(category)) "행사 정보 보기" else "카카오맵에서 보기"
+internal fun placeLinkLabel(category: String): String = if (isEventPlace(category)) "행사 정보" else "카카오맵"
 
 /** 행사 장소에만 붙이는 출처 한 줄 (공공누리 1유형: 출처 표시). 행사 장소가 아니면 null = 그리지 않음 */
 internal fun eventSourceText(category: String): String? = if (isEventPlace(category)) "행사 정보: 서울 열린데이터광장" else null

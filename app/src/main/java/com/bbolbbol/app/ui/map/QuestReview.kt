@@ -36,7 +36,7 @@ import java.util.Locale
 // ======================================================================
 // 퀘스트 의뢰서(QuestScroll.kt)에 붙는 장소 한줄평. 한줄평 전체 화면과 쓰기 시트는 ui/review/에 있고, 여기는 의뢰서에 끼우는 두 가지:
 //
-//   한줄평 띠          보상 칸 아래, 큰 버튼 위의 연보라 칸. "한줄평 12" + 많이 고른 키워드 2개 + 최신 한 줄 + "보기 ›".
+//   한줄평 띠          목표 줄 아래, 큰 버튼 위의 한 줄짜리 연보라 칸. "한줄평 12" + 많이 고른 키워드 2개 + "›" (칩이 없으면 최신 한 줄).
 //                      띠 어디를 눌러도 그 장소의 한줄평 화면(PlaceReviewRoute)으로 감
 //   [한줄평 남기기]    이 시트에서 방금 도착 인증했을 때만, [사진 올리기] 아래 한 줄. 화면을 옮기지 않고 지도 위에 쓰기 시트를 띄움
 //                      (화면을 옮기면 돌아올 때 두루마리 펼침과 CLEAR 도장이 다시 재생됨). 남긴 뒤에는 "한줄평을 남겼어요" 한 줄
@@ -124,7 +124,7 @@ internal fun QuestReviewUi.withLoadFailure(placeId: Long): QuestReviewUi =
 
 /**
  * 지도 화면이 다시 보일 때(ON_RESUME) 띠를 다시 받을지: 장소 시트가 떠 있고(sheetPlaceId) 띠를 받는 중이 아닐 때.
- * 한줄평 화면([보기 ›])뿐 아니라 마이페이지 > 활동 일지 > [한줄평]에서 같은 장소에 쓰고 지도 탭으로 돌아올 수도 있어서,
+ * 한줄평 화면(띠를 눌러서 감)뿐 아니라 마이페이지 > 활동 일지 > [한줄평]에서 같은 장소에 쓰고 지도 탭으로 돌아올 수도 있어서,
  * 어디에 다녀왔는지 따지지 않고 다시 받음. 받는 중이면(장소를 막 열어 지도 화면이 처음 그려질 때 등) 그 응답을 기다림
  */
 internal fun shouldReloadStripOnResume(sheetPlaceId: Long?, fetching: Boolean): Boolean =
@@ -135,39 +135,30 @@ internal fun shouldReloadStripOnResume(sheetPlaceId: Long?, fetching: Boolean): 
 internal const val REVIEW_STRIP_LOADING = "한줄평을 불러오는 중…"
 internal const val REVIEW_STRIP_FAILED = "한줄평을 불러오지 못했어요"
 internal const val REVIEW_STRIP_EMPTY_TITLE = "아직 한줄평이 없어요"
-internal const val REVIEW_STRIP_EMPTY_LINE = "다녀오면 첫 한줄평을 남길 수 있어요"
-
-/** 보여 줄 한줄평이 모두 키워드만 고른 것일 때의 둘째 줄 (키워드는 첫 줄의 칩에 이미 있음) */
-internal const val REVIEW_STRIP_KEYWORDS_ONLY = "다녀온 사람들이 키워드를 남겼어요"
-
-/** 받아 온 최신 몇 개가 모두 숨겨진 내 한줄평일 때의 둘째 줄 (남들 눈에 보이는 한줄평은 그 뒤에 있음) */
-internal const val REVIEW_STRIP_SEE_ALL = "다녀온 사람들의 한줄평을 볼 수 있어요"
-
-/** 띠의 최신 한 줄이 내가 쓴 것일 때 닉네임 대신 붙이는 말 */
-internal const val REVIEW_STRIP_AUTHOR_ME = "나"
 
 /**
- * 띠에 그릴 것. 어느 상태든 띠 높이는 같음 (QuestReviewStrip.kt).
- *   title = 첫 줄 글: "한줄평"(뒤에 count가 붙음) 또는 "아직 한줄평이 없어요". 받는 중·실패는 null → 둘째 줄만 띠 가운데에 보임
+ * 띠에 그릴 것. 띠는 한 줄이고 어느 상태든 높이가 같음 (QuestReviewStrip.kt).
+ *   title = 맨 앞 글: "한줄평"(뒤에 count가 붙음) 또는 "아직 한줄평이 없어요". 받는 중·실패는 null → line(안내)만 보임
  *   count = "한줄평 12"의 "12" (보라색으로 따로 그림). 한줄평이 없으면 null
- *   chips = 첫 줄의 키워드 칩: 많이 고른 순 2개, "조용해요 5"처럼 고른 수를 붙임
- *   line  = 둘째 줄: 최신 한 줄, 또는 상태 안내
- *   author = 최신 한 줄을 쓴 사람 닉네임(내 것이면 "나"). 최신 한 줄이 아니면 null
+ *   chips = 그 뒤의 키워드 칩: 많이 고른 순 2개, "조용해요 5"처럼 고른 수를 붙임
+ *   line  = 칩 자리에 대신 놓는 옅은 글 한 줄: 받는 중·실패의 안내, 또는 키워드 칩이 하나도 없을 때의 최신 한 줄. 없으면 null
+ *           (칩이 있으면 늘 null: 한 줄에 칩과 글을 같이 넣을 폭이 없음)
+ * 12-10 "글이 많다"는 의견으로 두 줄(64dp)이던 띠를 한 줄로 줄이면서 최신 한 줄을 쓴 사람(닉네임)과
+ * 안내 문장("다녀오면 첫 한줄평을 남길 수 있어요" 등)은 뺌. 띠를 누르면 가는 한줄평 화면에 다 있음
  */
 internal data class ReviewStripContent(
     val title: String?,
     val count: String? = null,
     val chips: List<String> = emptyList(),
-    val line: String,
-    val author: String? = null,
+    val line: String? = null,
 )
 
 /**
  * 한줄평 상태 → 띠에 그릴 것.
  *   아직 못 받음            "한줄평을 불러오는 중…"
  *   못 받음                 "한줄평을 불러오지 못했어요" (띠를 숨기지 않음: 칸이 사라지면 의뢰서 길이가 바뀜)
- *   0개                     "아직 한줄평이 없어요" / "다녀오면 첫 한줄평을 남길 수 있어요"
- *   있음                    "한줄평 12" + 키워드 칩 2개 / 최신 한 줄
+ *   0개                     "아직 한줄평이 없어요"
+ *   있음                    "한줄평 12" + 키워드 칩 2개. 칩이 하나도 없으면 칩 자리에 최신 한 줄
  * 다시 받다가 실패했으면 보이던 내용을 그대로 둠 (page가 남아 있음)
  */
 internal fun reviewStripOf(review: QuestReviewUi): ReviewStripContent {
@@ -182,14 +173,15 @@ internal fun reviewStripOf(review: QuestReviewUi): ReviewStripContent {
 /** 받아 온 첫 쪽으로 띠를 만듦. 한줄평 수(totalCount)와 키워드 집계는 숨겨진 한줄평을 세지 않은 값 (서버) */
 private fun loadedStrip(page: PlaceReviewPage): ReviewStripContent =
     if (page.totalCount <= 0) {
-        ReviewStripContent(title = REVIEW_STRIP_EMPTY_TITLE, line = REVIEW_STRIP_EMPTY_LINE)
+        ReviewStripContent(title = REVIEW_STRIP_EMPTY_TITLE)
     } else {
+        val chips = reviewStripChips(page.tagCounts)
         ReviewStripContent(
             title = "한줄평",
             count = "%,d".format(Locale.KOREA, page.totalCount),
-            chips = reviewStripChips(page.tagCounts),
-            line = reviewStripLine(page.items),
-            author = reviewStripAuthor(page.items),
+            chips = chips,
+            // 최신 한 줄은 칩이 하나도 없을 때만 (칩 자리를 대신 채움)
+            line = if (chips.isEmpty()) reviewStripLine(page.items) else null,
         )
     }
 
@@ -198,33 +190,15 @@ internal fun reviewStripChips(tagCounts: List<ReviewTagCount>): List<String> =
     tagCounts.filter { it.count > 0 }.take(REVIEW_STRIP_CHIPS).map { "${it.name} ${"%,d".format(Locale.KOREA, it.count)}" }
 
 /**
- * 띠의 둘째 줄("최신 한 줄")을 고름. items는 최신순.
+ * 띠의 "최신 한 줄"을 고름 (키워드 칩이 없을 때 칩 자리에 놓임). items는 최신순.
  *   - 신고가 쌓여 숨겨진 한줄평(쓴 사람의 목록에만 hidden으로 옴)은 건너뜀: 남들에게 안 보이는 글이고 한줄평 수에도 안 들어 있음
- *   - 남은 것 중 한 줄을 적은 가장 최신 한줄평의 글을 “ ” 안에 보여 줌 (키워드만 고른 한줄평은 건너뜀)
- *   - 한 줄을 적은 것이 없으면(모두 키워드만 고름) "다녀온 사람들이 키워드를 남겼어요"
- *   - 받아 온 것이 모두 숨겨진 것이면 "다녀온 사람들의 한줄평을 볼 수 있어요"
+ *   - 남은 것 중 한 줄을 적은 가장 최신 한줄평의 글을 “ ” 안에 보여 줌 (키워드만 고른 한줄평은 건너뜀). 줄바꿈은 빈칸으로
+ *   - 한 줄을 적은 것이 없으면(받아 온 것이 모두 숨겨졌거나 키워드만 고름) null → 띠에는 "한줄평 12"만 보임
  */
-internal fun reviewStripLine(items: List<PlaceReviewItem>): String {
-    val latest = latestWrittenReview(items)
-    return when {
-        latest != null -> "“${latest.second}”"
-        items.any { !it.hidden } -> REVIEW_STRIP_KEYWORDS_ONLY
-        else -> REVIEW_STRIP_SEE_ALL
-    }
-}
-
-/**
- * 띠의 최신 한 줄 뒤에 붙는 쓴 사람: 그 한 줄을 고른 한줄평(reviewStripLine과 같은 것)의 닉네임, 내가 쓴 것이면 "나".
- * 최신 한 줄이 없으면(키워드만, 모두 숨김) null → 아무것도 안 붙임
- */
-internal fun reviewStripAuthor(items: List<PlaceReviewItem>): String? =
-    latestWrittenReview(items)?.first?.let { if (it.isMine) REVIEW_STRIP_AUTHOR_ME else it.nickname.trim().takeIf(String::isNotEmpty) }
-
-/** 숨겨지지 않았고 한 줄을 적은 가장 최신 한줄평과 그 글(줄바꿈은 빈칸으로). 없으면 null */
-private fun latestWrittenReview(items: List<PlaceReviewItem>): Pair<PlaceReviewItem, String>? =
+internal fun reviewStripLine(items: List<PlaceReviewItem>): String? =
     items.asSequence().filter { !it.hidden }.firstNotNullOfOrNull { item ->
-        item.content?.replace("\r\n", " ")?.replace('\n', ' ')?.replace('\r', ' ')?.trim()?.takeIf { it.isNotEmpty() }?.let { item to it }
-    }
+        item.content?.replace("\r\n", " ")?.replace('\n', ' ')?.replace('\r', ' ')?.trim()?.takeIf { it.isNotEmpty() }
+    }?.let { "“$it”" }
 
 // ---------------- 인증 뒤 [한줄평 남기기] ----------------
 

@@ -34,7 +34,10 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,7 +47,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,17 +73,19 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
@@ -128,9 +132,10 @@ import java.util.Locale
 //   다 펼쳐진 크기의 자리를 처음부터 잡아 두고, 위 막대는 그 자리 맨 위에 고정, 아래 막대가 내려가며 종이가 위에서 아래로 펼쳐짐
 //   순서: 핀을 누름 → 막대 두 개만 붙은 채 아래에서 올라옴 → 다 올라오면 종이가 위에서 아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
 //   종이 안(가운데 정렬): 분홍 발바닥 사이 "퀘스트 의뢰서" / 장소 이름(크게) / 분류 칩 / [위치 아이콘] 주소 · 거리 (한 줄)
-//           / 목표 2줄(연보라 칸, 점선 동그라미, 줄 오른쪽 끝에 그 목표의 점수) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
+//           / 목표 2줄(연보라 칸, 점선 동그라미, 줄 오른쪽 끝에 그 목표의 점수) / 한줄평 띠(한 줄) / 큰 둥근 버튼 / 사진
+//           / 맨 아래 연보라 버튼 한 줄 [카드 공유 | 파티 퀘스트 | 카카오맵] (카드 공유는 방금 인증했을 때만)
 //   12-10 "글이 많다"는 의견으로 줄임: 같은 말을 두 번 하던 문장을 빼고, 문장은 칩으로("인증 12"), 버튼 아래 안내 글은 작은 글씨로 (HintText)
-//   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지, 맨 아래에 "행사 정보 보기"와 출처가 더 붙음 (QuestEvent.kt)
+//   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지가 붙고, 맨 아래 [카카오맵]이 [행사 정보]가 되고 그 아래 출처가 더 붙음 (QuestEvent.kt)
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
 //   오늘 인증을 마친 곳은 분류 칩 줄 맨 앞에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
 //   사진까지 올려 다 끝나면 목표 줄의 점수 대신 그 아래에 분홍 "받은 점수" 한 칸이 생김 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 둠)
@@ -381,6 +386,30 @@ internal fun certifiedChip(completedCount: Long): String? =
     if (completedCount > 0) "인증 ${"%,d".format(Locale.KOREA, completedCount)}" else null
 
 /**
+ * 맨 아래 버튼 줄의 칸 폭(px)을 정함. 합은 늘 total (버튼이 종이 폭을 꽉 채움).
+ *   wanted = 버튼마다 글자를 한 줄에 다 보이려면 필요한 폭
+ *   total  = 버튼들이 나눠 쓸 폭 (종이 안쪽 폭에서 칸 사이 간격을 뺀 값)
+ * 규칙
+ *   1. 똑같이 나눠도 모든 버튼이 들어가면 똑같이 나눔 (인증 전의 두 칸 [파티 퀘스트 | 카카오맵])
+ *   2. 아니면 저마다 필요한 폭을 주고 남는 폭을 똑같이 더함 (세 칸: 글자가 긴 [파티 퀘스트]가 조금 넓어짐)
+ *   3. 필요한 폭의 합이 total보다 크면(큰 글자 설정) 필요한 폭에 비례해 줄임 → 버튼 안의 글자가 말줄임됨
+ * 나눗셈에서 남은 px는 앞 칸부터 1px씩 얹음
+ */
+internal fun paperButtonWidths(wanted: List<Int>, total: Int): List<Int> {
+    if (wanted.isEmpty()) return emptyList()
+    val count = wanted.size
+    val room = total.coerceAtLeast(0)
+    val sum = wanted.sum()
+    val base = when {
+        wanted.all { it <= room / count } -> List(count) { room / count }
+        sum <= room -> wanted.map { it + (room - sum) / count }
+        else -> wanted.map { (it.toLong() * room / sum).toInt() }
+    }
+    val rest = room - base.sum()
+    return base.mapIndexed { i, width -> if (i < rest) width + 1 else width }
+}
+
+/**
  * 장소 시트 전체 = 두루마리 퀘스트 의뢰서. MapScreen에서 QuestScrollPanel 안에 넣어 부름.
  * 퀘스트 흐름: [퀘스트 수락] → 진행 중(목표 첫 줄에 남은 거리, 버튼이 [도착 완료]) → 인증하면 CLEAR 도장 → [사진 올리기](보너스)
  *   dragY    = 손가락으로 아래로 끌어 내린 거리(px)를 읽는 함수 (QuestScrollPanel). 끄는 동안 위 막대이 손가락을 따라 내려오며 종이를 감음.
@@ -392,7 +421,7 @@ internal fun certifiedChip(completedCount: Long): String? =
  *   blocker  = [도착 완료]를 누를 수 없는 이유 (누를 수 있으면 null). MapScreen.kt의 checkInBlocker
  *   accepted = 수락해서 진행 중인 퀘스트인지 (QuestStore)
  *   distance = 내 위치에서 장소까지 거리(m). 모르면 null
- *   onShareCard = 방금 인증한 곳을 [카드로 공유] (ui/share/ShareCard.kt). 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감
+ *   onShareCard = 방금 인증한 곳을 [카드 공유] (ui/share/ShareCard.kt). 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감
  *   onOpenReviews = 한줄평 띠를 누름 → 이 장소의 한줄평 화면 (ui/review/). 띠에 보일 내용은 ui.review
  *   onWriteReview = 인증 뒤 [한줄평 남기기] → 화면을 옮기지 않고 지도 화면 위에 쓰기 시트를 띄움
  *   onCourseNext  = 연작 퀘스트 띠의 "다음: ○○ ›"를 누름 → 다음 목적지를 수락하고 길잡이를 엶. 띠에 보일 내용은 ui.course
@@ -617,10 +646,10 @@ private fun QuestPaperContent(
                         // 진행률은 장소 상세와 따로 받아서 늦게 올 수 있음 → 받는 중에도 같은 높이의 띠를 먼저 그려 아래 버튼이 밀리지 않음.
                         // 칩 줄 바로 아래가 아니라 여기 둠: 그 자리는 CLEAR·임무 완료 도장에 가림
                         ui.course.strip(detail.placeId)?.let { CourseStripRow(it, onClick = onCourseNext) }
-                        // ---- 한줄평 띠 (연보라 둥근 칸, QuestReviewStrip.kt) ----
-                        // "한줄평 12" + 많이 고른 키워드 2개 + 최신 한 줄 + "보기 ›". 띠 어디를 눌러도 이 장소의 한줄평 화면으로 감
+                        // ---- 한줄평 띠 (연보라 둥근 칸 한 줄, QuestReviewStrip.kt) ----
+                        // "한줄평 12" + 많이 고른 키워드 2개 + "›". 띠 어디를 눌러도 이 장소의 한줄평 화면으로 감
                         // 한줄평은 장소 상세와 따로 받아서 늦게 올 수 있음 → 받는 중·실패·0개·있음 모두 높이가 같아서 아래 버튼이 밀리지 않음
-                        // dropUnlessResumed: 연타해도 한줄평 화면이 두 겹 쌓이지 않게 (아래 [파티 퀘스트 만들기]와 같음)
+                        // dropUnlessResumed: 연타해도 한줄평 화면이 두 겹 쌓이지 않게 (아래 [파티 퀘스트]와 같음)
                         ReviewStrip(reviewStripOf(ui.review), onClick = dropUnlessResumed(block = onOpenReviews))
 
                         // ---- 큰 버튼 (questAction) ----
@@ -701,55 +730,24 @@ private fun QuestPaperContent(
                         // 방금 인증했으면 [한줄평 남기기] 한 줄, 남긴 뒤에는 "한줄평을 남겼어요" (QuestReviewStrip.kt). 그 밖에는 아무것도 그리지 않음
                         // 누르면 화면을 옮기지 않고 지도 화면 위에 쓰기 시트가 뜸 (옮기면 돌아올 때 두루마리 펼침과 CLEAR 도장이 다시 재생됨)
                         WriteReviewLine(writeReviewRow(done, ui.review), ui.review.photoFailed, onWrite = onWriteReview)
-                        // ---- 아래 버튼 줄 ----
-                        // 인증 후: [카드로 공유 | 파티 퀘스트 만들기]를 보상 칸처럼 반반 나란히 (둘 다 40dp 한 줄)
-                        //   두 버튼 모두 연보라 바탕(QuestRewardBg), 테두리 없이 양끝이 둥근 모양(CircleShape)
+                        // ---- 아래 버튼 줄 (PaperButtonRow) ----
+                        // 인증 전: [파티 퀘스트 | 카카오맵], 방금 인증했으면 앞에 [카드 공유]가 붙어 세 칸. 모두 작은 아이콘 + 짧은 글자 한 줄 (40dp)
+                        //   모두 연보라 바탕(QuestRewardBg), 테두리 없이 양끝이 둥근 모양(CircleShape)
                         //   (진한 보라는 위의 [사진 올리기] 버튼 하나만 써서, 지금 가장 먼저 할 일이 한눈에 보이게 함)
-                        // 인증 전(수락 전, 진행 중): 공유할 기록이 아직 없으므로 [파티 퀘스트 만들기] 한 칸이 폭을 꽉 채움
-                        //   (Row 안에서 weight(1f)가 하나만 남으면 혼자 전체 폭을 씀)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (done != null) {
-                                // 방금 인증한 곳을 카드로 공유. 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감 (ui/share/)
-                                // 색은 옆의 [파티 퀘스트 만들기]와 같음 (연보라 바탕 + 진한 보라 글씨, 테두리 없음)
-                                OutlinedButton(
-                                    onClick = onShareCard,
-                                    modifier = Modifier.weight(1f).height(40.dp),
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = QuestRewardBg,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    ),
-                                    border = null,
-                                    contentPadding = PaddingValues(horizontal = 8.dp), // 반 칸이라 좌우 여백을 줄여 글자가 안 잘리게
-                                ) { Text("카드로 공유", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
-                            }
+                        // 12-10까지는 [카드로 공유 | 파티 퀘스트 만들기] 한 줄 + 밑줄 링크 "카카오맵에서 보기" 한 줄이었고, "글이 많다"는 의견으로 한 줄로 묶음
+                        PaperButtonRow {
+                            // 방금 인증한 곳을 카드로 공유. 사진을 올린 뒤에 누르면 그 사진이 카드에 들어감 (ui/share/)
+                            // 공유할 기록은 이 시트에서 인증했을 때만 있어서(done) 그때만 보임
+                            if (done != null) PaperButton("카드 공유", Icons.Default.Share, onClick = onShareCard)
                             // 이 장소로 파티 퀘스트 만들기 (ui/userquest/). 예전 UserQuestPlaceButton과 같이
                             // dropUnlessResumed: 지금 보이는 화면에서만 누름이 먹게 함 → 연타해도 만들기 화면이 두 겹 쌓이지 않음
-                            OutlinedButton(
-                                onClick = dropUnlessResumed(block = onCreateUserQuest),
-                                modifier = Modifier.weight(1f).height(40.dp),
-                                shape = CircleShape,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = QuestRewardBg,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                ),
-                                border = null,
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                            ) { Text("파티 퀘스트 만들기", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
-                        }
-                        // 별점과 리뷰는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
-                        // 덜 중요한 기능이라 버튼 대신 맨 아래 작은 밑줄 링크로만 둠 (높이 32dp, 가운데).
-                        // 행사 장소는 kakaoPlaceUrl에 행사 상세 페이지 주소가 들어 있어서 글자만 "행사 정보 보기"로 바뀜 (placeLinkLabel, QuestEvent.kt)
-                        TextButton(
-                            onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
-                            modifier = Modifier.height(32.dp), // Column이 가운데 정렬이라 align 없이도 가운데
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) {
-                            Text(
+                            PaperButton("파티 퀘스트", Icons.Default.Person, onClick = dropUnlessResumed(block = onCreateUserQuest))
+                            // 별점과 영업 정보는 서버가 주지 않아서 카카오맵 장소 페이지로 보냄. 열 수 있는 앱이 없으면 아무 일도 안 함
+                            // 행사 장소는 kakaoPlaceUrl에 행사 상세 페이지 주소가 들어 있어서 글자와 아이콘만 [행사 정보]로 바뀜 (placeLinkLabel, QuestEvent.kt)
+                            PaperButton(
                                 placeLinkLabel(detail.category),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                textDecoration = TextDecoration.Underline,
+                                if (isEventPlace(detail.category)) Icons.Default.Info else Icons.Default.Place,
+                                onClick = { runCatching { uriHandler.openUri(detail.kakaoPlaceUrl) } },
                             )
                         }
                         // 행사 장소에만: 행사 정보 출처 한 줄 (작은 글씨). 그 밖의 장소는 아무것도 그리지 않음
@@ -861,6 +859,55 @@ private fun QuietChip(text: String) = Surface(
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
 ) {
     Text(text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
+}
+
+/** 맨 아래 버튼 줄의 높이와 칸 사이 간격 */
+private val PAPER_BUTTON_HEIGHT = 40.dp
+private val PAPER_BUTTON_GAP = 6.dp
+
+/**
+ * 의뢰서 맨 아래 버튼 줄: 버튼(PaperButton) 두세 개를 종이 폭에 꽉 차게 한 줄로 놓음. 칸 폭은 paperButtonWidths가 정함.
+ * Row + weight(1f)로 똑같이 나누지 않은 까닭: 세 칸일 때 360dp 폭 화면에서 한 칸이 88dp인데,
+ * 글자가 긴 [파티 퀘스트]는 그보다 넓어야 하고 [카카오맵]은 남아서, 저마다 필요한 폭을 먼저 주고 남는 폭을 나눔
+ */
+@Composable
+private fun PaperButtonRow(content: @Composable () -> Unit) {
+    Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = PAPER_BUTTON_GAP.roundToPx()
+        val height = PAPER_BUTTON_HEIGHT.roundToPx()
+        val free = constraints.maxWidth - gap * (measurables.size - 1).coerceAtLeast(0)
+        // 버튼이 글자를 한 줄에 다 보이려면 필요한 폭 (아이콘 + 글자 + 좌우 여백)
+        val widths = paperButtonWidths(measurables.map { it.maxIntrinsicWidth(height) }, free)
+        val placeables = measurables.mapIndexed { i, measurable -> measurable.measure(Constraints.fixed(widths[i], height)) }
+        layout(constraints.maxWidth, height) {
+            var x = 0
+            placeables.forEach {
+                it.placeRelative(x, 0)
+                x += it.width + gap
+            }
+        }
+    }
+}
+
+/**
+ * 맨 아래 버튼 줄의 버튼 하나: 연보라 바탕(QuestRewardBg) + 진한 보라 글씨, 테두리 없이 양끝이 둥근 모양. 작은 아이콘 + 짧은 글자 한 줄.
+ * 글자는 labelMedium(12sp): 세 칸이 360dp 폭 화면에 잘리지 않고 들어가는 크기 (두 칸일 때도 같은 크기로 둬서 인증 전후에 글자 크기가 바뀌지 않음).
+ * 폭과 높이는 PaperButtonRow가 정해 줌. 글자 크기 설정을 크게 키워 그래도 모자라면 끝이 "…"이 됨
+ */
+@Composable
+private fun PaperButton(text: String, icon: ImageVector, onClick: () -> Unit) = OutlinedButton(
+    onClick = onClick,
+    shape = CircleShape,
+    colors = ButtonDefaults.outlinedButtonColors(
+        containerColor = QuestRewardBg,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ),
+    border = null,
+    contentPadding = PaddingValues(horizontal = 6.dp), // 세 칸이라 좌우 여백을 줄여 글자가 안 잘리게
+) {
+    Icon(icon, contentDescription = null, Modifier.size(14.dp)) // 글자가 무엇인지 말해 주므로 화면 낭독은 아이콘을 건너뜀
+    Spacer(Modifier.width(3.dp))
+    Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
 }
 
 /**

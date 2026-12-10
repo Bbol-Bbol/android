@@ -44,7 +44,7 @@ class QuestEventTest {
         // 의뢰서에 더 그릴 것이 하나도 없음: 기간 줄 없음, 이미지 없음, 링크 글자 그대로, 출처 없음
         assertNull(questPeriodText(old.availableFrom, old.availableUntil))
         assertNull(eventImageUrl(old.imageUrl))
-        assertEquals("카카오맵에서 보기", placeLinkLabel(old.category))
+        assertEquals("카카오맵", placeLinkLabel(old.category))
         assertNull(eventSourceText(old.category))
     }
 
@@ -57,8 +57,8 @@ class QuestEventTest {
 
         assertEquals("기간 12/12 ~ 12/25", questPeriodText(event.availableFrom, event.availableUntil))
         assertEquals(event.imageUrl, eventImageUrl(event.imageUrl).toString())
-        // 맨 아래 링크는 글자만 바뀌고 주소는 그대로 kakaoPlaceUrl (행사 상세 페이지)
-        assertEquals("행사 정보 보기", placeLinkLabel(event.category))
+        // 맨 아래 버튼은 글자만 바뀌고 주소는 그대로 kakaoPlaceUrl (행사 상세 페이지)
+        assertEquals("행사 정보", placeLinkLabel(event.category))
         assertEquals("행사 정보: 서울 열린데이터광장", eventSourceText(event.category))
         assertTrue(event.kakaoPlaceUrl.startsWith("https://culture.seoul.go.kr/"))
 
@@ -72,7 +72,7 @@ class QuestEventTest {
         // 다른 카테고리, 빈 코드(옛 서버), 대소문자가 다른 글자는 행사가 아님
         listOf("HERITAGE", "MUSEUM", "", "event", "EVENTS").forEach { code ->
             assertFalse(code, isEventPlace(code))
-            assertEquals(code, "카카오맵에서 보기", placeLinkLabel(code))
+            assertEquals(code, "카카오맵", placeLinkLabel(code))
             assertNull(code, eventSourceText(code))
         }
     }

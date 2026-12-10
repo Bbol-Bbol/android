@@ -81,6 +81,27 @@ class QuestScrollTest {
     }
 
     @Test
+    fun theBottomButtonsShareThePaperWidth() {
+        // 두 칸 [파티 퀘스트 | 카카오맵]: 똑같이 나눠도 둘 다 들어가면 반반
+        assertEquals(listOf(405, 405), paperButtonWidths(listOf(276, 231), total = 810))
+        // 세 칸 [카드 공유 | 파티 퀘스트 | 카카오맵]: 똑같이 나누면(264) 가운데 칸이 모자람 → 저마다 필요한 폭 + 남는 폭(42)을 똑같이(14씩)
+        assertEquals(listOf(257, 290, 245), paperButtonWidths(listOf(243, 276, 231), total = 792))
+        // 필요한 폭의 합이 더 큼(큰 글자 설정): 필요한 폭에 비례해 줄임
+        assertEquals(listOf(200, 400, 200), paperButtonWidths(listOf(300, 600, 300), total = 800))
+        // 어느 경우든 합은 늘 total (버튼 줄이 종이 폭을 꽉 채움). 나눗셈에서 남은 px는 앞 칸부터
+        assertEquals(listOf(34, 33, 33), paperButtonWidths(listOf(10, 10, 10), total = 100))
+        assertEquals(listOf(41, 31, 28), paperButtonWidths(listOf(40, 30, 28), total = 100))
+        assertEquals(listOf(34, 34, 32), paperButtonWidths(listOf(50, 50, 48), total = 100))
+        listOf(listOf(243, 276, 231), listOf(276, 231), listOf(500, 100, 700), listOf(1)).forEach { wanted ->
+            listOf(0, 1, 97, 792, 1080).forEach { total -> assertEquals("$wanted / $total", total, paperButtonWidths(wanted, total).sum()) }
+        }
+        // 버튼이 하나면 전체 폭, 없으면 빈 목록. 폭이 음수로 와도 죽지 않음
+        assertEquals(listOf(300), paperButtonWidths(listOf(120), total = 300))
+        assertEquals(emptyList<Int>(), paperButtonWidths(emptyList(), total = 300))
+        assertEquals(listOf(0, 0), paperButtonWidths(listOf(10, 10), total = -5))
+    }
+
+    @Test
     fun theCertifiedChipCountsEveryonesCheckIns() {
         assertEquals("인증 2", certifiedChip(first.completedCount))
         assertEquals("인증 1", certifiedChip(1))
