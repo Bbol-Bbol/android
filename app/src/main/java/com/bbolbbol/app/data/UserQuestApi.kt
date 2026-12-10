@@ -23,8 +23,8 @@ import retrofit2.http.Query
 // 화면에서는 팀 방식 그대로 감싸서 부르되 apiCall 대신 아래 두 함수를 씀:
 //   userQuestCall { UserQuestNetwork.api.detail(id) }          data가 있는 응답
 //   userQuestCallNoData { UserQuestNetwork.api.cancel(id) }    data가 null인 응답 (삭제, 참여 취소, 내보내기, 신고)
-// 이유: 팀 apiCall은 응답을 읽다가 실패(SerializationException)하면 잡지 못해서 앱이 죽음.
-// 서버와 모델이 어긋나도 앱이 죽지 않고 화면에 오류 문구가 뜨게 이 두 함수가 DECODE 오류로 바꿔 줌
+// 이유: 만들 때의 팀 apiCall은 응답을 읽다가 실패(SerializationException)하면 잡지 못해서 앱이 죽었음 (2026-12-11부터는 apiCall도 DECODE 오류로 바꿈).
+// 서버와 모델이 어긋나도 앱이 죽지 않고 화면에 오류 문구가 뜨게 이 두 함수가 DECODE 오류로 바꿔 줌 (성공인데 data가 빈 응답은 지금도 이 함수만 막음)
 // =====================================================================================
 
 /**

@@ -2,6 +2,7 @@ package com.bbolbbol.app.data
 
 import com.bbolbbol.app.BuildConfig
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import okhttp3.Authenticator
@@ -57,12 +58,22 @@ internal fun createApiService(callFactory: Call.Factory, json: Json = Network.js
 /** 실패했을 때 화면에 그대로 보여줄 문구(message)와 서버 에러 코드(code) */
 class ApiException(val code: String, message: String, val data: JsonElement? = null) : Exception(message)
 
+/** 성공 응답(2xx)의 본문을 읽지 못했을 때의 오류 코드 (apiCall). 서버가 준 코드가 아니라 앱이 붙임 */
+internal const val DECODE_ERROR = "DECODE"
+
 /**
  * 모든 API 호출은 이걸로 감싸기.
  *
  *   apiCall { Network.api.login(...) }
  *       .onSuccess { data -> ... }
  *       .onFailure { e -> 화면에 e.message 표시 }
+ *
+ * 실패는 모두 ApiException으로 돌려줌 (던지지 않음):
+ *   서버가 거절함 (4xx, 5xx)              서버가 준 코드와 문구. 못 읽었으면 HTTP{상태}, "잠시 후 다시 시도해 주세요."
+ *   인터넷 끊김, 응답 시간 초과           NETWORK, "인터넷 연결을 확인해 주세요."
+ *   성공 응답인데 본문을 못 읽음          DECODE, "잠시 후 다시 시도해 주세요." (서버 오류와 같은 문구)
+ *     - 서버가 준 모양이 앱의 모델과 다름 (꼭 있어야 할 칸이 없음, 타입이 다름), JSON이 아닌 본문 (와이파이 로그인 페이지 같은 HTML)
+ *     - 전에는 이 예외(SerializationException)를 잡지 않아서, 여러 요청을 async로 같이 보내는 화면(홈 새로고침 등)에서 나면 앱이 죽었음
  */
 suspend fun <T> apiCall(call: suspend () -> ApiResponse<T>): Result<T> = try {
     @Suppress("UNCHECKED_CAST")
@@ -73,6 +84,8 @@ suspend fun <T> apiCall(call: suspend () -> ApiResponse<T>): Result<T> = try {
     Result.failure(ApiException(err?.code ?: "HTTP${e.code()}", message, err?.data))
 } catch (e: IOException) {
     Result.failure(ApiException("NETWORK", "인터넷 연결을 확인해 주세요."))
+} catch (e: SerializationException) {
+    Result.failure(ApiException(DECODE_ERROR, "잠시 후 다시 시도해 주세요."))
 }
 
 private fun parseError(body: String?): ApiResponse<JsonElement>? =
