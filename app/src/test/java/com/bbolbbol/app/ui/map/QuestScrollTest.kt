@@ -7,6 +7,7 @@ import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PlaceDetail
+import com.bbolbbol.app.ui.mission.MissionReward
 import com.bbolbbol.app.ui.theme.BbolColors
 import com.bbolbbol.app.ui.theme.QuestDoneGray
 import org.junit.Assert.assertEquals
@@ -14,6 +15,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 /**
  * 퀘스트 의뢰서(QuestScroll.kt)의 목표 줄과 줄 끝의 점수, 큰 버튼, 주소 줄, 분류 칩 줄, 맨 아래 버튼 줄, 도장 자리의 규칙과
@@ -165,6 +167,79 @@ class QuestScrollTest {
         assertNull(goalPoints(reopened, null, todayEarned = 380, photoAlready = true).visit)
         // 인증 전에는 일지 값을 넘겨도 쓰지 않음
         assertEquals("+300점", goalPoints(first, null, todayEarned = 999).visit)
+    }
+
+    // 오늘 인증해 둔 경복궁(장소 점수 300)을 다시 엶. 서버는 오늘 인증한 곳의 상세에 photoBonusAvailable = false를 줌
+    private val completedToday = first.copy(isCompleted = true, visitedBefore = true, expectedPoint = 150, photoBonusAvailable = false)
+    private val photoDeadline = LocalDateTime.of(2026, 12, 10, 15, 5) // 14:05에 인증 + 1시간
+    private val inTime = LocalDateTime.of(2026, 12, 10, 14, 30)
+    private val tooLate = LocalDateTime.of(2026, 12, 10, 15, 6)
+
+    @Test
+    fun aReopenedPlaceTellsTheFirstVisitFromTheLoggedPoint() {
+        // 사진을 올리기 전의 일지 점수 = 방문 점수: 전액이면 첫 방문, 절반이면 재방문 (서버 CompletionPolicy.earnedPoint)
+        assertEquals(true, reopenedFirstVisit(completedToday, 300))
+        assertEquals(false, reopenedFirstVisit(completedToday, 150))
+        // 일지를 못 받았거나 어느 쪽도 아니면 모름
+        assertNull(reopenedFirstVisit(completedToday, null))
+        assertNull(reopenedFirstVisit(completedToday, 200))
+        // 홀수 점수의 절반은 내림 (서버와 같게)
+        assertEquals(true, reopenedFirstVisit(completedToday.copy(rewardPoint = 75), 75))
+        assertEquals(false, reopenedFirstVisit(completedToday.copy(rewardPoint = 75), 37))
+        assertNull(reopenedFirstVisit(completedToday.copy(rewardPoint = 75), 38))
+        // 점수가 없는 장소는 전액과 절반이 같아서 가릴 수 없음
+        assertNull(reopenedFirstVisit(completedToday.copy(rewardPoint = 0), 0))
+    }
+
+    @Test
+    fun thePhotoBonusOfAReopenedFirstVisitStaysOpenUntilTheDeadline() {
+        // 첫 방문(일지 점수 = 전액)이고 마감 전: 상세가 보너스 없음이라고 해도 사진을 올리면 50점을 받음. 마감 시각 정각까지
+        assertEquals(PHOTO_BONUS_POINT, openPhotoBonus(completedToday, null, todayEarned = 300, deadline = photoDeadline, now = inTime))
+        assertEquals(PHOTO_BONUS_POINT, openPhotoBonus(completedToday, null, todayEarned = 300, deadline = photoDeadline, now = photoDeadline))
+        // 마감이 지남: 없음
+        assertEquals(0, openPhotoBonus(completedToday, null, todayEarned = 300, deadline = photoDeadline, now = tooLate))
+        // 재방문이 확실함(일지 점수 = 절반): 없음. 마감과 상관없음
+        assertEquals(0, openPhotoBonus(completedToday, null, todayEarned = 150, deadline = photoDeadline, now = inTime))
+        assertEquals(0, openPhotoBonus(completedToday, null, todayEarned = 150, deadline = null, now = inTime))
+        // 모름: 일지를 못 받음, 일지의 점수가 전액도 절반도 아님, 첫 방문인데 마감 시각을 모름
+        assertNull(openPhotoBonus(completedToday, null, todayEarned = null, deadline = null, now = inTime))
+        assertNull(openPhotoBonus(completedToday, null, todayEarned = 200, deadline = photoDeadline, now = inTime))
+        assertNull(openPhotoBonus(completedToday, null, todayEarned = 300, deadline = null, now = inTime))
+        // 인증 전: 장소 상세를 따름 (일지 값이나 마감을 넘겨도 쓰지 않음)
+        assertEquals(PHOTO_BONUS_POINT, openPhotoBonus(first, null, todayEarned = 150, deadline = photoDeadline, now = tooLate))
+        val revisit = first.copy(visitedBefore = true, expectedPoint = 150, photoBonusAvailable = false)
+        assertEquals(0, openPhotoBonus(revisit, null, todayEarned = null, deadline = null, now = inTime))
+        // 방금 인증함: 서버가 준 값
+        val done = CompletionResponse(completionId = 9, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50)
+        assertEquals(50, openPhotoBonus(completedToday, done, todayEarned = null, deadline = null, now = inTime))
+        assertEquals(0, openPhotoBonus(completedToday, done.copy(isFirstVisit = false, earnedPoint = 150, photoBonusPoint = 0), null, null, inTime))
+    }
+
+    @Test
+    fun theReopenedPhotoRowSaysNoBonusOnlyWhenThatIsKnown() {
+        // 의뢰서가 하는 대로: 지금 올리면 받을 사진 보너스를 한 번 셈해서 넘김
+        fun points(todayEarned: Int?, now: LocalDateTime = inTime, mission: MissionReward? = null) = goalPoints(
+            completedToday, null, mission, todayEarned = todayEarned, openBonus = openPhotoBonus(completedToday, null, todayEarned, photoDeadline, now),
+        )
+        // 첫 방문, 마감 전: 사진을 올리면 실제로 받는 50점 (12-10까지는 "보너스 없음"이었음). 판정하는 임무가 있으면 임무 보너스와 더함
+        assertEquals(GoalPoints("+300점", "+50점"), points(300))
+        assertEquals("+80점", points(300, mission = MissionReward.Open(30)).photo)
+        // 재방문이 확실함: 사진 보너스 없음. 임무 보너스는 받을 수 있음
+        assertEquals(GoalPoints("+150점", "보너스 없음"), points(150))
+        assertEquals("+30점", points(150, mission = MissionReward.Open(30)).photo)
+        // 첫 방문인데 마감이 지남: 받을 보너스가 없음. 임무가 있으면 임무 칸과 같이 "시간 지남"
+        assertEquals("보너스 없음", points(300, now = tooLate).photo)
+        assertEquals("시간 지남", points(300, now = tooLate, mission = MissionReward.Expired).photo)
+        // 일지를 못 받음: 첫 방문이었는지 몰라서 줄 끝을 비움 ("보너스 없음"이라고 단정하지 않음). 값을 안 넘겨도 같음
+        assertEquals(GoalPoints(null, null), points(null))
+        assertEquals(GoalPoints(null, null), goalPoints(completedToday, null))
+        // 마감 시각을 안 넘기면 첫 방문이어도 모름, 재방문은 마감 없이도 앎
+        assertEquals(GoalPoints("+300점", null), goalPoints(completedToday, null, todayEarned = 300))
+        assertEquals(GoalPoints("+150점", "보너스 없음"), goalPoints(completedToday, null, todayEarned = 150))
+        // 사진이 이미 올라가 있는데 받은 보너스를 모름: 지금 받을 수 있는 값으로 채우지 않음
+        assertNull(goalPoints(completedToday, null, todayEarned = 300, photoAlready = true, openBonus = PHOTO_BONUS_POINT).photo)
+        // 목표 줄은 모르는 줄만 점수 없이 그림
+        assertEquals(listOf("+300점", null), questGoals(true, false, false, null, 300, points = GoalPoints("+300점", null)).map { it.point })
     }
 
     @Test

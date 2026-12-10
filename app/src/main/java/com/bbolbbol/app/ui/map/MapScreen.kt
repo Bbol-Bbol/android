@@ -1402,9 +1402,10 @@ fun MapScreen(
     // [다시 찍기]는 창과 판정해 둔 사진을 그대로 두고 카메라만 엶 → 새로 찍으면 vm.photoTaken이 창을 닫고 새 사진을 판정함,
     // 찍지 않고 돌아오면 이 창으로 돌아와서 앞 사진을 그대로 올릴 수 있음
     ui.mission.result?.let { result ->
-        val reward = missionReward(ui.mission, ui.checkIn, ui.photo, completedToday = ui.detail?.isCompleted == true, now = seoulNow())
-        // 그냥 올려도 받는 사진 보너스: 방금 인증했으면 서버가 준 값, 아니면 장소 상세로 (QuestScroll.kt의 goalPoints와 같은 규칙)
-        val photoBonus = ui.checkIn?.photoBonusPoint ?: if (ui.detail?.photoBonusAvailable == true) PHOTO_BONUS_POINT else 0
+        val now = seoulNow()
+        val reward = missionReward(ui.mission, ui.checkIn, ui.photo, completedToday = ui.detail?.isCompleted == true, now = now)
+        // 그냥 올려도 받는 사진 보너스: 의뢰서의 사진 줄·[사진 올리기]와 같은 값 (QuestScroll.kt의 openPhotoBonus). 모르면 말하지 않음(0)
+        val photoBonus = ui.detail?.let { openPhotoBonus(it, ui.checkIn, ui.todayEarned, ui.mission.deadline, now) } ?: 0
         MissionResultDialog(missionDialogText(result, reward, photoBonus)) { action ->
             when (action) {
                 MissionDialogAction.UPLOAD -> vm.uploadJudged()
@@ -1674,17 +1675,22 @@ internal fun celebrationLines(done: CompletionResponse, missionPoint: Int = 0): 
  *   judging      = 찍은 사진을 휴대폰에서 보는 중 (장소 임무 판정, ui/mission/)
  *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스. 받을 수 없으면 0.
  *                  사진 보너스와 같이 받을 수 있으면 둘을 더해 "최대"로 보여줌 (임무는 해내야 받으니까)
+ *   photoPoint   = 그냥 올려도 받는 사진 보너스. 안 넘기면 방금 한 인증이 준 값(done.photoBonusPoint)이고, 의뢰서는 사진 줄의 점수와 같은 값을 넘김
+ *                  (QuestScroll.kt의 openPhotoBonus: 오늘 인증해 둔 곳을 다시 열었어도 그 인증이 첫 방문이고 1시간 전이면 50점. 모르면 0이라 점수를 말하지 않음)
  */
-internal fun photoButtonText(done: CompletionResponse?, uploading: Boolean, judging: Boolean = false, missionPoint: Int = 0): String {
-    val photoPoint = done?.photoBonusPoint ?: 0
-    return when {
-        judging -> "뽈뽈이 사진을 보는 중…"
-        uploading -> "사진 올리는 중..."
-        photoPoint > 0 && missionPoint > 0 -> "사진 올리고 최대 +${photoPoint + missionPoint}점 받기"
-        photoPoint > 0 -> "사진 올리고 +${photoPoint}점 받기"
-        missionPoint > 0 -> "임무 사진 올리고 +${missionPoint}점 받기"
-        else -> "사진 올리기"
-    }
+internal fun photoButtonText(
+    done: CompletionResponse?,
+    uploading: Boolean,
+    judging: Boolean = false,
+    missionPoint: Int = 0,
+    photoPoint: Int = done?.photoBonusPoint ?: 0,
+): String = when {
+    judging -> "뽈뽈이 사진을 보는 중…"
+    uploading -> "사진 올리는 중..."
+    photoPoint > 0 && missionPoint > 0 -> "사진 올리고 최대 +${photoPoint + missionPoint}점 받기"
+    photoPoint > 0 -> "사진 올리고 +${photoPoint}점 받기"
+    missionPoint > 0 -> "임무 사진 올리고 +${missionPoint}점 받기"
+    else -> "사진 올리기"
 }
 
 /** 꼬리표 색 종류. 뽈뽈 추천 = tertiary(노랑), 인기 = secondary, 카테고리 = primary (장소 시트의 분류 칩과 같은 색) */
@@ -1827,7 +1833,8 @@ internal fun pointText(detail: PlaceDetail): String = when {
  * [사진 올리기] 아래의 안내 한 문장. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null.
  *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스 (ui/mission/). 받을 수 없으면(판정 없는 임무, 1시간이 지남, 옛 서버) 0
  * 점수는 목표 줄과 버튼 글자에 이미 나오므로 여기에는 기한만 남김 (12-10: 글이 많다는 의견으로 줄임).
- *   다시 연 장소            일지에는 첫 방문인지가 없어서, 올릴 수 있는지(첫 방문은 1시간이 지나면 서버가 받지 않음)는 올려 봐야 앎 → 그 기한을 알림
+ *   다시 연 장소            첫 방문 인증이었으면 1시간이 지난 뒤에는 서버가 사진을 받지 않음 → 그 기한을 알림.
+ *                         첫 방문이었는지는 일지의 점수로 가릴 수 있을 때도 있지만(QuestScroll.kt의 reopenedFirstVisit) 모를 때와 같은 글을 씀
  *   방금 인증, 받을 점수 있음  사진 보너스(첫 방문)와 임무 보너스 모두 인증하고 1시간 안에 올려야 받음
  *   그 밖                   재방문이고 받을 임무 보너스도 없음: 기한 없이 올릴 수 있음
  */

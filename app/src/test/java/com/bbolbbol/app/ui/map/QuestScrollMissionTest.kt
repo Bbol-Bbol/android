@@ -134,6 +134,27 @@ class QuestScrollMissionTest {
     }
 
     @Test
+    fun thePhotoButtonOfAReopenedFirstVisitNamesTheSameBonusAsTheGoalRow() {
+        // 오늘 첫 방문으로 인증해 둔 곳(일지 점수 300 = 장소 점수 전액)을 1시간 안에 다시 엶:
+        // 사진 줄의 점수(goalPoints)와 버튼이 같은 사진 보너스를 씀 (QuestScroll.kt의 openPhotoBonus)
+        val reopened = detail("CAFE", visitedBefore = true, completed = true)
+        val deadline = LocalDateTime.of(2026, 12, 9, 15, 5)
+        val open = openPhotoBonus(reopened, null, todayEarned = 300, deadline = deadline, now = now)
+        assertEquals("+50점", goalPoints(reopened, null, todayEarned = 300, openBonus = open).photo)
+        assertEquals("사진 올리고 +50점 받기", photoButtonText(null, uploading = false, photoPoint = open ?: 0))
+        // 판정하는 임무가 있으면 둘 다 합계
+        assertEquals("+80점", goalPoints(reopened, null, MissionReward.Open(30), todayEarned = 300, openBonus = open).photo)
+        assertEquals("사진 올리고 최대 +80점 받기", photoButtonText(null, uploading = false, missionPoint = 30, photoPoint = open ?: 0))
+        // 마감이 지났거나, 재방문이거나, 첫 방문이었는지 모르면 버튼은 사진 보너스를 말하지 않음
+        val late = openPhotoBonus(reopened, null, todayEarned = 300, deadline = deadline, now = LocalDateTime.of(2026, 12, 9, 15, 6))
+        val revisit = openPhotoBonus(reopened, null, todayEarned = 150, deadline = deadline, now = now)
+        val unknown = openPhotoBonus(reopened, null, todayEarned = null, deadline = null, now = now)
+        assertEquals(listOf(0, 0, null), listOf(late, revisit, unknown))
+        listOf(late, revisit, unknown).forEach { assertEquals("사진 올리기", photoButtonText(null, uploading = false, photoPoint = it ?: 0)) }
+        assertEquals("임무 사진 올리고 +30점 받기", photoButtonText(null, uploading = false, missionPoint = 30, photoPoint = revisit ?: 0))
+    }
+
+    @Test
     fun thePhotoButtonShowsJudgingAndUploading() {
         assertEquals("뽈뽈이 사진을 보는 중…", photoButtonText(checkIn(), uploading = false, judging = true, missionPoint = 30))
         assertEquals("사진 올리는 중...", photoButtonText(checkIn(), uploading = true, judging = false, missionPoint = 30))

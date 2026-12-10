@@ -105,6 +105,7 @@ import com.bbolbbol.app.ui.mission.missionStamped
 import com.bbolbbol.app.ui.mission.openPoint
 import com.bbolbbol.app.ui.mission.photoDoneText
 import com.bbolbbol.app.ui.mission.rememberSeoulNow
+import com.bbolbbol.app.ui.mission.seoulNow
 import com.bbolbbol.app.ui.mission.text
 import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.QuestDoneGray
@@ -122,6 +123,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDateTime
 import java.util.Locale
 
 // ======================================================================
@@ -272,9 +274,44 @@ internal fun questGoals(
  * 목표 줄 오른쪽 끝의 점수 글 두 개. 12-10까지는 목표 줄 아래 분홍 보상 칸 두 개([첫 방문 300점] [사진 임무 +80점])에 따로 있던 값이고,
  * "글이 많다"는 의견으로 칸을 없애고 목표 줄에 합침 (둘째 줄 끝에 있던 "보너스" 글자 자리).
  *   visit = 도착하기 줄의 방문 점수 "+300점". 모르면 null
- *   photo = 사진·임무 줄의 보너스 "+50점", "+80점", "시간 지남", "보너스 없음"
+ *   photo = 사진·임무 줄의 보너스 "+50점", "+80점", "시간 지남", "보너스 없음". 모르면 null (다시 연 장소의 그 인증이 첫 방문이었는지 모름)
  */
-internal data class GoalPoints(val visit: String?, val photo: String)
+internal data class GoalPoints(val visit: String?, val photo: String?)
+
+/**
+ * 오늘 인증해 둔 곳을 다시 열었을 때, 그 인증이 첫 방문이었는지. 활동 일지에는 첫 방문인지가 없어서 받은 점수로 가림:
+ * 사진을 올리기 전의 점수(todayEarned)는 방문 점수뿐이고, 서버는 첫 방문에 장소 점수 전액(rewardPoint)을, 재방문에 절반(내림)을 줌.
+ *   전액이면 true, 절반이면 false. 일지를 못 받았거나(null) 어느 쪽도 아니면 모름(null). 점수가 없는 장소는 둘이 같아서 모름
+ * 사진이 이미 올라간 인증에는 쓰지 않음 (그 점수에는 보너스가 섞여 있음)
+ */
+internal fun reopenedFirstVisit(detail: PlaceDetail, todayEarned: Int?): Boolean? = when {
+    todayEarned == null || detail.rewardPoint <= 0 -> null
+    todayEarned == detail.rewardPoint -> true
+    todayEarned == detail.rewardPoint / 2 -> false
+    else -> null
+}
+
+/**
+ * 지금 사진을 올리면 그냥 받는 사진 보너스 (임무 보너스는 빼고). 모르면 null.
+ * 사진 줄의 점수(goalPoints), [사진 올리기] 글자(MapScreen.kt의 photoButtonText), 판정 결과 창(MapScreen.kt → missionDialogText)이 같은 값을 씀.
+ *   방금 인증함 (done)          서버가 준 값 (photoBonusPoint: 첫 방문 50점, 재방문 0점)
+ *   인증 전                    장소 상세에 보너스가 있다고 돼 있으면(photoBonusAvailable) 명세 값(PHOTO_BONUS_POINT = 50, MapScreen.kt).
+ *                             사진 보너스 점수는 인증 전에는 서버가 주지 않고, 있는지 없는지만 줌
+ *   오늘 인증해 둔 곳을 다시 엶   상세의 photoBonusAvailable을 쓸 수 없음: 서버가 "첫 방문이고 오늘 아직 인증 전"일 때만 true를 줘서 오늘 인증한 곳은 늘 false인데,
+ *                             첫 방문 인증이면 1시간 안에 올린 사진에 실제로 50점을 줌 (12-10 리뷰: 이때 사진 줄이 "보너스 없음"이었음).
+ *                             그래서 일지의 점수로 첫 방문이었는지 가려서(reopenedFirstVisit) 마감(deadline = 인증 + 1시간, MissionUi.deadline) 전이면 50점,
+ *                             마감이 지났거나 재방문이면 0점. 첫 방문이었는지 모르거나 첫 방문인데 마감 시각을 모르면 null
+ *   now = 지금 시각 (한국 시간). 마감 시각 정각까지는 받음 (서버와 같게)
+ */
+internal fun openPhotoBonus(detail: PlaceDetail, done: CompletionResponse?, todayEarned: Int?, deadline: LocalDateTime?, now: LocalDateTime): Int? = when {
+    done != null -> done.photoBonusPoint
+    !detail.isCompleted -> if (detail.photoBonusAvailable) PHOTO_BONUS_POINT else 0
+    else -> when (reopenedFirstVisit(detail, todayEarned)) {
+        true -> deadline?.let { if (now.isAfter(it)) 0 else PHOTO_BONUS_POINT }
+        false -> 0
+        null -> null
+    }
+}
 
 /**
  * 목표 줄 오른쪽 끝의 점수 글을 만듦.
@@ -284,12 +321,17 @@ internal data class GoalPoints(val visit: String?, val photo: String)
  *   일지를 아직 못 받았거나, 사진이 이미 올라가 있어(photoAlready) 그 점수에 보너스가 섞여 있으면 모르는 것으로 봄(null)
  * 사진 점수 (사진·임무 줄). 장소 임무가 판정하는 임무면 사진 보너스와 임무 보너스를 합쳐 보임
  * (12-09 사용자 결정: 임무 사진 한 장이 곧 인증 사진이라 나누지 않음. 서버 적립은 PHOTO_BONUS, MISSION_BONUS 두 건 그대로).
- *   방금 인증했으면 서버가 준 값(photoBonusPoint), 아직이면 명세 값(PHOTO_BONUS_POINT = 50, MapScreen.kt)을 씀
- *   (사진 보너스 점수는 인증 전에는 서버가 주지 않음. PlaceDetail에는 있는지 없는지(photoBonusAvailable)만 있음).
- *   재방문이면 사진 보너스가 없어서 "보너스 없음"
+ *   사진 보너스 = 사진을 아직 안 올렸으면 지금 올리면 받을 값 (openBonus = openPhotoBonus: 방금 인증했으면 서버가 준 값, 인증 전이면 명세 값 50점,
+ *               오늘 인증해 둔 곳을 다시 열었으면 그 인증이 첫 방문이고 1시간 전일 때 50점),
+ *               다시 연 장소에 사진이 이미 있으면 그 인증으로 받은 값 (photoEarned)
+ *   재방문이면 사진 보너스가 없어서 "보너스 없음".
+ *   사진 보너스를 모르면(다시 연 장소의 일지를 못 받아 첫 방문이었는지 모름, 사진은 이미 있는데 받은 값을 모름) 줄 끝을 비움(null):
+ *   모르는 것을 "보너스 없음"이라고 단정하지 않음. 판정하는 임무가 있으면 아는 만큼(임무 보너스)만 보임
  *   mission = 임무 보너스 상태 (ui/mission/QuestMission.kt의 missionReward).
  *             null이면(판정 없는 임무, 임무를 모르는 옛 서버) 사진 보너스만. 재방문도 임무 보너스는 받을 수 있음
  *   photoEarned = 다시 연 장소에서 그 인증으로 이미 받은 사진 보너스 (포인트 내역, EarlierBonus.photo)
+ *   openBonus = 지금 사진을 올리면 받을 사진 보너스 (openPhotoBonus). [사진 올리기] 글자와 같은 값이 되게 의뢰서가 한 번 셈해서 넘김.
+ *               안 넘기면 마감 시각 없이 셈함 (다시 연 첫 방문 장소는 모름)
  */
 internal fun goalPoints(
     detail: PlaceDetail,
@@ -298,17 +340,20 @@ internal fun goalPoints(
     photoEarned: Int? = null,
     todayEarned: Int? = null,
     photoAlready: Boolean = false,
+    openBonus: Int? = openPhotoBonus(detail, done, todayEarned, deadline = null, now = seoulNow()),
 ): GoalPoints {
     val visitPoint = when {
         done != null -> done.earnedPoint
         detail.isCompleted -> todayEarned.takeIf { !photoAlready }
         else -> detail.expectedPoint
     }
-    val photoBonus = done?.photoBonusPoint ?: photoEarned ?: if (detail.photoBonusAvailable) PHOTO_BONUS_POINT else 0
+    // 방금 인증했으면 서버가 준 값. 사진이 이미 있으면 받은 값(모르면 null: 지금 받을 수 있는 값으로 채우지 않음), 아직 없으면 지금 올리면 받을 값
+    val photoBonus = done?.photoBonusPoint ?: photoEarned ?: openBonus.takeIf { !photoAlready }
     return GoalPoints(
         visit = visitPoint?.let { "+${it}점" },
         photo = when {
-            mission != null -> photoMissionText(photoBonus, mission)
+            mission != null -> photoMissionText(photoBonus ?: 0, mission)
+            photoBonus == null -> null
             photoBonus > 0 -> "+${photoBonus}점"
             else -> "보너스 없음"
         },
@@ -319,7 +364,7 @@ internal fun goalPoints(
  * 분류 칩 줄에 "재방문" 칩을 붙일지. 보상 칸에 있던 "첫 방문/재방문" 이름을 대신함: 점수가 낮고 사진 보너스가 없는 까닭을 알려 주는 칩이라
  * 재방문일 때만 붙이고 첫 방문에는 아무것도 붙이지 않음.
  *   방금 인증했으면 서버가 알려 준 값(isFirstVisit), 인증 전이면 전에 온 적이 있는지(visitedBefore).
- *   오늘 인증해 둔 곳을 다시 열었으면 붙이지 않음: 오늘 인증 때문에 visitedBefore가 늘 true라서, 그 인증이 첫 방문이었는지 알 수 없음
+ *   오늘 인증해 둔 곳을 다시 열었으면 붙이지 않음: 오늘 인증 때문에 visitedBefore가 늘 true라서, 상세만으로는 그 인증이 첫 방문이었는지 알 수 없음
  */
 internal fun revisitChip(detail: PlaceDetail, done: CompletionResponse?): Boolean = when {
     done != null -> !done.isFirstVisit
@@ -653,6 +698,9 @@ private fun QuestPaperContent(
                         // 시각을 30초마다 다시 읽어서, 열어 둔 채 임무 보너스 마감(인증 + 1시간)이 지나면 "시간 지남"으로 바뀜
                         val now by rememberSeoulNow()
                         val missionBonus = missionReward(ui.mission, done, ui.photo, completedToday = detail.isCompleted, now = now, photoAlready = ui.photoAlready)
+                        // 지금 사진을 올리면 그냥 받는 사진 보너스 (모르면 null). 사진 줄의 점수와 [사진 올리기] 글자가 같은 값을 씀 (openPhotoBonus).
+                        // 오늘 인증해 둔 곳을 다시 열었어도 그 인증이 첫 방문이었고 마감(인증 + 1시간) 전이면 50점. 열어 둔 채 마감이 지나면 같이 빠짐
+                        val photoBonus = openPhotoBonus(detail, done, ui.todayEarned, ui.mission.deadline, now)
                         // [위치 아이콘] 주소 · 거리 한 줄. 주소는 맨 앞의 "서울"을 떼고(shortAddress), 길면 끝이 "…"이 됨 (거리는 잘리지 않음).
                         // 거리는 수락 전에만 붙임: 수락하면 목표 첫 줄에 남은 거리가 붙어서 두 번 나오게 됨 (addressDistance)
                         // 전화번호 줄은 뺌 (12-10: 글이 많다는 의견. 맨 아래 [카카오맵]에서 볼 수 있음)
@@ -686,7 +734,7 @@ private fun QuestPaperContent(
                         val earned = earnedSummary(done, ui.photo, ui.todayEarned, ui.photoAlready, ui.mission.earlier)
                         val points = if (earned != null) null else goalPoints(
                             detail, done, missionBonus,
-                            photoEarned = ui.mission.earlier?.photo, todayEarned = ui.todayEarned, photoAlready = ui.photoAlready,
+                            photoEarned = ui.mission.earlier?.photo, todayEarned = ui.todayEarned, photoAlready = ui.photoAlready, openBonus = photoBonus,
                         )
                         questGoals(arrived, photoDone = ui.photoDone, accepted, distance, detail.radius, photoGoal = ui.mission.current?.goal, points = points)
                             .forEach { GoalRow(it) }
@@ -758,7 +806,7 @@ private fun QuestPaperContent(
                                     shape = CircleShape,
                                 ) {
                                     Text(
-                                        photoButtonText(done, ui.uploadingPhoto, ui.mission.judging, missionBonus.openPoint()),
+                                        photoButtonText(done, ui.uploadingPhoto, ui.mission.judging, missionBonus.openPoint(), photoPoint = photoBonus ?: 0),
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
