@@ -4,7 +4,6 @@ import com.bbolbbol.app.data.CompletionLogItem
 import com.bbolbbol.app.data.TitleDoneStore
 import com.bbolbbol.app.ui.course.CourseProgress
 import com.bbolbbol.app.ui.course.PALACE_TOUR
-import com.bbolbbol.app.ui.course.QuestCourse
 import com.bbolbbol.app.ui.mission.parseServerTime
 import com.bbolbbol.app.ui.mission.passedMission
 import java.time.LocalDateTime
@@ -13,7 +12,8 @@ import java.time.LocalDateTime
 // 내 칭호 (20단계): 활동 일지와 연작 퀘스트 진행률만으로 앱이 계산하는 칭호. 화면과 서버 요청 없이 단위 테스트로 확인함 (MyTitlesTest)
 //
 //   카페 탐험가 Lv.1~3  서로 다른 카페(CAFE) 3 · 10 · 30곳 인증 (같은 카페를 여러 번 가도 1곳)
-//   궁궐 지킴이         연작 퀘스트 "궁궐 순례" 완주 (ui/course/의 CourseProgress.complete, 이름은 코스의 completionTitle)
+//   궁궐 지킴이         연작 퀘스트 "궁궐 순례" 완주 (ui/course/의 CourseProgress.complete, 이름은 코스의 completionTitle).
+//                      궁궐 순례(PALACE_TOUR)만 봄: 관심사 코스("카페 탐방" 등)는 완주해도 칭호를 주지 않음
 //   새벽 산책자         오전 7시 전(한국 시간)에 한 인증이 1번 이상
 //   임무 해결사         사진 임무 통과 10번 (ui/mission/의 passedMission: 지도 핀의 보라 점, "임무 완료" 도장과 같은 판단)
 //
@@ -36,6 +36,9 @@ const val TITLE_DAWN_HOUR = 7
 
 /** 임무 해결사를 받는 사진 임무 통과 횟수 */
 const val TITLE_MISSION_GOAL = 10
+
+/** 궁궐 지킴이: 궁궐 순례를 완주하면 받는 칭호의 이름. 코스 정의(PALACE_TOUR.completionTitle)에서 가져옴 */
+private val PALACE_KEEPER_NAME: String = checkNotNull(PALACE_TOUR.completionTitle)
 
 /** 칭호 종류. 적힌 순서가 배지 줄의 순서 */
 enum class TitleCode { CAFE_EXPLORER, PALACE_KEEPER, DAWN_WALKER, MISSION_SOLVER }
@@ -92,14 +95,13 @@ internal fun isDawnVisit(item: CompletionLogItem): Boolean = parseServerTime(ite
 /**
  * 내 칭호 네 개의 상태 (TitleCode 순서).
  *   log            = 활동 일지 전체 (TitleLoader.kt). 아직 못 받았으면 null → 카페·새벽·임무 칭호는 "모름"
- *   courseProgress = 연작 퀘스트 진행률. 아직 못 받았으면 null → 완주 칭호는 "모름" (빼지 않고 흐린 배지로 둠)
- *   course         = 완주 칭호를 주는 코스 (이름과 배지 글자를 코스에서 가져옴)
+ *   courseProgress = 궁궐 순례(PALACE_TOUR)의 진행률. 아직 못 받았으면 null → 완주 칭호는 "모름" (빼지 않고 흐린 배지로 둠).
+ *                    관심사 코스의 진행률은 넘기지 않음 (완주 칭호는 궁궐 순례만. 이름과 배지 글자도 궁궐 순례에서 가져옴)
  *   logFailed / courseFailed = 활동 일지 / 코스 진행률 요청이 실패했는지. 모르는 칭호를 "확인 중"(받는 중)과 "모름"(실패)으로 가름
  */
 fun earnedTitles(
     log: List<CompletionLogItem>?,
     courseProgress: CourseProgress?,
-    course: QuestCourse = PALACE_TOUR,
     logFailed: Boolean = false,
     courseFailed: Boolean = false,
 ): List<TitleState> {
@@ -111,11 +113,11 @@ fun earnedTitles(
     return listOf(
         leveled(TitleCode.CAFE_EXPLORER, "카페 탐험가", "카", "카페", "곳", cafes, TITLE_CAFE_LEVELS, noLog),
         TitleState(
-            TitleCode.PALACE_KEEPER, course.completionTitle, course.badge, "궁궐", "곳",
+            TitleCode.PALACE_KEEPER, PALACE_KEEPER_NAME, PALACE_TOUR.badge, "궁궐", "곳",
             level = if (courseProgress?.complete == true) 1 else 0,
             maxLevel = 1,
             count = courseProgress?.done,
-            goal = courseProgress?.total ?: course.stops.size,
+            goal = courseProgress?.total ?: PALACE_TOUR.stops.size,
             // 다음 목적지가 없는데 완주도 아니면 남은 곳이 모두 "준비 중"
             open = courseProgress == null || courseProgress.complete || courseProgress.next != null,
             failed = courseProgress == null && courseFailed,
@@ -178,14 +180,14 @@ data class TitleInfo(val title: String, val condition: String, val status: Strin
  *   "사진 임무 9/10 · 1번 남았어요"       단계가 없는 칭호
  *   "받았어요! 지금까지 카페 32곳"        마지막 단계까지 받음
  *   "진행 상황을 확인하는 중이에요."       아직 모름 (받는 중). 요청이 실패했으면 "확인하지 못했어요. 마이 탭에 다시 들어와 주세요."
- *   course = 완주 칭호를 주는 코스 (조건에 코스 이름을 적음)
+ * 완주 칭호의 조건에는 궁궐 순례의 이름을 적음
  */
-fun titleInfo(title: TitleState, course: QuestCourse = PALACE_TOUR): TitleInfo {
+fun titleInfo(title: TitleState): TitleInfo {
     val condition = when (title.code) {
         TitleCode.CAFE_EXPLORER ->
             "서로 다른 카페를 ${TITLE_CAFE_LEVELS.joinToString(" · ") { "${it}곳" }} 인증하면 " +
                 "${TITLE_CAFE_LEVELS.indices.joinToString(" · ") { "Lv.${it + 1}" }}을 받아요. 같은 카페는 여러 번 가도 한 곳으로 세요."
-        TitleCode.PALACE_KEEPER -> "연작 퀘스트 \"${course.title}\"의 ${title.goal}곳을 모두 인증해 완주하면 받아요."
+        TitleCode.PALACE_KEEPER -> "연작 퀘스트 \"${PALACE_TOUR.title}\"의 ${title.goal}곳을 모두 인증해 완주하면 받아요."
         TitleCode.DAWN_WALKER -> "오전 ${TITLE_DAWN_HOUR}시 전에 도착 인증을 한 번 하면 받아요."
         TitleCode.MISSION_SOLVER -> "사진 임무를 ${TITLE_MISSION_GOAL}번 통과하면 받아요."
     }
@@ -218,7 +220,7 @@ fun newTitles(before: List<TitleState>, after: List<TitleState>): List<String> =
 /**
  * 방금 한 도착 인증(completionId)으로 새로 받은 칭호의 이름. 인증한 뒤에 받은 활동 일지에서 그 인증을 뺀 것과 넣은 것을 견줌.
  *   log          = 인증한 뒤에 받은 활동 일지 전체. 그 인증이 안 들어 있으면(받는 사이 어긋남) 알 수 없어서 빈 목록
- *   courseBefore / courseAfter = 인증 전과 후의 연작 퀘스트 진행률. 코스 장소가 아니거나 모르면 둘 다 null
+ *   courseBefore / courseAfter = 인증 전과 후의 궁궐 순례 진행률. 궁궐 순례의 장소가 아니거나(관심사 코스의 장소 포함) 모르면 둘 다 null
  * 사진 임무는 사진을 올릴 때 통과하므로 여기서는 나오지 않음 (방금 한 인증에는 아직 사진이 없음)
  */
 fun titlesGainedBy(
@@ -226,11 +228,10 @@ fun titlesGainedBy(
     completionId: Long,
     courseBefore: CourseProgress?,
     courseAfter: CourseProgress?,
-    course: QuestCourse = PALACE_TOUR,
 ): List<String> {
     if (log.none { it.completionId == completionId }) return emptyList()
-    val before = earnedTitles(log.filter { it.completionId != completionId }, courseBefore, course)
-    return newTitles(before, earnedTitles(log, courseAfter, course))
+    val before = earnedTitles(log.filter { it.completionId != completionId }, courseBefore)
+    return newTitles(before, earnedTitles(log, courseAfter))
 }
 
 /**
@@ -241,7 +242,7 @@ fun titlesGainedBy(
  *                 이 칸을 안 주는 서버거나 못 읽었으면 null
  *   now         = 지금 시각 (한국 시간). completedAt을 모를 때만 씀: 휴대폰 시계와 서버 시각이 7시 앞뒤로 어긋날 수 있어서
  *                 오전 7시대까지 넉넉히 받아 봄 (실제 판단은 받은 일지의 인증 시각으로 함: titlesGainedBy)
- *   courseBefore / courseAfter = 인증 전과 후의 연작 퀘스트 진행률. 이번에 완주했으면 완주 칭호
+ *   courseBefore / courseAfter = 인증 전과 후의 궁궐 순례 진행률. 이번에 완주했으면 완주 칭호. 관심사 코스의 진행률은 넘기지 않음 (칭호 없음)
  *   done        = 더 받을 것이 없다고 이미 아는 칭호 (doneTitles). 카페 탐험가 Lv.3을 받았으면 카페 인증으로, 새벽 산책자를 받았으면
  *                 새벽 인증으로 일지를 받지 않음. 모르면 비어 있고 그때는 받아 봄
  */

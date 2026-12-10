@@ -4,6 +4,7 @@ import com.bbolbbol.app.data.ApiService
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.QuestStore
+import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.apiCall
 
 /**
@@ -20,6 +21,22 @@ suspend fun loadCourseProgress(course: QuestCourse, api: ApiService = Network.ap
     return apiCall { api.places(search.lat, search.lng, search.radius, size = COURSE_SEARCH_SIZE, category = course.category) }
         .map { courseProgress(course, it.places) }
 }
+
+/**
+ * 내 관심 카테고리를 받음 (GET /users/me/onboarding의 interests: 온보딩에서 고른 순서, 0~3개). 코스 목록의 순서를 정함 (courseEntries).
+ * 요청이 실패하면 failure → 마이페이지는 궁궐 순례만 보임
+ *   api = 테스트에서 가짜 서버를 끼울 때만 넘김
+ */
+suspend fun loadInterests(api: ApiService = Network.api): Result<List<String>> = apiCall { api.onboarding() }.map { it.interests }
+
+/**
+ * 관심사 코스를 만들 추천 장소를 받음: (lat, lng)에서 GET /places/recommendations를 구역마다 INTEREST_COURSE_SIZE곳씩 한 번.
+ * 관심 카테고리의 구역이 한 응답에 다 들어 있어서, 만들 코스가 여럿이어도 한 번만 부름 (구역 고르기는 draftInterestCourse).
+ * 요청이 실패하면 failure ("코스를 만들지 못했어요"). 주변에 장소가 적어 구역이 빠진 것("주변에 ○○이 적어요")과는 다름
+ *   api = 테스트에서 가짜 서버를 끼울 때만 넘김
+ */
+suspend fun loadInterestSections(lat: Double, lng: Double, api: ApiService = Network.api): Result<List<RecommendationSection>> =
+    apiCall { api.recommendedPlaces(lat, lng, size = INTEREST_COURSE_SIZE) }.map { it.sections }
 
 /**
  * 코스의 다음 목적지를 진행 중인 퀘스트로 수락함 (의뢰서 띠의 "다음: ○○ ›", 마이페이지 카드의 [다음 목적지 길잡이]).

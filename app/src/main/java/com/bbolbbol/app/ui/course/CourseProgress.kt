@@ -8,7 +8,8 @@ import kotlin.math.ceil
 
 // =====================================================================================
 // 연작 퀘스트의 규칙 (순수 함수. 화면과 서버 요청 없이 단위 테스트로 확인함: CourseProgressTest)
-//   - 찾기: 코스 장소마다 서버 장소 목록에서 이름이 같고 좌표가 200m 안인 장소 중 가장 가까운 것 (matchStop). 없으면 "준비 중"
+//   - 찾기: 코스 장소마다 서버 장소 목록에서 이름이 같고 좌표가 200m 안인 장소 중 가장 가까운 것 (matchStop). 없으면 "준비 중".
+//           관심사 코스는 만들 때 저장한 장소 id로 먼저 찾고, 그 id가 없을 때만 이름과 좌표로 찾음
 //   - 진행률: 찾은 장소의 visitedBefore(한 번이라도 인증)로 셈. 못 찾은 곳도 분모에 넣음 (courseProgress)
 //   - 다음 목적지: 순서상 처음으로 안 가 본, 찾은 장소. 완주는 다 가 봤을 때만 (못 찾은 곳만 남으면 "나머지는 준비 중")
 //   - 문구: 의뢰서 띠(courseStrip), 마이페이지 카드(courseCardText)
@@ -28,7 +29,8 @@ data class CourseSearch(val lat: Double, val lng: Double, val radius: Int)
 
 /**
  * 코스 장소를 한 번에 받을 위치와 반경: 모든 장소의 가운데(위경도 평균)에서, 가장 먼 장소까지의 거리 + 여유(COURSE_SEARCH_MARGIN_M).
- * 궁궐 순례는 약 (37.5746, 126.9813)에서 1.6km. 서버 반경 상한(5000m)을 넘는 코스가 생기면 그때 장소마다 나눠 받아야 함
+ * 궁궐 순례는 약 (37.5746, 126.9813)에서 1.6km. 서버 반경 상한(5000m)을 넘는 코스가 생기면 그때 장소마다 나눠 받아야 함.
+ * 관심사 코스의 장소는 만든 자리에서 3km 안(추천 API의 보충 반경)이라 가운데에서 3km를 넘지 않음 → 여유를 더해도 상한 안
  */
 fun courseSearch(course: QuestCourse): CourseSearch {
     val center = GeoPoint(course.stops.map { it.lat }.average(), course.stops.map { it.lng }.average())
@@ -43,20 +45,34 @@ private fun stopDistance(stop: CourseStop, name: String, lat: Double, lng: Doubl
 }
 
 /**
- * 서버 장소 목록에서 코스 장소 stop을 찾음: 이름이 같고(앞뒤 공백 제거, 정확히 일치) 좌표가 COURSE_MATCH_M 안인 장소 중 가장 가까운 것.
+ * 서버 장소 목록에서 코스 장소 stop을 찾음.
+ *   ① 장소 id를 아는 코스 장소(관심사 코스: 만들 때 저장한 id)는 그 id의 장소
+ *   ② id를 모르거나(궁궐 순례) 그 id가 목록에 없으면(DB를 새로 채워 id가 바뀜), 이름이 같고(앞뒤 공백 제거, 정확히 일치)
+ *      좌표가 COURSE_MATCH_M 안인 장소 중 가장 가까운 것
  * 없으면 null이고 그 장소는 "준비 중"으로 보임. 가까이 있어도 이름이 다른 곳(창덕궁 옆 다른 유적지 등)은 고르지 않음
  */
-fun matchStop(places: List<Place>, stop: CourseStop): Place? = places
-    .mapNotNull { place -> stopDistance(stop, place.name, place.lat, place.lng)?.let { place to it } }
-    .minByOrNull { it.second }
-    ?.first
+fun matchStop(places: List<Place>, stop: CourseStop): Place? =
+    stop.placeId?.let { id -> places.firstOrNull { it.placeId == id } }
+        ?: places
+            .mapNotNull { place -> stopDistance(stop, place.name, place.lat, place.lng)?.let { place to it } }
+            .minByOrNull { it.second }
+            ?.first
 
 /**
- * 이 장소(이름, 좌표)가 장소 후보인 코스. 어느 코스의 장소도 아니면 null.
- * 의뢰서가 장소 상세를 받은 뒤, 코스 진행률을 받아 볼지 정할 때 씀 (코스 장소가 아닌 대부분의 장소에서는 요청을 보내지 않음)
+ * 이 장소(이름, 좌표, 장소 id)가 장소 후보인 코스. 어느 코스의 장소도 아니면 null.
+ * 의뢰서가 장소 상세를 받은 뒤, 코스 진행률을 받아 볼지 정할 때 씀 (코스 장소가 아닌 대부분의 장소에서는 요청을 보내지 않음).
+ *   courses = 볼 코스, 앞선 것부터. 한 장소가 두 코스에 들면 앞선 코스 하나만 고름 (관심사 순서: InterestCourse.kt의 activeCourses)
+ *   placeId = 연 장소의 서버 id. 저장해 둔 id가 같은 코스 장소(관심사 코스)를 찾음. 모르면 null이고 이름과 좌표로만 봄
  */
-fun courseCandidate(name: String, lat: Double, lng: Double, courses: List<QuestCourse> = QUEST_COURSES): QuestCourse? =
-    courses.firstOrNull { course -> course.stops.any { stopDistance(it, name, lat, lng) != null } }
+fun courseCandidate(
+    name: String,
+    lat: Double,
+    lng: Double,
+    courses: List<QuestCourse> = QUEST_COURSES,
+    placeId: Long? = null,
+): QuestCourse? = courses.firstOrNull { course ->
+    course.stops.any { stop -> (placeId != null && stop.placeId == placeId) || stopDistance(stop, name, lat, lng) != null }
+}
 
 /**
  * 코스 장소 한 칸.
@@ -164,6 +180,12 @@ data class CourseUi(val course: QuestCourse? = null, val progress: CourseProgres
 
     /** 장소 placeId의 도착 인증에 성공했을 때 (CourseProgress.afterVisit) */
     fun afterVisit(placeId: Long): CourseUi = copy(progress = progress?.afterVisit(placeId))
+
+    /**
+     * 떠 있는 띠가 코스 of의 띠일 때만 그 진행률. 다른 코스의 띠거나 띠가 없으면 null.
+     * 완주 칭호(궁궐 지킴이)를 볼 때 씀: 관심사 코스의 띠가 떠 있을 때 그 진행률을 궁궐 순례의 것으로 잘못 읽지 않게 (ui/map/MapScreen.kt의 titleCheckFor)
+     */
+    fun progressOf(of: QuestCourse): CourseProgress? = progress.takeIf { course?.code == of.code }
 }
 
 /**
