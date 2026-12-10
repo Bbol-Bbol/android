@@ -110,6 +110,7 @@ import com.bbolbbol.app.data.Badge
 import com.bbolbbol.app.data.Category
 import com.bbolbbol.app.data.CompletionRequest
 import com.bbolbbol.app.data.CompletionResponse
+import com.bbolbbol.app.data.InterestCourseStore
 import com.bbolbbol.app.data.MissionDoneStore
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PhotoUploadResponse
@@ -121,7 +122,9 @@ import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
 import com.bbolbbol.app.ui.course.CourseProgress
 import com.bbolbbol.app.ui.course.CourseUi
+import com.bbolbbol.app.ui.course.PALACE_TOUR
 import com.bbolbbol.app.ui.course.acceptCourseNext
+import com.bbolbbol.app.ui.course.activeCourses
 import com.bbolbbol.app.ui.course.courseCandidate
 import com.bbolbbol.app.ui.course.courseUiOf
 import com.bbolbbol.app.ui.course.loadCourseProgress
@@ -284,7 +287,7 @@ data class MapUiState(
     val review: QuestReviewUi = QuestReviewUi(),
     // 의뢰서에 붙는 장소 임무: 오늘의 임무, 임무 보너스 마감, 찍은 사진의 판정과 결과 창 (ui/mission/QuestMission.kt). 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
     val mission: MissionUi = MissionUi(),
-    // 의뢰서에 붙는 연작 퀘스트 띠 "궁궐 순례 2/5 · 다음: 창경궁 ›" (ui/course/, QuestCourseStrip.kt). 코스 장소의 의뢰서에만 있음.
+    // 의뢰서에 붙는 연작 퀘스트 띠 "궁궐 순례 2/5 · 다음: 창경궁 ›" (ui/course/, QuestCourseStrip.kt). 코스 장소(다섯 궁, 내 관심사 코스의 장소)의 의뢰서에만 있음.
     // 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
     val course: CourseUi = CourseUi(),
     // 이 시트에서 방금 한 도착 인증으로 새로 받은 칭호의 이름 ("카페 탐험가 Lv.1"). 축하 창에 "새 칭호: …" 한 줄로 보임 (ui/title/의 newTitleLines).
@@ -313,7 +316,7 @@ data class MapUiState(
     val photoDone: Boolean get() = photo != null || photoAlready
 }
 
-/** 방금 한 도착 인증으로 새 칭호를 받았는지 견줄 값 (MapViewModel.titleCheckFor → loadNewTitles): 인증 id와 인증 전·후의 연작 퀘스트 진행률 */
+/** 방금 한 도착 인증으로 새 칭호를 받았는지 견줄 값 (MapViewModel.titleCheckFor → loadNewTitles): 인증 id와 인증 전·후의 궁궐 순례 진행률 */
 private class TitleCheck(val completionId: Long, val courseBefore: CourseProgress?, val courseAfter: CourseProgress?)
 
 class MapViewModel : ViewModel() {
@@ -454,10 +457,15 @@ class MapViewModel : ViewModel() {
     private fun todayMission(detail: PlaceDetail) = missionFor(detail.category, detail.placeId, seoulToday())
 
     /**
-     * 장소 상세를 받을 때 연작 퀘스트 띠의 자리를 잡아 둠 (ui/course/): 이름과 자리가 코스 장소(다섯 궁)면 그 코스, 아니면 띠 없음.
+     * 장소 상세를 받을 때 연작 퀘스트 띠의 자리를 잡아 둠 (ui/course/): 코스 장소면 그 코스, 아니면 띠 없음.
+     *   - 코스 = 지금 돌 수 있는 코스 (activeCourses): 궁궐 순례와, 마이페이지에서 만들어 휴대폰에 저장해 둔 내 관심사 코스("카페 탐방" 등)
+     *   - 코스 장소 = 저장해 둔 장소 id가 같거나, 이름과 자리가 같은 곳 (courseCandidate)
+     *   - 한 장소가 두 코스에 들면 관심사 순서가 앞선 코스의 띠 하나만
      * 상세와 같은 순간에 넣어야 의뢰서가 처음 그려질 때부터 띠 높이가 들어가 있어서, 펼쳐지는 중에 종이 높이가 바뀌지 않음
      */
-    private fun courseSlot(detail: PlaceDetail) = CourseUi(courseCandidate(detail.name, detail.lat, detail.lng))
+    private fun courseSlot(detail: PlaceDetail) = CourseUi(
+        courseCandidate(detail.name, detail.lat, detail.lng, courses = activeCourses(InterestCourseStore.saved.value), placeId = detail.placeId),
+    )
 
     /**
      * 연작 퀘스트 띠의 진행률을 한 번 받음 (GET /places 한 번, 캐시 없음). 코스 장소가 아니면 아무것도 안 함.
@@ -672,11 +680,12 @@ class MapViewModel : ViewModel() {
     /**
      * 방금 한 도착 인증(done)이 칭호를 새로 받을 수도 있는 인증이면 견줄 값을, 아니면 null (ui/title/의 mayGainTitle).
      * null이면 활동 일지를 받지 않고 축하 창에 새 칭호 줄의 자리도 잡지 않음.
-     *   before = 인증 직전의 화면 상태: 장소의 카테고리, 연작 퀘스트 진행률(코스 장소의 의뢰서가 아니거나 아직 못 받았으면 없음 → 완주 칭호는 알리지 않음)
+     *   before = 인증 직전의 화면 상태: 장소의 카테고리, 궁궐 순례 진행률(다섯 궁의 의뢰서가 아니거나 아직 못 받았으면 없음 → 완주 칭호는 알리지 않음).
+     *            관심사 코스의 띠가 떠 있을 때 그 진행률은 쓰지 않음: 완주 칭호(궁궐 지킴이)는 궁궐 순례만 줌
      * 새벽인지는 서버가 준 인증 시각으로 보고(안 주는 서버면 휴대폰 시각으로 넉넉히), 이미 다 받은 것을 아는 칭호는 뺌 (doneTitles)
      */
     private fun titleCheckFor(done: CompletionResponse, before: MapUiState): TitleCheck? {
-        val courseBefore = before.course.progress
+        val courseBefore = before.course.progressOf(PALACE_TOUR)
         val courseAfter = courseBefore?.afterVisit(done.placeId)
         val category = before.detail?.category ?: before.selected?.category
         val may = mayGainTitle(category, parseServerTime(done.completedAt), seoulNow(), courseBefore, courseAfter, doneTitles())

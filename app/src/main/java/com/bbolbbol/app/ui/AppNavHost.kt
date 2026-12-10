@@ -218,7 +218,7 @@ fun AppNavHost() {
                     onOpenPersonalInfo = { nav.navigate(Route.Setting) },
                     onOpenPointHistory = { nav.navigate(Route.PointHistory) },
                     onOpenActivityLog = { nav.navigate(Route.ActivityLog) },
-                    // 연작 퀘스트 카드: 도장 칸 → 그 궁의 의뢰서, [다음 목적지 길잡이] → 길잡이 (홈의 진행 중인 퀘스트 줄과 같은 길)
+                    // 연작 퀘스트 카드: 도장 칸 → 그 장소의 의뢰서, [다음 목적지 길잡이] → 길잡이 (홈의 진행 중인 퀘스트 줄과 같은 길)
                     onPlaceClick = { placeId -> openOnMap(placeId) },
                     onPlaceGuide = { placeId -> openOnMap(placeId, PlaceOpen.GUIDE) },
                 )

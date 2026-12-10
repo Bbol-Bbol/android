@@ -31,7 +31,7 @@ import com.bbolbbol.app.ui.course.CourseStrip
 // ======================================================================
 // 퀘스트 의뢰서(QuestScroll.kt)에 끼우는 연작 퀘스트 띠 (20단계). 규칙과 문구는 ui/course/CourseProgress.kt
 //
-//   CourseStripRow   한줄평 띠 바로 위 한 줄 (코스 장소의 의뢰서에만)
+//   CourseStripRow   한줄평 띠 바로 위 한 줄 (코스 장소의 의뢰서에만: 궁궐 순례의 다섯 궁, 내 관심사 코스 "카페 탐방" 등의 장소)
 //     ┌──────────────────────────────────────────┐
 //     │ (궁) 궁궐 순례 2/5 · 다음: 창경궁 ›          │  ← 옅은 보라(primaryContainer) 둥근 띠
 //     └──────────────────────────────────────────┘
@@ -69,7 +69,7 @@ internal fun CourseStripRow(strip: CourseStrip, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().height(height).then(if (strip.clickable) Modifier.semantics { role = Role.Button } else Modifier),
     ) {
         Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            // 작은 궁 표시: 진한 보라 원 안에 흰 글자 한 자 (새 그림 파일 없이)
+            // 작은 코스 표시: 진한 보라 원 안에 코스 이름의 첫 글자 ("궁", "카". 새 그림 파일 없이)
             Box(Modifier.size(COURSE_BADGE_SIZE).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
                 Text(strip.badge, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colors.onPrimary, maxLines = 1)
             }

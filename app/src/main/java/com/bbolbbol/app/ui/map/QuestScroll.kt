@@ -130,7 +130,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
 //   오늘 인증을 마친 곳은 분류 칩 줄 맨 앞에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
 //   사진까지 올려 다 끝나면 보상 칸 두 개가 "받은 점수" 한 칸이 됨 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 두고 키움)
-//   연작 퀘스트 코스의 장소(궁궐 순례의 다섯 궁)면 한줄평 띠 바로 위에 "궁궐 순례 2/5 · 다음: 창경궁 ›" 띠가 붙음 (QuestCourseStrip.kt, 규칙은 ui/course/)
+//   연작 퀘스트 코스의 장소(궁궐 순례의 다섯 궁, 내 관심사 코스의 장소)면 한줄평 띠 바로 위에 "궁궐 순례 2/5 · 다음: 창경궁 ›" 띠가 붙음 (QuestCourseStrip.kt, 규칙은 ui/course/)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
 //
@@ -520,7 +520,7 @@ private fun QuestPaperContent(
                             Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         // ---- 연작 퀘스트 띠 (옅은 보라 둥근 띠, QuestCourseStrip.kt) ----
-                        // 코스 장소(궁궐 순례의 다섯 궁)의 의뢰서에만. "궁궐 순례 2/5 · 다음: 창경궁 ›"을 누르면 다음 목적지의 길잡이로 감.
+                        // 코스 장소(궁궐 순례의 다섯 궁, 내 관심사 코스의 장소)의 의뢰서에만. "궁궐 순례 2/5 · 다음: 창경궁 ›"을 누르면 다음 목적지의 길잡이로 감.
                         // 진행률은 장소 상세와 따로 받아서 늦게 올 수 있음 → 받는 중에도 같은 높이의 띠를 먼저 그려 아래 버튼이 밀리지 않음.
                         // 칩 줄 바로 아래가 아니라 여기 둠: 그 자리는 CLEAR·임무 완료 도장에 가림
                         ui.course.strip(detail.placeId)?.let { CourseStripRow(it, onClick = onCourseNext) }
