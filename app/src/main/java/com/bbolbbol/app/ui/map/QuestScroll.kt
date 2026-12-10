@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -117,6 +118,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 
 // ======================================================================
 // 퀘스트 의뢰서 (지도에서 핀을 눌렀을 때 뜨는 장소 시트)
@@ -125,13 +127,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 //   위 손잡이 막대(ScrollRod) → 흰 종이(QuestPaper, 위아래 가장자리 반원 물결) → 아래 손잡이 막대
 //   다 펼쳐진 크기의 자리를 처음부터 잡아 두고, 위 막대는 그 자리 맨 위에 고정, 아래 막대가 내려가며 종이가 위에서 아래로 펼쳐짐
 //   순서: 핀을 누름 → 막대 두 개만 붙은 채 아래에서 올라옴 → 다 올라오면 종이가 위에서 아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
-//   종이 안(가운데 정렬): 분홍 발바닥 사이 "퀘스트 의뢰서" / 장소 이름(크게) / 분류 칩 / 주소 · 거리
+//   종이 안(가운데 정렬): 분홍 발바닥 사이 "퀘스트 의뢰서" / 장소 이름(크게) / 분류 칩 / [위치 아이콘] 주소 · 거리 (한 줄)
 //           / 목표 2줄(연보라 칸, 점선 동그라미, 줄 오른쪽 끝에 그 목표의 점수) / 큰 둥근 버튼 / 사진 / 공유·파티 퀘스트 / 카카오맵
+//   12-10 "글이 많다"는 의견으로 줄임: 같은 말을 두 번 하던 문장을 빼고, 문장은 칩으로("인증 12"), 버튼 아래 안내 글은 작은 글씨로 (HintText)
 //   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지, 맨 아래에 "행사 정보 보기"와 출처가 더 붙음 (QuestEvent.kt)
 //   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
 //   오늘 인증을 마친 곳은 분류 칩 줄 맨 앞에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
 //   사진까지 올려 다 끝나면 목표 줄의 점수 대신 그 아래에 분홍 "받은 점수" 한 칸이 생김 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 둠)
 //   재방문이면 분류 칩 줄에 옅은 "재방문" 칩이 붙음 (점수가 낮고 사진 보너스가 없는 까닭. 12-10까지 분홍 보상 칸 두 개에 있던 이름과 점수를 칩과 목표 줄로 옮김)
+//   누군가 인증한 적이 있는 곳이면 같은 옅은 칩으로 "인증 12" (모든 사용자의 인증 횟수)
 //   연작 퀘스트 코스의 장소(궁궐 순례의 다섯 궁, 내 관심사 코스의 장소)면 한줄평 띠 바로 위에 "궁궐 순례 2/5 · 다음: 창경궁 ›" 띠가 붙음 (QuestCourseStrip.kt, 규칙은 ui/course/)
 //
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
@@ -355,6 +359,27 @@ internal fun questAction(arrived: Boolean, accepted: Boolean): QuestAction = whe
 internal fun addressDistance(distance: Float?, arrived: Boolean, accepted: Boolean): String? =
     if (distance == null || arrived || accepted) null else distanceText(distance) // distanceText: MapScreen.kt
 
+/** 주소 맨 앞에 붙는 시·도 이름. 서울 장소만 다루는 앱이라 주소마다 붙어 있어서 줄만 길어짐 (shortAddress가 뗌) */
+private val ADDRESS_CITY = setOf("서울", "서울시", "서울특별시")
+
+/**
+ * 주소 줄에 보일 주소: 맨 앞의 시·도("서울", "서울시", "서울특별시")만 뗌. "서울 동작구 노량진로 150" → "동작구 노량진로 150".
+ * 좁은 화면에서 주소가 두 줄로 넘어가던 것을 한 줄로 줄이려는 것 (그래도 길면 화면에서 말줄임).
+ * 시·도로 시작하지 않거나("동작구 노량진로 150", "서울역 앞") 주소가 한 토막뿐이면("서울") 받은 그대로 돌려줌
+ */
+internal fun shortAddress(address: String): String {
+    val trimmed = address.trim()
+    val rest = trimmed.substringAfter(' ', missingDelimiterValue = "").trim()
+    return if (trimmed.substringBefore(' ') in ADDRESS_CITY && rest.isNotEmpty()) rest else address
+}
+
+/**
+ * 분류 칩 줄의 "인증 12" 칩 글: 모든 사용자가 이 장소를 인증한 횟수 (PlaceDetail.completedCount). 천 단위마다 쉼표("인증 1,204").
+ * 아직 아무도 인증하지 않았으면(0) null이고 칩을 붙이지 않음
+ */
+internal fun certifiedChip(completedCount: Long): String? =
+    if (completedCount > 0) "인증 ${"%,d".format(Locale.KOREA, completedCount)}" else null
+
 /**
  * 장소 시트 전체 = 두루마리 퀘스트 의뢰서. MapScreen에서 QuestScrollPanel 안에 넣어 부름.
  * 퀘스트 흐름: [퀘스트 수락] → 진행 중(목표 첫 줄에 남은 거리, 버튼이 [도착 완료]) → 인증하면 CLEAR 도장 → [사진 올리기](보너스)
@@ -536,6 +561,8 @@ private fun QuestPaperContent(
                     if (accepted) QuestChip("진행 중", MaterialTheme.colorScheme.primary)
                     // 재방문일 때만: 점수가 낮고 사진 보너스가 없는 까닭 (보상 칸에 있던 "첫 방문/재방문" 이름을 대신함. 첫 방문은 칩 없음)
                     if (revisitChip(detail, ui.checkIn)) QuietChip("재방문")
+                    // 모든 사용자가 이 장소를 인증한 횟수 "인증 12". 12-10까지는 목표 줄 아래의 문장 "지금까지 12번 인증된 곳이에요."였고 칩으로 줄임. 0번이면 칩 없음
+                    certifiedChip(detail.completedCount)?.let { QuietChip(it) }
                 }
                 when {
                     error != null -> Text(error, color = MaterialTheme.colorScheme.error)
@@ -547,17 +574,26 @@ private fun QuestPaperContent(
                         // 시각을 30초마다 다시 읽어서, 열어 둔 채 임무 보너스 마감(인증 + 1시간)이 지나면 "시간 지남"으로 바뀜
                         val now by rememberSeoulNow()
                         val missionBonus = missionReward(ui.mission, done, ui.photo, completedToday = detail.isCompleted, now = now, photoAlready = ui.photoAlready)
-                        // 주소 · 거리 한 줄. 거리는 수락 전에만 붙임: 수락하면 목표 첫 줄에 남은 거리가 붙어서 두 번 나오게 됨 (addressDistance)
+                        // [위치 아이콘] 주소 · 거리 한 줄. 주소는 맨 앞의 "서울"을 떼고(shortAddress), 길면 끝이 "…"이 됨 (거리는 잘리지 않음).
+                        // 거리는 수락 전에만 붙임: 수락하면 목표 첫 줄에 남은 거리가 붙어서 두 번 나오게 됨 (addressDistance)
                         // 전화번호 줄은 뺌 (12-10: 글이 많다는 의견. 맨 아래 [카카오맵]에서 볼 수 있음)
-                        val address = detail.roadAddress ?: detail.address
+                        val address = shortAddress(detail.roadAddress ?: detail.address)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Text(
-                                addressDistance(distance, arrived, accepted)?.let { "$address · $it" } ?: address,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                val gray = MaterialTheme.colorScheme.onSurfaceVariant
+                                if (address.isNotBlank()) {
+                                    Icon(Icons.Default.Place, contentDescription = null, Modifier.size(14.dp), tint = gray)
+                                    Spacer(Modifier.width(2.dp))
+                                }
+                                // weight(fill = false): 짧은 주소는 제 폭만 써서 줄이 가운데에 오고, 긴 주소는 거리에 폭을 내주고 남은 폭에서 말줄임
+                                Text(address, Modifier.weight(1f, fill = false), color = gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                addressDistance(distance, arrived, accepted)?.let {
+                                    Text(if (address.isBlank()) it else " · $it", color = gray, maxLines = 1, softWrap = false)
+                                }
+                            }
                             // 행사 기간 "기간 12/12 ~ 12/25" (QuestEvent.kt). 기간이 없는 장소는 아무것도 그리지 않음
                             QuestPeriodLine(detail.availableFrom, detail.availableUntil)
                         }
@@ -576,9 +612,6 @@ private fun QuestPaperContent(
                         questGoals(arrived, photoDone = ui.photoDone, accepted, distance, detail.radius, photoGoal = ui.mission.current?.goal, points = points)
                             .forEach { GoalRow(it) }
                         if (earned != null) EarnedBox(earned)
-                        if (detail.completedCount > 0) {
-                            Text("지금까지 ${detail.completedCount}번 인증된 곳이에요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                         // ---- 연작 퀘스트 띠 (옅은 보라 둥근 띠, QuestCourseStrip.kt) ----
                         // 코스 장소(궁궐 순례의 다섯 궁, 내 관심사 코스의 장소)의 의뢰서에만. "궁궐 순례 2/5 · 다음: 창경궁 ›"을 누르면 다음 목적지의 길잡이로 감.
                         // 진행률은 장소 상세와 따로 받아서 늦게 올 수 있음 → 받는 중에도 같은 높이의 띠를 먼저 그려 아래 버튼이 밀리지 않음.
@@ -617,11 +650,11 @@ private fun QuestPaperContent(
                                     }
                                     GiveUpButton(onGiveUp, Modifier.weight(1f))
                                 }
-                                // 완료에 실패했으면 그 이유를, 아니면 버튼을 누를 수 없는 이유를 보여줌. 누를 수 있으면 아무 글도 없음
+                                // 완료에 실패했으면 그 이유를(빨간 글, 본문 크기), 아니면 버튼을 누를 수 없는 이유를(작은 안내 글) 보여줌. 누를 수 있으면 아무 글도 없음
                                 if (ui.checkInError != null) {
                                     Text(ui.checkInError, color = MaterialTheme.colorScheme.error)
                                 } else if (blocker != null) {
-                                    Text(blocker, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    HintText(blocker)
                                 }
                             }
                             // 인증은 끝났는데 진행 중인 퀘스트로 남아 있음: 포기할 길은 남겨 둠 (지금 흐름에서는 생기지 않는 상태, questAction 참고)
@@ -653,10 +686,10 @@ private fun QuestPaperContent(
                             }
                             // 버튼을 치운 뒤에도(마감이 지남, 이미 올림) 왜 못 올렸는지는 보여줌
                             if (ui.photoError != null) {
-                                // 이미 올라가 있었던 것(photoAlready)은 실패가 아니라서 빨간색 대신 안내 글 색으로 보임
-                                Text(ui.photoError, color = if (ui.photoAlready) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                                // 이미 올라가 있었던 것(photoAlready)은 실패가 아니라서 빨간 글 대신 작은 안내 글로 보임
+                                if (ui.photoAlready) HintText(ui.photoError) else Text(ui.photoError, color = MaterialTheme.colorScheme.error)
                             } else if (ui.photoFor != null) {
-                                Text(photoHint(done, missionBonus.openPoint()), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                HintText(photoHint(done, missionBonus.openPoint()))
                                 // 올린 사진이 임무 인식을 다듬는 데 쓰일 수 있다는 안내. 판정하는 임무는 판정 결과 창 아래에 있고,
                                 // 판정 없는 임무는 결과 창 없이 바로 올라가서 여기에 작게 둠
                                 // (12-10 글 줄이기에서도 지우지 않음: [사진 올리기]가 카메라 앱을 바로 열어서, 찍기 전에 뜨는 창이 없어 옮길 자리가 없음)
@@ -818,7 +851,7 @@ private fun QuestChip(text: String, color: Color) = Surface(color = color, shape
 
 /**
  * 눈에 덜 띄는 칩: 흰 바탕에 연한 테두리, 옅은 글자 (한줄평의 키워드 칩 ReviewTagChip과 같은 색). 크기는 분류 칩(QuestChip)과 같음.
- * 장소의 종류가 아니라 곁들이는 사실("재방문")에 씀
+ * 장소의 종류가 아니라 곁들이는 사실("재방문", "인증 12")에 씀
  */
 @Composable
 private fun QuietChip(text: String) = Surface(
@@ -829,6 +862,15 @@ private fun QuietChip(text: String) = Surface(
 ) {
     Text(text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
 }
+
+/**
+ * 버튼 아래의 안내 글 (버튼을 누를 수 없는 이유, 사진을 올릴 수 있는 기한). 본문(bodyMedium 14sp)보다 한 단계 작은 bodySmall(12sp), 옅은 색.
+ * 12-10 "글이 많다"는 의견으로 낮춤: 읽으면 도움이 되지만 버튼과 목표 줄보다 먼저 눈에 들어올 글은 아님.
+ * 실패 이유(빨간 글)는 놓치면 안 돼서 이것을 쓰지 않고 본문 크기 그대로 둠
+ */
+@Composable
+private fun HintText(text: String) =
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
 
 /**
  * [퀘스트 포기]: 빨간 테두리만 있는 버튼. [도착 완료] 옆의 좁은 칸(폭 1칸)에 들어가므로 좌우 여백을 줄여 글자가 안 잘리게 함

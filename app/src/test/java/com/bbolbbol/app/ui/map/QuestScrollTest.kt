@@ -62,6 +62,35 @@ class QuestScrollTest {
     }
 
     @Test
+    fun theAddressLineDropsOnlyTheLeadingCityName() {
+        // 서버가 주는 모양 그대로: 맨 앞의 시·도만 뗌
+        assertEquals("동작구 노량진로 150", shortAddress("서울 동작구 노량진로 150"))
+        assertEquals("종로구 사직로 161", shortAddress("서울특별시 종로구 사직로 161"))
+        assertEquals("중구 세종대로 110", shortAddress("서울시 중구 세종대로 110"))
+        assertEquals("종로구 사직로 161", shortAddress(first.roadAddress ?: first.address))
+        // 앞뒤와 사이의 빈칸이 여럿이어도 같음
+        assertEquals("종로구 사직로 161", shortAddress("  서울   종로구 사직로 161 "))
+        // 시·도로 시작하지 않으면 그대로 ("서울역"처럼 서울로 시작하는 다른 낱말, 주소 가운데의 "서울"도 건드리지 않음)
+        assertEquals("동작구 노량진로 150", shortAddress("동작구 노량진로 150"))
+        assertEquals("서울역 앞 광장", shortAddress("서울역 앞 광장"))
+        assertEquals("경기 과천시 서울대공원로 102", shortAddress("경기 과천시 서울대공원로 102"))
+        // 주소가 한 토막뿐이면 그대로 (떼면 빈 줄이 됨)
+        assertEquals("서울", shortAddress("서울"))
+        assertEquals("서울특별시 ", shortAddress("서울특별시 "))
+        assertEquals("", shortAddress(""))
+    }
+
+    @Test
+    fun theCertifiedChipCountsEveryonesCheckIns() {
+        assertEquals("인증 2", certifiedChip(first.completedCount))
+        assertEquals("인증 1", certifiedChip(1))
+        assertEquals("인증 1,204", certifiedChip(1204)) // 천 단위 쉼표
+        // 아직 아무도 인증하지 않은 곳에는 칩을 붙이지 않음
+        assertNull(certifiedChip(0))
+        assertNull(certifiedChip(-1))
+    }
+
+    @Test
     fun goalPointsUseExpectedThenActualPoints() {
         // 인증 전 첫 방문: 예상 점수 + 명세의 사진 보너스 50점
         assertEquals(GoalPoints("+300점", "+50점"), goalPoints(first, null))
