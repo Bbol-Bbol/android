@@ -596,7 +596,7 @@ private fun QuestPaperContent(
     // 도착 인증을 끝낸 의뢰서인지 (이 시트에서 방금 인증했거나, 오늘 인증해 둔 장소). CLEAR 도장이 찍히고 장소 이름이 도장 자리를 비움
     val stamped = ui.checkIn != null || detail?.isCompleted == true
     // 종이 안 글은 모두 가운데 정렬. 기본 글씨 = bodyMedium(14sp)에 가운데 정렬을 더해서,
-    // style을 따로 주지 않은 안내 글(수락 안내, 거리 안내, 오류 등)이 여러 줄이 되어도 가운데로 모이게 함
+    // style을 따로 주지 않은 글(오류, 행사 기간, 사진을 올린 뒤의 결과 등)이 여러 줄이 되어도 가운데로 모이게 함
     ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center)) {
         // Box: 내용 위에 도장을 종이 위쪽 양 모서리에 겹쳐 찍기 위해 감쌈 (CLEAR = 오른쪽, 임무 완료 = 왼쪽)
         Box(Modifier.fillMaxWidth()) {
