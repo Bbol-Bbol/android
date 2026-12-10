@@ -875,11 +875,14 @@ private fun PaperButtonRow(content: @Composable () -> Unit) {
     Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
         val gap = PAPER_BUTTON_GAP.roundToPx()
         val height = PAPER_BUTTON_HEIGHT.roundToPx()
-        val free = constraints.maxWidth - gap * (measurables.size - 1).coerceAtLeast(0)
+        val gaps = gap * (measurables.size - 1).coerceAtLeast(0)
         // 버튼이 글자를 한 줄에 다 보이려면 필요한 폭 (아이콘 + 글자 + 좌우 여백)
-        val widths = paperButtonWidths(measurables.map { it.maxIntrinsicWidth(height) }, free)
+        val wanted = measurables.map { it.maxIntrinsicWidth(height) }
+        // 줄의 폭 = 종이 안쪽 폭. 폭이 정해지지 않은 채로 재면(끝없는 폭) 버튼들이 필요한 만큼만 씀
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else wanted.sum() + gaps
+        val widths = paperButtonWidths(wanted, width - gaps)
         val placeables = measurables.mapIndexed { i, measurable -> measurable.measure(Constraints.fixed(widths[i], height)) }
-        layout(constraints.maxWidth, height) {
+        layout(width, height) {
             var x = 0
             placeables.forEach {
                 it.placeRelative(x, 0)
