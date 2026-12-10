@@ -1129,7 +1129,8 @@ private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
  *   - 뒤의 옅은 덮개를 누르거나 뒤로 가기를 누르면 닫힘
  *   - 닫힐 때는 위 막대가 종이를 아래로 감아 내린 뒤(content의 closing = true) 그 자리에서 흐려지며 사라짐
  *   - 내용이 화면보다 길면 안에서 위아래로 스크롤됨
- *   ready     = 장소 상세(GET /places/{placeId})를 받았는지(실패도 포함). 받은 뒤에 올라와야 다 펼쳐진 크기를 알고 위에서 아래로 한 번에 펼칠 수 있음.
+ *   ready     = 의뢰서의 높이를 정하는 응답을 다 받았는지 (MapScreen.kt의 scrollReady): 장소 상세(GET /places/{placeId}, 실패도 포함)와,
+ *               오늘 인증해 둔 곳이면 그 인증의 기록(활동 일지, 포인트 내역)까지. 받은 뒤에 올라와야 다 펼쳐진 크기를 알고 위에서 아래로 한 번에 펼칠 수 있음.
  *               PANEL_WAIT_MS(1.5초)가 지나도 안 오면 기다리지 않고 로딩 표시가 있는 채로 먼저 올림
  *   onDismiss = 다 내려가서 사라진 뒤에 부름 (MapViewModel.closePlace)
  */
@@ -1202,7 +1203,7 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
 
     // 상세가 오면(또는 1.5초가 지나면) 높이를 잰 뒤에 아래에서 올라옴. 이때는 종이가 말려 있어서 위아래 대만 올라옴
     LaunchedEffect(Unit) {
-        withTimeoutOrNull(PANEL_WAIT_MS) { snapshotFlow { readyNow }.first { it } } // 상세를 기다림 (최대 1.5초)
+        withTimeoutOrNull(PANEL_WAIT_MS) { snapshotFlow { readyNow }.first { it } } // 상세(와 오늘 인증 기록)를 기다림 (최대 1.5초)
         snapshotFlow { panelHeight }.first { it > 0 } // 높이를 잴 때까지
         // 상세가 막 도착했으면 그 내용으로 다시 그리고 잰 높이를 써야 하므로 두 프레임 기다림
         withFrameNanos { }

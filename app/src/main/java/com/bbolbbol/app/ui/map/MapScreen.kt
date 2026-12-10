@@ -272,6 +272,10 @@ data class MapUiState(
     val photoAlready: Boolean = false,
     // 다시 연 장소의 오늘 인증이 받은 점수(활동 일지 earnedPoint, 받은 보너스 포함). 다 끝난 의뢰서의 받은 점수 칸에 씀 (QuestScroll.kt earnedSummary)
     val todayEarned: Int? = null,
+    // 오늘 인증해 둔 장소를 열었을 때, 그 인증의 기록(활동 일지의 사진·점수 → 포인트 내역의 받은 보너스)을 다 찾아봤는지 (MapViewModel.findPhotoTarget).
+    // 찾음·못 찾음·요청 실패 모두 "끝남"(true). 두루마리는 이것까지 기다렸다가 올라옴 (scrollReady): 그 결과로 받은 점수 칸이나 [사진 올리기]가 생겨서,
+    // 종이를 펼친 뒤에 오면 종이가 늦게 늘어남. 시트를 닫거나 다른 장소를 열면 false로 (withoutSheet)
+    val todayLookupDone: Boolean = false,
     val categories: List<Category> = emptyList(), // 지도 위 카테고리 버튼. 못 받았으면 버튼 없이 전체를 보여줌
     val category: String? = null, // 마커를 보여줄 카테고리 코드. null = 전체
     val showRecommended: Boolean = false, // 추천 장소 목록 시트를 띄움
@@ -301,7 +305,8 @@ data class MapUiState(
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
         checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
-        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, photoAlready = false, todayEarned = null, focus = null,
+        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, photoAlready = false, todayEarned = null, todayLookupDone = false,
+        focus = null,
         review = review.cleared(), // 띠와 쓰기 시트를 비움. 받아 둔 키워드 목록만 남김
         mission = MissionUi(), // 임무, 마감, 판정 결과 창을 비움. 하던 판정은 MapViewModel.dropMissionPhoto가 그만둠
         course = CourseUi(), // 연작 퀘스트 띠를 비움. 받던 진행률은 detailJob과 같이 취소됨
@@ -314,6 +319,27 @@ data class MapUiState(
 
     /** 이 인증에 사진이 올라가 있는지: 이 시트에서 방금 올렸거나, 올리려 했더니 이미 올라가 있었음. 의뢰서의 둘째 목표 줄을 체크함 */
     val photoDone: Boolean get() = photo != null || photoAlready
+}
+
+/**
+ * 두루마리(QuestScroll.kt의 QuestScrollPanel)를 올려도 되는지 = 의뢰서의 다 펼쳐진 높이가 정해졌는지.
+ * 종이는 다 펼쳐진 높이를 재서 펼치므로, 높이를 바꾸는 응답을 다 받은 뒤에 올려야 펼친 뒤에 종이가 늘어나지 않음.
+ *   상세를 못 받음 (detailError)        바로 올림 (오류 글만 보임)
+ *   상세를 아직 못 받음                 기다림
+ *   오늘 인증해 둔 곳을 다시 엶           그 인증의 기록 찾기(findPhotoTarget: 활동 일지 → 포인트 내역)가 끝날 때까지 기다림 (todayLookupDone).
+ *                                     찾은 결과로 받은 점수 칸이나 [사진 올리기]와 안내 글이 생김
+ *   그 밖                              상세만 받으면 올림: 인증 안 한 곳은 찾을 기록이 없고,
+ *                                     이 시트에서 방금 인증한 곳(checkIn)은 이미 떠 있는 시트라 다시 기다리게 하지 않음
+ * 기다리는 요청이 끝나지 않아도 QuestScrollPanel이 1.5초(PANEL_WAIT_MS) 뒤에는 그냥 올림
+ */
+internal fun MapUiState.scrollReady(): Boolean {
+    val detail = detail
+    return when {
+        detailError != null -> true
+        detail == null -> false
+        detail.isCompleted && checkIn == null -> todayLookupDone
+        else -> true
+    }
 }
 
 /** 방금 한 도착 인증으로 새 칭호를 받았는지 견줄 값 (MapViewModel.titleCheckFor → loadNewTitles): 인증 id와 인증 전·후의 궁궐 순례 진행률 */
@@ -505,6 +531,8 @@ class MapViewModel : ViewModel() {
      * 오늘 이미 인증한 장소면, 그 인증에 아직 사진이 없는지 활동 일지에서 찾아서 [사진 올리기]를 보여줌.
      * 찾지 못하거나 요청이 실패하면 버튼만 안 보임.
      * 그 인증의 임무 보너스 마감(인증 시각 + 1시간)도 같이 둠. 사진을 올릴 인증이 없으면 마감도 없음(null)
+     * 끝나면(찾음, 못 찾음, 요청 실패 모두. 사진이 올라가 있으면 포인트 내역까지 받은 뒤) todayLookupDone을 켬 → 두루마리가 그때 올라옴 (scrollReady).
+     * 시트를 닫거나 다른 장소를 열어 detailJob이 취소되면 켜지 않고 끝남 (그때는 withoutSheet가 값을 비워 둠)
      */
     private suspend fun findPhotoTarget(detail: PlaceDetail) {
         if (!detail.isCompleted) return
@@ -533,6 +561,8 @@ class MapViewModel : ViewModel() {
                 if (earlier.passed) MissionDoneStore.add(today, detail.placeId)
             }
         }
+        // 찾기가 끝남: 의뢰서의 높이를 바꿀 응답을 다 받았으니 두루마리를 올려도 됨. 그 사이 다른 장소의 시트가 됐으면 건드리지 않음
+        _ui.update { if (it.detail?.placeId == detail.placeId) it.copy(todayLookupDone = true) else it }
     }
 
     /**
@@ -1268,10 +1298,11 @@ fun MapScreen(
         // 내 위치에서 장소까지 거리(m). 모르면 null. [도착 완료] 막는 이유와 의뢰서 목표 첫 줄(남은 거리)에 같이 씀
         val distance = myLocation?.distanceTo(LatLng.from(place.lat, place.lng))
         // 두루마리는 새 창(ModalBottomSheet) 대신 지도 화면 안에 띄움 → 아래 탭바를 가리지 않고 탭바도 누를 수 있음 (QuestScroll.kt의 QuestScrollPanel)
-        // 상세를 받은 뒤(최대 1.5초) 아래에서 올라오고, 다 올라오면(slidUp) 종이가 위에서 아래로 펼쳐짐. 아래로 쓸기·덮개 누르기·뒤로 가기로 닫힘
+        // 상세를 받은 뒤(오늘 인증해 둔 곳은 그 인증의 기록까지: scrollReady. 최대 1.5초) 아래에서 올라오고, 다 올라오면(slidUp) 종이가 위에서 아래로 펼쳐짐.
+        // 아래로 쓸기·덮개 누르기·뒤로 가기로 닫힘
         // 다른 장소를 열면(placeId가 바뀌면) 처음부터 다시 올라오고 펼쳐지게 key로 묶음
         key(place.placeId) {
-            QuestScrollPanel(ready = ui.detail != null || ui.detailError != null, onDismiss = vm::closePlace) { slidUp, closing, dragY ->
+            QuestScrollPanel(ready = ui.scrollReady(), onDismiss = vm::closePlace) { slidUp, closing, dragY ->
                 QuestScrollSheet( // 두루마리 퀘스트 의뢰서 (QuestScroll.kt)
                     sheetExpanded = slidUp,
                     closing = closing, // 닫힐 때 위 말린 끝이 종이를 아래로 감아 내림
