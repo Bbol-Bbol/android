@@ -129,6 +129,10 @@ private object TokenAuthenticator : Authenticator {
             Network.api.reissue(ReissueRequest(refreshToken)).execute()
         } catch (e: IOException) {
             return@runBlocking null // 네트워크 문제면 토큰은 그대로 둠
+        } catch (e: SerializationException) {
+            // 재발급 응답(2xx)의 본문을 못 읽음: 토큰은 그대로 둠. execute()는 apiCall을 거치지 않아서 여기서 잡지 않으면
+            // 이 예외가 OkHttp 스레드까지 올라가 앱이 죽음
+            return@runBlocking null
         }
         if (!res.isSuccessful) {
             if (res.code() == 401) TokenStore.clear() // AUTH4012: 토큰 지우면 로그인 화면으로 이동
