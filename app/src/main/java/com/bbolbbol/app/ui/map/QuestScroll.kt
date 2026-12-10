@@ -134,7 +134,9 @@ import java.util.Locale
 //   다 펼쳐진 크기의 자리를 화면 세로 가운데에 처음부터 잡아 두고, 종이는 그 가운데에서 위아래로 같은 길이만 보임 (paperSpan).
 //   위 막대는 보이는 범위의 위 끝을, 아래 막대는 아래 끝을 따라감
 //   순서: 핀을 누름 → 맞붙은 막대 두 개가 가운데에서 살짝 커지며 나타남(0.18초) → 종이가 가운데에서 위아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
-//   닫을 때는 거꾸로: 두 막대가 가운데로 모이며 종이를 감고(0.35초) 그 자리에서 흐려지며 사라짐.
+//   막대가 나타나기 시작할 때 지도도 한 번 움직여서, 가운데에 뜬 의뢰서에 가려질 그 장소의 핀이 의뢰서 위쪽 틈(카테고리 버튼 줄과 윗막대 사이)으로 올라옴.
+//   틈에 핀이 온전히 들어갈 때만 (ScrollPinLift.kt. 틈의 아래 끝은 QuestScrollPanel이 onAppear로 알려 주는 윗막대의 위 끝, scrollRodTop)
+//   닫을 때는 거꾸로: 두 막대가 가운데로 모이며 종이를 감고(0.35초) 그 자리에서 흐려지며 사라짐. 지도는 옮겨진 자리에 그대로 둠
 //   아래로 끌면 위 막대가 손가락을 따라 내려오고 아래 막대가 같은 만큼 올라와 감김
 //   (12-10 사용자 의견으로 바꿈. 그 전에는 화면 아래 끝에서 올라와 위에서 아래로 펼쳐지고, 닫을 때는 위 막대가 아래 막대까지 감아 내렸음)
 //   종이 안(가운데 정렬): 분홍 발바닥 사이 "퀘스트 의뢰서" / 장소 이름(크게) / 분류 칩 / [위치 아이콘] 주소 · 거리 (한 줄)
@@ -177,6 +179,12 @@ private const val PANEL_APPEAR_MS = 180
 
 /** 두 막대가 나타나기 시작할 때의 크기 배율. 1에 가깝게 둬서 살짝 커지는 정도로만 보임 */
 private const val PANEL_APPEAR_SCALE = 0.92f
+
+/**
+ * 두루마리 칸의 위아래 끝에서 막대까지 띄우는 여백(dp). QuestScrollSheet가 위아래에 똑같이 줌 (내용이 화면보다 길 때 막대가 화면 끝에 딱 붙지 않게).
+ * 다 펼쳐진 윗막대의 위 끝 = 칸의 위 끝 + 이 여백 (scrollRodTop)
+ */
+private const val SCROLL_EDGE_DP = 16
 
 /** 조금만 끌다가 손을 뗐을 때 종이가 다시 펼쳐지는 시간(ms) */
 private const val DRAG_BACK_MS = 260
@@ -507,7 +515,7 @@ internal fun paperButtonWidths(wanted: List<Int>, total: Int): List<Int> {
 }
 
 // ---------------- 두루마리의 움직임 (펼치기, 감기, 끌기) ----------------
-// 화면과 떼어 놓은 계산. QuestScrollSheet(막대 자리, 종이 자르기)와 QuestScrollPanel(끌기)이 쓰고 QuestScrollMotionTest가 확인함
+// 화면과 떼어 놓은 계산. QuestScrollSheet(막대 자리, 종이 자르기)와 QuestScrollPanel(끌기, 윗막대의 자리)이 쓰고 QuestScrollMotionTest가 확인함
 
 /**
  * 지금 보이는 종이 범위 (종이 위 끝에서 잰 px). 늘 종이 가운데에서 위아래로 같은 길이.
@@ -559,6 +567,14 @@ internal fun scrollDragLimit(panelHeight: Int): Float = panelHeight / 2f
  */
 internal fun closesOnRelease(dragY: Float, velocityY: Float, dismissDistance: Float, dragLimit: Float): Boolean =
     dragY > dismissDistance || velocityY > PANEL_DISMISS_VELOCITY || (dragLimit > 0f && dragY >= dragLimit)
+
+/**
+ * 다 펼쳐진 두루마리의 윗막대 위 끝이 지도 화면의 위 끝에서 얼마나 내려와 있는지(px).
+ * 칸(panelHeight)은 지도 화면(rootHeight)의 세로 가운데에 있고, 윗막대는 칸의 위 끝에서 edge만큼 내려온 자리 (SCROLL_EDGE_DP).
+ * 내용이 화면보다 길면 칸이 화면 높이와 같아서 edge만 남음.
+ * 의뢰서가 뜰 때 그 장소의 핀을 올려 둘 틈(지도 위쪽 줄 ~ 윗막대)의 아래 끝으로 씀 (ScrollPinLift.kt의 pinLift)
+ */
+internal fun scrollRodTop(rootHeight: Int, panelHeight: Int, edge: Float): Float = (rootHeight - panelHeight) / 2f + edge
 
 /**
  * 장소 시트 전체 = 두루마리 퀘스트 의뢰서. MapScreen에서 QuestScrollPanel 안에 넣어 부름.
@@ -643,12 +659,12 @@ internal fun QuestScrollSheet(
         closeRoll.animateTo(1f, tween(ROLL_CLOSE_MS, easing = FastOutSlowInEasing))
     }
 
-    // 위아래를 16dp씩 띄움: 내용이 화면보다 길 때 두루마리 끝이 화면 끝에 딱 붙지 않게. 위아래가 같아야 종이의 가운데가 칸의 가운데와 맞음
-    // (QuestScrollPanel이 칸을 화면 세로 가운데에 두고, 나타날 때 칸의 가운데를 중심으로 살짝 키움).
+    // 위아래를 16dp씩 띄움 (SCROLL_EDGE_DP): 내용이 화면보다 길 때 두루마리 끝이 화면 끝에 딱 붙지 않게. 위아래가 같아야 종이의 가운데가 칸의 가운데와 맞음
+    // (QuestScrollPanel이 칸을 화면 세로 가운데에 두고, 나타날 때 칸의 가운데를 중심으로 살짝 키움. 윗막대의 위 끝 자리도 이 여백으로 계산함: scrollRodTop).
     // 양옆 여백은 8dp: 막대가 종이보다 넓게 보이도록 막대 자리를 넓힘
     // 펼치는 방식: 다 펼쳐진 크기의 자리를 처음부터 잡아 둠 → 종이는 가운데에서 위아래로 같은 길이만 보이고(paperSpan),
     // 위 막대는 보이는 범위의 위 끝에, 아래 막대는 아래 끝에 붙어서 따라감 = 가운데에서 위아래로 펼쳐짐. 감을 때는 거꾸로 가운데로 모임
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = SCROLL_EDGE_DP.dp)) {
         // 위 손잡이 막대. 자리는 다 펼쳐진 종이의 위 끝이고, 보이는 범위의 위 끝까지 내려서 그림 (다 펼쳐지면 제자리)
         // 내려온 위 막대가 종이에 가려지지 않는 까닭: 종이는 보이는 범위 밖(막대가 지나온 위쪽)을 잘라 내고 그 아래만 그림 (UnrolledShape)
         ScrollRod(modifier = Modifier.graphicsLayer { translationY = span(paperHeight.toFloat()).top })
@@ -1242,14 +1258,25 @@ private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
  *   ready     = 의뢰서의 높이를 정하는 응답을 다 받았는지 (MapScreen.kt의 scrollReady): 장소 상세(GET /places/{placeId}, 실패도 포함)와,
  *               오늘 인증해 둔 곳이면 그 인증의 기록(활동 일지, 포인트 내역)까지. 받은 뒤에 띄워야 다 펼쳐진 크기를 알고 한 번에 펼칠 수 있음.
  *               PANEL_WAIT_MS(1.5초)가 지나도 안 오면 기다리지 않고 로딩 표시가 있는 채로 먼저 띄움
+ *   onAppear  = 나타나기 시작할 때 한 번 부름. rodTop = 다 펼쳐진 윗막대의 위 끝이 지도 화면의 위 끝에서 내려온 거리(px, scrollRodTop).
+ *               MapScreen이 이때 지도를 옮겨 그 장소의 핀을 의뢰서 위쪽 틈에 보이게 함 (ScrollPinLift.kt).
+ *               한 번 열 때 한 번만 부름: 열린 채 높이가 바뀌어도(인증 직후, 사진을 올린 뒤) 다시 부르지 않음.
+ *               ready를 못 기다리고 먼저 띄운 경우(1.5초)에는 부르지 않음: 높이가 아직 정해지지 않아서 윗막대의 자리가 곧 바뀜
  *   onDismiss = 다 감기고 사라진 뒤에 부름 (MapViewModel.closePlace)
  */
 @Composable
-internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @Composable (appeared: Boolean, closing: Boolean, dragY: () -> Float) -> Unit) {
+internal fun QuestScrollPanel(
+    ready: Boolean,
+    onAppear: (rodTop: Float) -> Unit,
+    onDismiss: () -> Unit,
+    content: @Composable (appeared: Boolean, closing: Boolean, dragY: () -> Float) -> Unit,
+) {
     val readyNow by rememberUpdatedState(ready) // 아래 LaunchedEffect 안에서 늘 최신 값을 읽게 함
+    val onAppearNow by rememberUpdatedState(onAppear)
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val dismissDistance = with(density) { PANEL_DISMISS_DP.dp.toPx() } // 이만큼 넘게 내리면 닫힘
+    val edge = with(density) { SCROLL_EDGE_DP.dp.toPx() } // 칸의 위 끝에서 윗막대까지의 여백(px)
     var rootHeight by remember { mutableIntStateOf(0) } // 지도 화면(탭바 위)의 높이(px). 나타나기 전의 칸을 화면 밖으로 치워 두는 데 씀
     var panelHeight by remember { mutableIntStateOf(0) } // 칸의 높이(px) = 다 펼쳐진 두루마리의 높이. 내용이 화면보다 길면 화면 높이
     var started by remember { mutableStateOf(false) } // 나타나기 시작했는지. 그 전에는 칸을 화면 아래에 치워 둠
@@ -1314,12 +1341,15 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
 
     // 상세가 오면(또는 1.5초가 지나면) 높이를 잰 뒤에 가운데 자리에서 나타남. 이때는 종이가 말려 있어서 맞붙은 두 막대만 보임
     LaunchedEffect(Unit) {
-        withTimeoutOrNull(PANEL_WAIT_MS) { snapshotFlow { readyNow }.first { it } } // 상세(와 오늘 인증 기록)를 기다림 (최대 1.5초)
+        // 상세(와 오늘 인증 기록)를 기다림 (최대 1.5초). settled = 그 안에 다 받았는지 = 지금 재는 높이가 다 펼쳐진 높이인지
+        val settled = withTimeoutOrNull(PANEL_WAIT_MS) { snapshotFlow { readyNow }.first { it } } != null
         snapshotFlow { panelHeight }.first { it > 0 } // 높이를 잴 때까지
         // 상세가 막 도착했으면 그 내용으로 다시 그리고 잰 높이를 써야 하므로 두 프레임 기다림
         withFrameNanos { }
         withFrameNanos { }
         if (dismissing) return@LaunchedEffect // 기다리는 사이에 닫기 시작했으면 나타나지 않고 그대로 사라짐
+        // 높이가 정해졌으면 윗막대가 올 자리를 알려 줌 → 지도가 이때 움직여 핀을 그 위쪽 틈으로 올림 (나타나고 펼쳐지는 동안 같이 움직임)
+        if (settled) onAppearNow(scrollRodTop(rootHeight, panelHeight, edge))
         started = true
         animate(0f, 1f, animationSpec = tween(PANEL_APPEAR_MS, easing = FastOutSlowInEasing)) { v, _ -> appear = v }
         if (!dismissing) appeared = true // 나타나는 사이에 닫기 시작했으면 펼치지 않음
@@ -1327,7 +1357,8 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
     BackHandler(onBack = ::dismiss) // 뒤로 가기 = 닫기
 
     Box(Modifier.fillMaxSize().onSizeChanged { rootHeight = it.height }) {
-        // 뒤의 옅은 덮개(8%). 지도는 그대로 보이고, 누르면 닫힘. 덮개가 지도 터치를 막아서 시트가 떠 있는 동안 지도는 안 움직임
+        // 뒤의 옅은 덮개(8%). 지도는 그대로 보이고, 누르면 닫힘. 덮개가 지도 터치를 막아서 시트가 떠 있는 동안 손으로는 지도를 못 움직임
+        // (나타날 때 핀을 올려 보이려고 지도가 한 번 움직이는 것은 MapScreen이 함: onAppear)
         Box(
             Modifier
                 .matchParentSize()

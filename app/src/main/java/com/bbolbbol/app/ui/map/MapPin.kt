@@ -97,6 +97,13 @@ internal fun pinSize(density: Float, alert: Boolean): PinSize {
 
 /**
  * 진행 중인 핀 그림의 높이(dp): 1.3배 핀 + 그 위의 "!" 말풍선 (약 74dp).
- * 길잡이가 지도를 맞출 때 핀 위쪽이 카테고리 버튼 줄에 가리지 않게 두는 여백의 기준 (ui/guide/QuestGuide.kt의 GUIDE_MARGIN_TOP_DP)
+ * 길잡이가 지도를 맞출 때 핀 위쪽이 카테고리 버튼 줄에 가리지 않게 두는 여백의 기준 (ui/guide/QuestGuide.kt의 GUIDE_MARGIN_TOP_DP)이고,
+ * 의뢰서가 뜰 때 핀을 의뢰서 위쪽 틈으로 올릴 자리를 잡는 데도 씀 (ScrollPinLift.kt의 liftPin)
  */
 internal val IN_PROGRESS_PIN_HEIGHT_DP: Float = pinSize(IN_PROGRESS_SCALE, alert = true).height
+
+/**
+ * 보통 핀 그림의 높이(dp): 말풍선 없는 1배 핀 (38dp). 진행 전, 오늘 완료(회색), 추천 핀이 모두 이 크기 (점은 그림 안에 그림).
+ * 의뢰서가 뜰 때 핀을 의뢰서 위쪽 틈으로 올릴 자리를 잡는 데 씀 (ScrollPinLift.kt의 liftPin)
+ */
+internal val PLAIN_PIN_HEIGHT_DP: Float = pinSize(1f, alert = false).height

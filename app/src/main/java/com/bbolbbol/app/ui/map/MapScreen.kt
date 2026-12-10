@@ -69,11 +69,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -194,6 +196,7 @@ import com.kakao.vectormap.KakaoMapReadyCallback
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.MapLifeCycleCallback
 import com.kakao.vectormap.MapView
+import com.kakao.vectormap.camera.CameraAnimation
 import com.kakao.vectormap.camera.CameraPosition
 import com.kakao.vectormap.camera.CameraUpdateFactory
 import com.kakao.vectormap.label.CompetitionType
@@ -218,6 +221,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.LocalDate
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color as ComposeColor
 
 // 내 위치를 모를 때(위치 권한이 없거나 아직 못 받음) 지도를 처음 열면 보여줄 위치(경복궁)와 첫 장소 검색 기준.
@@ -239,6 +243,32 @@ private const val RESEARCH_MOVE_M = 200.0
 
 /** 지도 가운데(center)가 마지막으로 검색한 자리(searched)에서 충분히 멀어져서 [이 지역 재검색]을 보여줄지 */
 internal fun needsResearch(searched: GeoPoint, center: GeoPoint): Boolean = distanceMeters(searched, center) > RESEARCH_MOVE_M
+
+/**
+ * 방금 끝난 지도 이동(끝난 자리 center)을 "사용자가 검색한 자리를 벗어남"으로 볼지 (MapViewModel.cameraMoved).
+ * 의뢰서가 떠 있는 동안(sheetOpen)에 끝난 이동은 자리로 따지지 않음: 그동안은 의뢰서의 덮개가 지도 터치를 막아서 손으로는 지도를 옮길 수 없고(QuestScrollPanel),
+ * 끝나는 이동은 앱이 옮긴 것뿐임 (목록에서 연 장소를 한가운데로, 그 핀을 의뢰서 위쪽 틈으로: ScrollPinLift.kt).
+ * 따지면 안 되는 까닭: 앱이 연달아 두 번 옮길 때(한가운데로 옮긴 직후 핀을 올림) 첫 이동의 "끝남" 알림이 둘째 이동을 시작한 뒤에 늦게 올 수 있는데,
+ * 그때는 "검색한 자리"가 이미 둘째 이동에 맞춰 옮겨져 있어서(cameraLifted) 벗어난 것으로 잘못 보게 됨.
+ * 의뢰서를 닫은 뒤의 이동은 옮겨 둔 "검색한 자리"를 기준으로 예전처럼 따짐
+ */
+internal fun leftSearchedSpot(searched: GeoPoint, center: GeoPoint, sheetOpen: Boolean): Boolean = !sheetOpen && needsResearch(searched, center)
+
+/**
+ * 지도 위쪽 줄(카테고리 버튼, [이 지역 재검색], 안내)의 바깥 여백. 그 줄의 높이(GuideLayout.top)에는 위아래 여백이 들어 있어서,
+ * 줄의 내용이 끝나는 자리 = 높이 − 이 여백. 의뢰서가 뜰 때 핀을 올려 둘 틈의 위 끝을 구할 때 씀 (MapScreen의 centerLifting, ScrollPinLift.kt).
+ * 카테고리 버튼은 누르는 영역(48dp)이 보이는 버튼(36dp)보다 위아래로 6dp씩 커서, 버튼만 떠 있을 때 이 자리는 보이는 버튼보다 6dp 아래임
+ */
+private val MAP_TOP_PADDING = 12.dp
+
+/** 지도 위쪽 줄 안에서 위아래로 놓인 것들(카테고리 버튼, [이 지역 재검색], 안내) 사이의 간격 */
+private val MAP_TOP_SPACING = 8.dp
+
+/**
+ * 지금 떠 있는 의뢰서가 나타나기 시작하며 알려 준 것 (QuestScrollPanel의 onAppear): 어느 장소의 의뢰서인지와, 다 펼쳐진 윗막대의 위 끝(px, 지도 화면의 위 끝 기준).
+ * MapScreen이 이것으로 지도를 옮겨 그 장소의 핀을 의뢰서 위쪽 틈에 보이게 함 (ScrollPinLift.kt)
+ */
+private class ScrollAppeared(val placeId: Long, val rodTop: Float)
 
 data class MapUiState(
     val places: List<Place> = emptyList(),
@@ -450,13 +480,26 @@ class MapViewModel : ViewModel() {
 
     /**
      * 지도 이동이 끝날 때마다 부름. 검색한 자리에서 충분히 벗어났거나, 검색한 뒤로 확대·축소했으면 [이 지역 재검색]을 보여줌.
-     * 검색할 때의 확대 정도를 모르면(처음 들어올 때, 내 위치로 옮길 때) 검색 뒤 처음 끝난 이동의 확대 정도를 기준으로 삼음
+     * 검색할 때의 확대 정도를 모르면(처음 들어올 때, 내 위치로 옮길 때) 검색 뒤 처음 끝난 이동의 확대 정도를 기준으로 삼음.
+     * 의뢰서가 떠 있는 동안 끝난 이동은 벗어났는지를 따지지 않음 (앱이 옮긴 것뿐임: leftSearchedSpot). 확대 정도는 그때도 봄
      */
     fun cameraMoved(lat: Double, lng: Double, zoom: Int) {
         _ui.update { if (it.researchNotice == null) it else it.copy(researchNotice = null) }
         val searched = searchedAt ?: return
         val zoomChanged = searchedZoom?.let { it != zoom } ?: run { searchedZoom = zoom; false }
-        if (zoomChanged || needsResearch(searched, GeoPoint(lat, lng))) _ui.update { it.copy(showResearch = true) }
+        val left = leftSearchedSpot(searched, GeoPoint(lat, lng), sheetOpen = _ui.value.selected != null)
+        if (zoomChanged || left) _ui.update { it.copy(showResearch = true) }
+    }
+
+    /**
+     * 의뢰서가 뜰 때 그 장소의 핀이 의뢰서 위쪽 틈에 보이게 지도를 옮기기 직전에 부름 (ScrollPinLift.kt). (latDelta, lngDelta) = 지도 한가운데가 옮겨 갈 위경도 차이.
+     * 이 이동을 사용자가 지도를 옮긴 것으로 치지 않게 "마지막으로 검색한 자리"를 지도와 같이 옮겨 둠:
+     * 검색한 자리에서 벗어난 거리가 옮기기 전과 같아서, 의뢰서를 닫은 뒤 지도를 조금만 움직여도 [이 지역 재검색]이 뜨는 일이 없음 (이미 떠 있었으면 그대로 있음).
+     * 이 이동이 끝날 때의 cameraMoved는 의뢰서가 떠 있는 동안이라 자리를 따지지 않음 (leftSearchedSpot).
+     * 확대 정도는 바꾸지 않는 이동이라 searchedZoom은 그대로 둠. 장소를 다시 불러오지도 않음 (조금 옮기는 것이고, 의뢰서가 떠 있는 동안 고른 핀은 늘 그려짐)
+     */
+    fun cameraLifted(latDelta: Double, lngDelta: Double) {
+        searchedAt = searchedAt?.shifted(latDelta, lngDelta)
     }
 
     /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
@@ -1096,14 +1139,82 @@ fun MapScreen(
             onPlaceOpened()
         }
     }
-    // 그 장소의 위치를 알게 되면 지도를 그곳으로 옮기고 주변 장소를 불러옴
+
+    // ---- 의뢰서가 뜰 때 그 장소의 핀을 의뢰서 위쪽 틈으로 올려 보이기 (규칙은 ScrollPinLift.kt) ----
+    // 의뢰서는 화면 세로 가운데에 떠서 한가운데로 옮긴 장소의 핀이나 가운데쯤에서 누른 핀을 가림 → 의뢰서가 나타나기 시작할 때 지도를 한 번 옮김.
+    // scrollAppeared = 지금 떠 있는 의뢰서가 나타나기 시작하며 알려 준 윗막대의 자리 (아래 QuestScrollPanel의 onAppear).
+    // 그것으로 지도를 옮길지 정하고 나면 비움 (옮겼든 안 옮겼든: 한 번 열 때 한 번만). 그 의뢰서가 닫히거나 다른 장소의 것으로 바뀔 때도 비움.
+    // 화면을 그리는 데는 안 쓰는 값이라 아래 LaunchedEffect 안에서만 읽음 (바뀔 때 지도 화면 전체를 다시 구성하지 않게)
+    var scrollAppeared by remember { mutableStateOf<ScrollAppeared?>(null) }
+    // 목록에서 연 장소를 방금 화면 한가운데로 옮겨 뒀으면 그 장소의 id. 그 장소의 의뢰서가 나타나기 시작할 때, 핀이 한가운데에 있는 것으로 보고 올릴 자리를 계산함
+    // (방금 옮긴 것이 지도에 아직 반영되지 않았을 수 있어서 핀의 화면 자리를 지도에 묻지 않음). 한 번 쓰고 나면, 또 그 의뢰서가 닫히면 비움.
+    // 다른 탭에 갔다 와서 지도 화면이 새로 만들어지면 비어 있음 → 그때는 지도에 물음 (지도가 보던 자리에서 다시 뜨므로 핀이 한가운데가 아닐 수 있음)
+    var centeredOn by remember { mutableStateOf<Long?>(null) }
+    // 위쪽 줄에 떠 있는 [이 지역 재검색] 버튼의 높이(px). 핀을 올려 둘 틈의 위 끝을 구할 때 이 버튼은 빼려고 잼 (centerLifting). 이것도 화면을 그리는 데는 안 씀
+    var researchHeight by remember { mutableIntStateOf(0) }
+
+    /**
+     * 의뢰서가 뜬 장소(place)의 핀을 의뢰서 위쪽 틈에 보이게 할 지도 한가운데 (liftedCenter). 옮기지 않으면 null.
+     *   틈의 위 끝 = 위쪽 줄(카테고리 버튼, 안내)의 내용이 끝나는 자리. [이 지역 재검색] 버튼은 떠 있어도 없는 것으로 봄:
+     *                목록에서 열 때는 장소를 다시 불러오면서 곧 사라져서, 응답이 먼저 오느냐에 따라 틈이 달라지면 안 되고,
+     *                지도를 둘러보다 핀을 누를 때는 거의 늘 떠 있는 좁은 버튼이라 이것까지 피하면 긴 화면에서도 틈이 모자람
+     *                (그래서 화면 가로 가운데쯤의 핀은 올라간 뒤 이 버튼에 조금 가릴 수 있음). 화면 폭을 다 쓰는 안내(위치 권한, 오류)는 피함
+     *   틈의 아래 끝 = rodTop (의뢰서 윗막대의 위 끝)
+     *   핀 높이    = 지금 그려진 핀: 진행 중이면 "!" 말풍선까지. 오늘 인증 전인 곳은 수락하면 커질 높이까지 잡아 둠 (liftPin)
+     *   centered   = 핀이 화면 한가운데에 있는 것으로 보고 계산할지 (목록에서 열어 지도를 그 장소로 옮겼거나 곧 옮길 때)
+     */
+    fun centerLifting(readyMap: KakaoMap, place: Place, rodTop: Float, centered: Boolean): LatLng? {
+        val completed = place.isCompleted || ui.detail?.takeIf { it.placeId == place.placeId }?.isCompleted == true
+        val pin = liftPin(inProgress = !completed && accepted.any { it.placeId == place.placeId }, completedToday = completed)
+        val research = if (ui.showResearch) researchHeight + MAP_TOP_SPACING.value * density else 0f
+        val slotTop = guideLayout.top - MAP_TOP_PADDING.value * density - research
+        return liftedCenter(readyMap, LatLng.from(place.lat, place.lng), pin, slotTop, rodTop, density, centered)
+    }
+
+    // 그 장소의 위치를 알게 되면 지도를 그곳으로 옮기고 주변 장소를 불러옴.
+    // 장소를 화면 한가운데로 옮겨 둠 (의뢰서의 높이를 아직 모름). 조금 뒤 의뢰서가 나타나기 시작하면 아래의 처리가 핀을 의뢰서 위쪽 틈으로 부드럽게 올림.
+    // 의뢰서가 먼저 나타나 있었으면(다른 탭에서 넘어와 지도가 늦게 준비됨: scrollAppeared가 와 있음) 한가운데를 거치지 않고 처음부터 그 자리로 한 번에 옮김.
+    // 그때도 주변 장소는 그 장소를 기준으로 불러오고, "검색한 자리"만 지도와 같이 옮겨서 [이 지역 재검색]이 뜨지 않게 함 (vm.cameraLifted)
     LaunchedEffect(map, ui.moveTo) {
         val readyMap = map ?: return@LaunchedEffect
         val place = ui.moveTo ?: return@LaunchedEffect
-        readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(place.lat, place.lng)))
+        // 의뢰서가 이미 나타나기 시작했으면 올릴 자리를 구해 봄. 못 구하면(아직 안 나타남, 틈이 모자람, 좌표를 못 구함) null → 예전 그대로 장소를 한가운데로
+        val lifted = scrollAppeared?.takeIf { it.placeId == place.placeId }?.let { centerLifting(readyMap, place, it.rodTop, centered = true) }
+        readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(lifted ?: LatLng.from(place.lat, place.lng)))
         vm.loadPlaces(place.lat, place.lng)
+        if (lifted != null) {
+            vm.cameraLifted(lifted.latitude - place.lat, lifted.longitude - place.lng)
+            scrollAppeared = null // 한 번 열 때 한 번만: 여기서 옮겼으니 아래의 처리는 이 의뢰서로 다시 옮기지 않음
+        } else {
+            centeredOn = place.placeId // 한가운데로 옮겨 둠. 의뢰서가 나타나기 시작하면(이미 나타났으면 곧바로) 아래의 처리가 여기서부터 올릴지 정함
+        }
         vm.cameraPlaced = true
         vm.moved()
+    }
+    // 의뢰서가 나타나기 시작하면(scrollAppeared) 지도를 0.3초에 걸쳐 옮겨 그 장소의 핀을 의뢰서 위쪽 틈으로 올림: 막대가 나타나고 종이가 펼쳐지는 동안 같이 움직임.
+    //   - 지도에서 핀을 눌러 열었을 때: 지금 핀이 있는 자리에서 세로로만 옮김 (좌우는 그대로)
+    //   - 목록에서 열었을 때: 위의 처리가 장소를 한가운데로 옮겨 둔 뒤라(centeredOn), 한가운데에서 틈까지 올림.
+    //     아직 못 옮겼으면(ui.moveTo가 남아 있음: 지도가 방금 준비됨) 위의 처리에 맡기고 기다림
+    //   - 길잡이 중에 연 의뢰서(길잡이 카드의 [자세히 보기]·[도착 완료], 길잡이 핀을 누름)에는 옮기지 않음: 길잡이가 맞춰 둔 화면을 그대로 둠.
+    //     목록에서 연 것(ui.focus)은 길잡이 중이어도 이미 지도를 그 장소로 옮겼으므로 핀도 올림
+    //   - 틈이 모자라거나 핀이 이미 틈 안에 보이면 옮기지 않음 (centerLifting이 null)
+    // 닫을 때 되돌리지 않고, 의뢰서가 열린 채 높이가 바뀌어도 다시 옮기지 않음 (QuestScrollPanel이 onAppear를 한 번만 부름)
+    LaunchedEffect(map) {
+        val readyMap = map ?: return@LaunchedEffect
+        snapshotFlow { scrollAppeared.takeIf { ui.moveTo == null } }.collect { appeared ->
+            if (appeared == null) return@collect
+            scrollAppeared = null // 한 번 열 때 한 번만: 옮기든 안 옮기든 이 의뢰서로는 다시 정하지 않음
+            val place = ui.selected?.takeIf { it.placeId == appeared.placeId } ?: return@collect
+            val centered = centeredOn == place.placeId // 위의 처리가 방금 이 장소를 화면 한가운데로 옮겨 뒀는지
+            centeredOn = null
+            if (ui.focus != place.placeId && ui.guiding != null) return@collect // 길잡이 중에 연 것 (목록에서 열어 지도를 옮긴 것은 빼고)
+            // 지금 지도의 한가운데. 방금 한가운데로 옮겨 둔 장소면 그 장소 (지도에 묻지 않음)
+            val from = (if (centered) LatLng.from(place.lat, place.lng) else readyMap.cameraPosition?.position) ?: return@collect
+            val to = centerLifting(readyMap, place, appeared.rodTop, centered) ?: return@collect
+            // 사용자가 지도를 옮긴 것으로 치지 않게 "검색한 자리"를 같이 옮겨 둔 다음에 옮김 (이동이 끝나면 vm.cameraMoved가 불림)
+            vm.cameraLifted(to.latitude - from.latitude, to.longitude - from.longitude)
+            readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(to), CameraAnimation.from(PIN_LIFT_MS))
+        }
     }
     // 길잡이를 열면 내 위치와 그 장소가 한 화면에 들어오게 지도를 맞추고, 맞춘 자리 주변의 장소를 불러옴
     GuideCameraEffect(map, guide?.quest, ui.guideCamera, myLocation, sheetOpen = ui.selected != null, guideLayout) { center, withLocation ->
@@ -1167,10 +1278,12 @@ fun MapScreen(
             onError = { mapError = it },
         )
 
+        // 위쪽 줄. 잰 높이(guideLayout.top)에는 위아래 여백(MAP_TOP_PADDING)이 들어 있음: 길잡이는 이 높이를 그대로 쓰고(여백만큼 더 띄움),
+        // 의뢰서가 뜰 때 핀을 올려 둘 틈은 여백과 [이 지역 재검색] 버튼을 뺀 자리부터 잡음 (centerLifting)
         Column(
-            Modifier.align(Alignment.TopCenter).onSizeChanged { guideLayout.top = it.height }.padding(12.dp),
+            Modifier.align(Alignment.TopCenter).onSizeChanged { guideLayout.top = it.height }.padding(MAP_TOP_PADDING),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(MAP_TOP_SPACING),
         ) {
             // 카테고리 버튼: [전체] [유적지] [카페] ... 고른 카테고리의 마커만 지도에 보여줌
             if (ui.categories.isNotEmpty()) CategoryChips(ui.categories, ui.category, vm::selectCategory)
@@ -1183,6 +1296,7 @@ fun MapScreen(
                         vm.loadPlaces(camera.position.latitude, camera.position.longitude, visibleArea(m), camera.zoomLevel)
                     }
                 },
+                modifier = Modifier.onSizeChanged { researchHeight = it.height }, // 핀을 올려 둘 틈을 구할 때 이 버튼의 높이를 뺌 (centerLifting)
                 enabled = map != null && !ui.loading,
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(18.dp))
@@ -1300,9 +1414,22 @@ fun MapScreen(
         // 두루마리는 새 창(ModalBottomSheet) 대신 지도 화면 안에 띄움 → 아래 탭바를 가리지 않고 탭바도 누를 수 있음 (QuestScroll.kt의 QuestScrollPanel)
         // 상세를 받은 뒤(오늘 인증해 둔 곳은 그 인증의 기록까지: scrollReady. 최대 1.5초) 화면 가운데에 맞붙은 두 막대가 나타나고,
         // 다 나타나면(appeared) 종이가 가운데에서 위아래로 펼쳐짐. 아래로 쓸기·덮개 누르기·뒤로 가기로 닫힘
+        // 나타나기 시작할 때 지도도 한 번 움직여서 이 장소의 핀이 의뢰서 위쪽 틈으로 올라옴 (onAppear → 위의 scrollAppeared 처리. 틈이 넉넉할 때만)
         // 다른 장소를 열면(placeId가 바뀌면) 처음부터 다시 나타나고 펼쳐지게 key로 묶음
         key(place.placeId) {
-            QuestScrollPanel(ready = ui.scrollReady(), onDismiss = vm::closePlace) { appeared, closing, dragY ->
+            // 이 의뢰서가 닫히거나 다른 장소의 것으로 바뀌면, 받아 둔 윗막대 자리와 "한가운데로 옮겨 둠" 표시도 버림
+            // (지도가 준비되지 않았거나 의뢰서가 나타나기 전에 닫혀서 못 쓴 채 남았더라도 다음 의뢰서에 쓰이지 않게)
+            DisposableEffect(Unit) {
+                onDispose {
+                    scrollAppeared = null
+                    centeredOn = null
+                }
+            }
+            QuestScrollPanel(
+                ready = ui.scrollReady(),
+                onAppear = { rodTop -> scrollAppeared = ScrollAppeared(place.placeId, rodTop) },
+                onDismiss = vm::closePlace,
+            ) { appeared, closing, dragY ->
                 QuestScrollSheet( // 두루마리 퀘스트 의뢰서 (QuestScroll.kt)
                     appeared = appeared,
                     closing = closing, // 닫힐 때 두 막대가 가운데로 모이며 종이를 감음
@@ -2030,6 +2157,37 @@ private fun visibleArea(map: KakaoMap): VisibleArea? {
     val corners = listOf(vp.left to vp.top, vp.right to vp.top, vp.left to vp.bottom, vp.right to vp.bottom)
         .map { (x, y) -> map.fromScreenPoint(x, y)?.let { GeoPoint(it.latitude, it.longitude) } ?: return null }
     return VisibleArea.of(corners)
+}
+
+/**
+ * 의뢰서가 뜬 장소의 핀을 의뢰서 위쪽 틈에 보이게 할 지도 한가운데 (규칙은 ScrollPinLift.kt의 pinLift). 확대 정도와 지도 방향은 그대로 두고 옮길 자리만 구함.
+ * 옮기지 않으면 null: 틈이 모자람, 핀이 이미 틈 안에 온전히 보임, 지도 크기나 좌표를 못 구함 (부르는 쪽은 조용히 건너뜀).
+ *   spot     = 장소의 좌표 (핀의 뾰족한 끝이 가리키는 곳)
+ *   pin      = 그 핀의 높이(dp, liftPin)
+ *   slotTop  = 틈의 위 끝(px): 지도 위쪽 줄(카테고리 버튼, 안내)의 내용이 끝나는 자리
+ *   rodTop   = 틈의 아래 끝(px): 다 펼쳐진 의뢰서 윗막대의 위 끝 (QuestScrollPanel의 onAppear)
+ *   centered = 핀이 화면 한가운데에 있는 것으로 보고 계산함: 목록에서 열어 지도를 그 장소 한가운데로 옮겼거나 곧 옮길 때.
+ *              방금 옮긴 것이 지도에 아직 반영되지 않았을 수 있어서 핀의 화면 자리를 지도에 묻지 않음.
+ *              false면 지금 핀의 화면 자리를 지도에 물음 (지도에서 핀을 눌러 열었을 때. 좌우 자리는 그대로 두고 세로로만 옮김)
+ * 화면 자리는 지도 뷰 기준 px. 지도 뷰는 지도 화면을 꽉 채우므로(KakaoMapView의 fillMaxSize) slotTop·rodTop과 같은 좌표이고, 지도의 한가운데는 뷰의 한가운데
+ */
+private fun liftedCenter(map: KakaoMap, spot: LatLng, pin: LiftPin, slotTop: Float, rodTop: Float, density: Float, centered: Boolean): LatLng? {
+    val vp = map.viewport ?: return null
+    if (vp.width() <= 0 || vp.height() <= 0) return null
+    val cx = vp.centerX()
+    val cy = vp.centerY()
+    val (pinX, pinY) = if (centered) cx to cy else map.toScreenPoint(spot)?.let { it.x to it.y } ?: return null
+    val dy = pinLift(slotTop, rodTop, pin.now * density, pin.room * density, pinY.toFloat(), PIN_SLOT_MARGIN_DP * density) ?: return null
+    // 핀 끝을 (pinX, pinY + dy)에 두면 화면 한가운데는 핀에서 화면으로 (cx − pinX, cy − (pinY + dy))만큼 떨어진 곳.
+    // 그 화면 거리가 위경도로 얼마인지를 지금 화면에서 잼: 한가운데와, 한가운데에서 그만큼 떨어진 점의 위경도 차이.
+    // 확대 정도와 방향이 같으면 지도가 어디를 보고 있든 이 차이는 같으므로, 차이만 장소 좌표에 더함 (지금 지도가 보고 있는 자리 자체는 쓰지 않음)
+    // 지도를 기울여(tilt) 놨으면 화면 위아래의 축척이 달라서 조금 어긋날 수 있음
+    val center = map.fromScreenPoint(cx, cy) ?: return null
+    // 잴 점이 화면 밖이면 null: 핀이 화면 밖에 있을 때 (눌러서 연 핀은 화면 안에 있어서 늘 화면 안의 점이 됨)
+    val away = map.fromScreenPoint(2 * cx - pinX, 2 * cy - (pinY + dy).roundToInt()) ?: return null
+    // 두 점을 재는 사이에 지도가 움직였으면(방금 옮긴 것이 그 사이에 반영됨) 두 점이 서로 다른 화면에서 잰 것이라 차이가 엉뚱해짐 → 옮기지 않음
+    if (map.fromScreenPoint(cx, cy) != center) return null
+    return LatLng.from(spot.latitude + away.latitude - center.latitude, spot.longitude + away.longitude - center.longitude)
 }
 
 private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {

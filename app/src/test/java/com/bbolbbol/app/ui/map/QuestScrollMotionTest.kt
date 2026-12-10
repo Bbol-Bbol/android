@@ -7,7 +7,8 @@ import org.junit.Test
 
 /**
  * 두루마리 의뢰서가 화면 가운데에서 펼쳐지고 감기는 계산을 확인함 (QuestScroll.kt의 paperSpan, dragRoll, rolledNow, scrollDragLimit, closesOnRelease).
- * 보이는 종이 범위 = 가운데 ± (높이 × 펼쳐진 정도 × (1 − 감은 정도)) / 2. 위 막대는 그 범위의 위 끝을, 아래 막대는 아래 끝을 따라감
+ * 보이는 종이 범위 = 가운데 ± (높이 × 펼쳐진 정도 × (1 − 감은 정도)) / 2. 위 막대는 그 범위의 위 끝을, 아래 막대는 아래 끝을 따라감.
+ * 다 펼쳐진 윗막대의 자리(scrollRodTop)도 여기서 봄: 의뢰서가 뜰 때 그 장소의 핀을 올려 둘 틈의 아래 끝 (그 뒤의 계산은 ScrollPinLiftTest)
  */
 class QuestScrollMotionTest {
     private val height = 800f // 다 펼쳐진 종이 높이(px)
@@ -131,5 +132,18 @@ class QuestScrollMotionTest {
         assertTrue(closesOnRelease(dragY = 250f, velocityY = 0f, dismissDistance = dismiss, dragLimit = short))
         // 높이를 아직 못 쟀으면(끝 = 0) 끌지도 않은 것을 닫지 않음
         assertFalse(closesOnRelease(dragY = 0f, velocityY = 0f, dismissDistance = dismiss, dragLimit = scrollDragLimit(0)))
+    }
+
+    @Test
+    fun theTopRodOfTheUnrolledScrollSitsBelowTheCentredPanelsTopEdge() {
+        val edge = 32f // 칸의 위 끝에서 윗막대까지의 여백 16dp (화면 배율 2)
+        // 칸은 지도 화면의 세로 가운데: 화면 1328px에 칸 1052px이면 칸의 위 끝이 138px, 윗막대의 위 끝은 그 아래 32px
+        assertEquals(170f, scrollRodTop(rootHeight = 1328, panelHeight = 1052, edge = edge), eps)
+        // 남는 높이가 홀수여도 절반 그대로 (반올림하지 않음)
+        assertEquals(170.5f, scrollRodTop(rootHeight = 1329, panelHeight = 1052, edge = edge), eps)
+        // 짧은 두루마리(오류 글만)는 윗막대가 한가운데 가까이로 내려옴 → 그 위의 틈이 넓어짐
+        assertEquals(446f, scrollRodTop(rootHeight = 1328, panelHeight = 500, edge = edge), eps)
+        // 내용이 화면보다 길면 칸이 화면 높이와 같아서 여백만 남음 (윗막대가 화면 맨 위에 붙음)
+        assertEquals(edge, scrollRodTop(rootHeight = 1328, panelHeight = 1328, edge = edge), eps)
     }
 }

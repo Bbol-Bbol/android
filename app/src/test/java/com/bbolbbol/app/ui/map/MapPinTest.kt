@@ -122,4 +122,15 @@ class MapPinTest {
         // 화면 밀도가 달라도 dp로는 같은 높이 (그림은 밀도를 곱해 그림)
         assertEquals(IN_PROGRESS_PIN_HEIGHT_DP * 3f, pinSize(drawn.scale * 3f, alert = true).height, 0.01f)
     }
+
+    @Test
+    fun thePlainPinHeightIsTheDrawnBitmapHeightForEveryPinWithoutTheBubble() {
+        // 진행 전, 추천, 오늘 완료, 사진 임무 완료: 모두 말풍선 없는 1배 핀이라 그림 높이가 같음 (점은 그림 안에 그림)
+        val plainLooks = listOf(look(place()), look(place(hot = true)), look(place(completed = true)), look(place(completed = true), missionDone = true))
+        for (drawn in plainLooks) {
+            assertEquals(pinSize(drawn.scale, alert = drawn.inProgress).height, PLAIN_PIN_HEIGHT_DP, 0.001f)
+        }
+        assertEquals(38f, PLAIN_PIN_HEIGHT_DP, 0.001f)
+        assertEquals(PLAIN_PIN_HEIGHT_DP * 3f, pinSize(3f, alert = false).height, 0.001f)
+    }
 }
