@@ -259,11 +259,15 @@ private fun NavHostController.navigateClearingBackStack(route: Route) {
  * navigateClearingBackStack은 지금 쌓여 있는 화면만 지우고 이렇게 저장해 둔 탭은 남겨서, 지우지 않으면 다른 계정으로 로그인한 뒤
  * 그 탭을 열 때 앞 계정의 화면이 그대로 되살아남 (지도 탭: 앞 계정이 오늘 인증한 곳의 회색 핀, 열어 둔 의뢰서의 인증 결과와 한줄평의 "나").
  *
- * clearBackStack = 그 탭으로 저장해 둔 화면을 저장 없이 걷어냄 (ViewModel도 같이 없어짐). 저장해 둔 것이 없는 탭에는 아무 일도 하지 않음.
- * 그 뒤에 그 탭을 열면 화면과 ViewModel이 새로 만들어짐. 홈 탭은 저장해 두지 않고 로그아웃할 때 지워지지만, 탭 목록 그대로 같이 부름
+ * clearBackStack = 그 탭으로 저장해 둔 화면을 지금 화면 위로 되살린 다음, 그 탭 화면까지 저장 없이 걷어냄 (ViewModel도 같이 없어짐).
+ * 저장해 둔 것이 없는 탭에는 아무 일도 하지 않음. 그 뒤에 그 탭을 열면 화면과 ViewModel이 새로 만들어짐
  */
 private fun NavHostController.clearSavedTabs() {
     tabs.forEach { clearBackStack(it.route::class) }
-    // 위에서 걷어내지 못한 화면이 시작 화면 위에 남는 일이 없게 한 번 더 확인함: 남아 있으면 저장 없이 걷어내고, 평소처럼 없으면 아무 일도 없음
+    // 꼭 있어야 하는 줄: 홈 탭의 저장 기록은 위의 clearBackStack만으로는 지워지지 않음.
+    // 홈 화면 자체는 저장되지 않고(openTab이 popUpTo(Home)으로 홈 위의 화면만 저장함), 홈 위에 쌓여 있던 탭이 아닌 화면(파티 목록·한줄평 등)이
+    // 다른 탭으로 갈 때 홈 탭의 기록으로 저장됨. clearBackStack(Home)은 그 화면들을 시작 화면 위로 되살린 다음 "홈 화면까지" 걷어내려 하는데,
+    // 로그아웃한 뒤라 홈 화면이 쌓여 있지 않아서 못 걷어내고 그대로 둠 → 이 줄이 없으면 로그아웃했는데 앞 계정의 파티 목록 같은 화면이 떠 있게 됨.
+    // 시작 화면 위에 남은 것을 저장 없이 모두 걷어냄. 남은 것이 없으면 아무 일도 없음
     popBackStack<Route.Start>(inclusive = false)
 }
