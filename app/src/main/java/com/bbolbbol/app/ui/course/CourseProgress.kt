@@ -18,24 +18,34 @@ import kotlin.math.ceil
 /** 코스 장소와 서버 장소가 같은 곳이라고 보는 거리(m). 이름이 같아도 이보다 멀면 다른 곳 (같은 이름의 다른 지점 등) */
 const val COURSE_MATCH_M = 200.0
 
-/** 코스 장소를 찾을 때 가장 먼 장소까지의 거리에 더하는 여유(m). COURSE_MATCH_M보다 커서, 맞는 장소는 늘 반경 안에 들어옴 */
+/** 코스 장소를 찾을 때 가장 먼 장소까지의 거리에 더하는 여유(m). COURSE_MATCH_M보다 커서, 맞는 장소는 반경 안에 들어옴 (상한으로 자른 때는 빼고: courseSearch) */
 const val COURSE_SEARCH_MARGIN_M = 300
 
 /** 코스 장소를 찾을 때 받는 장소 수 (서버 최대). 서버는 가까운 순으로 잘라 줌 */
 const val COURSE_SEARCH_SIZE = 200
 
+/** 서버가 GET /places에서 받는 가장 큰 반경(m, 1~5000). 이보다 크게 보내면 요청이 실패함 */
+const val COURSE_SEARCH_MAX_M = 5000
+
 /** 코스 장소를 한 번에 찾으려고 서버에 보내는 위치와 반경(m) (GET /places) */
 data class CourseSearch(val lat: Double, val lng: Double, val radius: Int)
 
+/** 코스 장소의 가운데 (위경도 평균). 진행률을 받는 원의 가운데이고, 지금 위치가 코스에서 먼지 볼 때의 기준 (InterestCourse.kt의 courseFar) */
+internal fun courseCenter(course: QuestCourse): GeoPoint =
+    GeoPoint(course.stops.map { it.lat }.average(), course.stops.map { it.lng }.average())
+
 /**
  * 코스 장소를 한 번에 받을 위치와 반경: 모든 장소의 가운데(위경도 평균)에서, 가장 먼 장소까지의 거리 + 여유(COURSE_SEARCH_MARGIN_M).
- * 궁궐 순례는 약 (37.5746, 126.9813)에서 1.6km. 서버 반경 상한(5000m)을 넘는 코스가 생기면 그때 장소마다 나눠 받아야 함.
- * 관심사 코스의 장소는 만든 자리에서 3km 안(추천 API의 보충 반경)이라 가운데에서 3km를 넘지 않음 → 여유를 더해도 상한 안
+ * 서버 반경 상한(COURSE_SEARCH_MAX_M)을 넘으면 상한으로 자름: 넘겨 보내면 요청이 실패해서 코스 전체가 "불러오지 못했어요"가 됨.
+ *   궁궐 순례   약 (37.5746, 126.9813)에서 1.6km
+ *   관심사 코스 장소가 만든 자리에서 3km 안(추천 API의 보충 반경)이라 서로는 6km까지 떨어질 수 있음.
+ *              다섯 곳이 한쪽에 4곳, 반대쪽에 1곳이면 가운데에서 가장 먼 곳이 4.8km → 여유를 더하면 5.1km라 상한으로 잘림 (다섯 곳은 모두 원 안)
+ * 자른 원 밖에 남는 장소는 응답에 없어서 "준비 중"으로 보임. 그런 곳만 남은 관심사 코스는 [새 코스 받기]로 바꿈 (ui/mypage/의 courseAction)
  */
 fun courseSearch(course: QuestCourse): CourseSearch {
-    val center = GeoPoint(course.stops.map { it.lat }.average(), course.stops.map { it.lng }.average())
+    val center = courseCenter(course)
     val farthest = course.stops.maxOf { distanceMeters(center, GeoPoint(it.lat, it.lng)) }
-    return CourseSearch(center.lat, center.lng, ceil(farthest).toInt() + COURSE_SEARCH_MARGIN_M)
+    return CourseSearch(center.lat, center.lng, minOf(ceil(farthest).toInt() + COURSE_SEARCH_MARGIN_M, COURSE_SEARCH_MAX_M))
 }
 
 /** (name, lat, lng)가 코스 장소 stop과 같은 곳이면 그 거리(m), 아니면 null. 이름은 앞뒤 공백을 빼고 정확히 같아야 함 */

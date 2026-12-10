@@ -1,6 +1,7 @@
 package com.bbolbbol.app.ui.course
 
 import com.bbolbbol.app.data.FakeCalls
+import com.bbolbbol.app.data.MakeAttempt
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
@@ -8,6 +9,8 @@ import com.bbolbbol.app.data.SavedCourse
 import com.bbolbbol.app.data.SavedCourses
 import com.bbolbbol.app.data.SavedStop
 import com.bbolbbol.app.data.createApiService
+import com.bbolbbol.app.ui.home.GeoPoint
+import com.bbolbbol.app.ui.home.distanceMeters
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,7 +22,7 @@ import org.junit.Test
 
 /**
  * 관심사 코스(ui/course/InterestCourse.kt)의 규칙: 코스 목록 고르기, 추천 응답으로 코스 만들기, 저장한 장소 id로 진행률 맞추기,
- * 의뢰서 띠의 코스 고르기, 안내 문구, 서버 요청의 모양. 궁궐 순례와 같이 쓰는 진행률 규칙은 CourseProgressTest
+ * 의뢰서 띠의 코스 고르기, 먼 코스와 다시 만들어 볼 자리, 안내 문구, 서버 요청의 모양(반경 상한). 궁궐 순례와 같이 쓰는 진행률 규칙은 CourseProgressTest
  */
 class InterestCourseTest {
     private val cafeKind = interestCourseKind("CAFE")!!
@@ -172,15 +175,83 @@ class InterestCourseTest {
         assertEquals(listOf(PALACE_TOUR), activeCourses(SavedCourses(emptyList(), listOf(cafes, parks))))
     }
 
-    // 처음에는 목록의 첫 코스. 칩으로 고르면 그 코스, 고른 코스가 목록에서 빠지면 다시 첫 코스
+    // 칩을 고르지 않았으면 코스가 실제로 있는 첫 자리. 관심사 코스를 하나도 못 만들었으면 궁궐 순례
     @Test
-    fun firstEntryIsShownUntilAChipIsPicked() {
-        val entries = courseEntries(listOf("CAFE", "PARK"))
-        assertEquals("INTEREST_CAFE", selectedEntry(entries, null).code)
+    fun firstMadeCourseIsShownUntilAChipIsPicked() {
+        val parks = saved("PARK", first = 201)
+        // 코스를 아직 하나도 못 만듦 (내 위치를 기다리는 중 등) → 빈 칸 대신 궁궐 순례
+        val none = courseEntries(listOf("CAFE", "PARK"))
+        assertEquals("PALACE_TOUR", selectedEntry(none, null).code)
+        // 첫 관심사(카페)는 못 만들었고 둘째(공원)는 만듦 → 공원 산책
+        assertEquals("INTEREST_PARK", selectedEntry(courseEntries(listOf("CAFE", "PARK"), listOf(parks)), null).code)
+        // 첫 관심사의 코스가 있으면 그 코스. 유적지를 맨 앞에 골랐으면 궁궐 순례가 첫 자리
+        assertEquals("INTEREST_CAFE", selectedEntry(courseEntries(listOf("CAFE", "PARK"), listOf(cafes, parks)), null).code)
+        assertEquals("PALACE_TOUR", selectedEntry(courseEntries(listOf("HERITAGE", "CAFE"), listOf(cafes)), null).code)
+        // 관심사가 없으면 궁궐 순례 하나
+        assertEquals("PALACE_TOUR", selectedEntry(courseEntries(emptyList()), null).code)
+    }
+
+    // 칩으로 고르면 그 자리 (아직 못 만든 코스의 자리여도). 고른 코스가 목록에서 빠지면 다시 코스가 있는 첫 자리
+    @Test
+    fun pickedChipIsShown() {
+        val entries = courseEntries(listOf("CAFE", "PARK"), listOf(cafes))
         assertEquals("INTEREST_PARK", selectedEntry(entries, "INTEREST_PARK").code)
+        assertNull(selectedEntry(entries, "INTEREST_PARK").course)
         assertEquals("PALACE_TOUR", selectedEntry(entries, "PALACE_TOUR").code)
         assertEquals("INTEREST_CAFE", selectedEntry(entries, "INTEREST_MUSEUM").code)
+        assertEquals("PALACE_TOUR", selectedEntry(courseEntries(listOf("CAFE", "PARK")), "INTEREST_MUSEUM").code)
         assertEquals("PALACE_TOUR", selectedEntry(courseEntries(emptyList()), "INTEREST_CAFE").code)
+    }
+
+    // ---------------- 코스를 만들 내 위치: 먼 코스, 다시 만들어 볼 자리 ----------------
+
+    /** (lat, lng)에서 북쪽으로 meters만큼 간 자리 */
+    private fun northOf(lat: Double, lng: Double, meters: Double) = CourseSpot(lat + meters / metersPerDegree, lng)
+
+    // 지금 있는 곳이 코스 가운데에서 3km 넘게 떨어져 있으면 먼 코스 (완주 전에도 새 코스를 받을 수 있음)
+    @Test
+    fun courseIsFarBeyondThreeKilometers() {
+        val center = courseCenter(cafeCourse)
+        assertEquals(37.502, center.lat, 1e-9) // 다섯 곳의 가운데
+        assertEquals(127.0, center.lng, 1e-9)
+        assertFalse(courseFar(cafeCourse, CourseSpot(center.lat, center.lng)))
+        assertFalse(courseFar(cafeCourse, northOf(center.lat, center.lng, 2_900.0)))
+        assertTrue(courseFar(cafeCourse, northOf(center.lat, center.lng, 3_100.0)))
+        assertTrue(courseFar(cafeCourse, northOf(center.lat, center.lng, -12_000.0))) // 집에서 만든 코스를 다른 동네에서 엶
+        // 코스의 첫 장소 옆에 있어도 기준은 가운데 (첫 장소는 가운데에서 약 220m)
+        assertFalse(courseFar(cafeCourse, CourseSpot(cafes.stops.first().lat, cafes.stops.first().lng)))
+    }
+
+    // 아직 코스가 없는 자리만 만들어 봄. 못 만들었던 카테고리는 그 자리에서 500m 넘게 움직여야 다시 받음
+    @Test
+    fun missingCoursesAreRetriedOnlyAfterMoving() {
+        val entries = courseEntries(listOf("CAFE", "PARK", "MUSEUM"), listOf(cafes)) // 카페만 만들어 둠
+        val here = CourseSpot(37.5, 127.0)
+        // 만들어 본 적이 없으면 못 만든 자리 모두 (만든 코스와 궁궐 순례는 빼고)
+        assertEquals(listOf("INTEREST_PARK", "INTEREST_MUSEUM"), coursesToMake(entries, emptyMap(), here).map { it.code })
+
+        // 공원은 여기서 장소가 적었고, 박물관은 여기서 요청이 실패했음 → 같은 자리에서는 둘 다 다시 받지 않음
+        val attempts = mapOf("PARK" to MakeAttempt(37.5, 127.0, failed = false), "MUSEUM" to MakeAttempt(37.5, 127.0, failed = true))
+        assertEquals(emptyList<String>(), coursesToMake(entries, attempts, here).map { it.code })
+        assertEquals(emptyList<String>(), coursesToMake(entries, attempts, northOf(37.5, 127.0, 400.0)).map { it.code })
+        // 500m 넘게 움직이면 다시 받음
+        assertEquals(listOf("INTEREST_PARK", "INTEREST_MUSEUM"), coursesToMake(entries, attempts, northOf(37.5, 127.0, 600.0)).map { it.code })
+        // 카테고리마다 따로: 공원만 여기서 못 만들었으면 박물관은 받음
+        assertEquals(listOf("INTEREST_MUSEUM"), coursesToMake(entries, attempts - "MUSEUM", here).map { it.code })
+        // 만들어 둔 코스의 카테고리는 기억이 남아 있어도 다시 만들지 않음
+        assertEquals(emptyList<String>(), coursesToMake(entries, attempts + ("CAFE" to MakeAttempt(30.0, 120.0, failed = true)), here).map { it.code })
+    }
+
+    // 못 만든 시도를 기억해 두는 값과, 다시 들어왔을 때 보일 까닭
+    @Test
+    fun makeAttemptRemembersWhyAndWhere() {
+        val at = CourseSpot(37.5, 127.0)
+        val made = draftInterestCourse("CAFE", listOf(interestSection("CAFE", recommended(1), recommended(2), recommended(3))))
+        assertNull(makeAttemptOf(made, at)) // 만들었으면 기억을 지움
+        assertEquals(MakeAttempt(37.5, 127.0, failed = false), makeAttemptOf(CourseDraft.Short, at))
+        assertEquals(MakeAttempt(37.5, 127.0, failed = true), makeAttemptOf(null, at))
+        assertEquals(CourseNotice.TOO_FEW, attemptNotice(MakeAttempt(37.5, 127.0, failed = false)))
+        assertEquals(CourseNotice.FAILED, attemptNotice(MakeAttempt(37.5, 127.0, failed = true)))
     }
 
     // ---------------- 추천 응답 → 코스 ----------------
@@ -393,7 +464,7 @@ class InterestCourseTest {
     fun noticeTexts() {
         assertEquals("주변에 카페가 적어요. 다른 동네에서 마이 탭을 열면 코스를 만들어요", courseNoticeText(CourseNotice.TOO_FEW, "카페", renewing = false))
         assertEquals("주변에 안 가 본 공원이 적어요. 다른 동네에서 다시 받아 보세요", courseNoticeText(CourseNotice.NOTHING_NEW, "공원", renewing = true))
-        assertEquals("코스를 만들지 못했어요. 마이 탭에 다시 들어와 주세요", courseNoticeText(CourseNotice.FAILED, "카페", renewing = false))
+        assertEquals("코스를 만들지 못했어요. 다시 시도해 주세요", courseNoticeText(CourseNotice.FAILED, "카페", renewing = false))
         assertEquals("새 코스를 받지 못했어요. 다시 눌러 주세요", courseNoticeText(CourseNotice.FAILED, "카페", renewing = true))
         assertEquals("내 위치를 확인한 뒤 다시 눌러 주세요", courseNoticeText(CourseNotice.NO_LOCATION, "카페", renewing = true))
     }
@@ -409,9 +480,18 @@ class InterestCourseTest {
             courseEmptyText("도서관", CourseState(notice = CourseNotice.TOO_FEW), locationKnown = true),
         )
         assertEquals(
-            "코스를 만들지 못했어요. 마이 탭에 다시 들어와 주세요",
+            "코스를 만들지 못했어요. 다시 시도해 주세요",
             courseEmptyText("카페", CourseState(notice = CourseNotice.FAILED), locationKnown = true),
         )
+        // [다시 시도]를 눌렀는데 새로 잰 내 위치를 아직 모름
+        assertEquals("내 위치를 확인한 뒤 다시 눌러 주세요", courseEmptyText("카페", CourseState(notice = CourseNotice.NO_LOCATION), locationKnown = false))
+    }
+
+    // 지금 있는 곳에서 먼 코스의 한 줄
+    @Test
+    fun farCourseText() {
+        val progress = courseProgress(cafeCourse, cafes.stops.mapIndexed { i, stop -> place(stop, visited = i < 2) })
+        assertEquals("2/5 · 지금 있는 곳에서 멀어요", courseFarText(progress))
     }
 
     // ---------------- 서버 요청 ----------------
@@ -491,5 +571,75 @@ class InterestCourseTest {
         assertEquals(5, result.total)
         assertEquals(102L, result.nextPlace?.placeId)
         assertEquals(listOf(101L, 102L, 103L, 104L, null), result.items.map { it.place?.placeId })
+    }
+
+    // ---------------- 진행률 요청의 반경 상한 ----------------
+
+    /** (37.5, 127.0)에서 동쪽으로 meters만큼(음수면 서쪽) 간 자리의 경도 */
+    private fun eastOf(meters: Double) = 127.0 + meters / (metersPerDegree * Math.cos(Math.toRadians(37.5)))
+
+    /** 흩어진 코스의 저장값: 만든 자리(37.5, 127.0)에서 서쪽 west(m)에 4곳(서로 2m쯤 떨어짐), 동쪽 east(m)에 1곳 */
+    private fun scattered(west: Double, east: Double) = SavedCourse(
+        "CAFE",
+        (0 until 4).map { i -> SavedStop(401L + i, "서쪽${i + 1}", 37.5 + i * 0.00002, eastOf(-west)) } + SavedStop(405, "동쪽", 37.5, eastOf(east)),
+    )
+
+    private fun placeJson(stop: SavedStop, visited: Boolean) =
+        """{"placeId":${stop.placeId},"name":"${stop.name}","category":"CAFE","lat":${stop.lat},"lng":${stop.lng},"distance":10,"radius":100,"notifyRadius":150,"rewardPoint":100,"expectedPoint":100,"isHot":false,"hotType":null,"visitedBefore":$visited,"isCompleted":false}"""
+
+    // 추천은 만든 자리에서 3km 안의 장소를 주므로, 서쪽 3km에 4곳·동쪽 3km에 1곳이면 가운데에서 가장 먼 곳이 4.8km.
+    // 여유 300m를 더하면 5.1km라 서버 상한(5000m)으로 자름 (넘겨 보내면 요청이 실패해 "불러오지 못했어요"가 됨). 다섯 곳은 모두 원 안
+    @Test
+    fun progressSearchRadiusIsCappedForScatteredStops() {
+        val saved = scattered(west = 3_000.0, east = 3_000.0)
+        val course = interestCourse(cafeKind, saved)!!
+        val search = courseSearch(course)
+        val center = GeoPoint(search.lat, search.lng)
+        val farthest = course.stops.maxOf { distanceMeters(center, GeoPoint(it.lat, it.lng)) }
+        assertEquals(4_800.0, farthest, 5.0)
+        assertTrue(farthest + COURSE_SEARCH_MARGIN_M > COURSE_SEARCH_MAX_M) // 자르지 않으면 상한을 넘음
+        assertEquals(5_000, search.radius)
+        assertTrue(course.stops.all { distanceMeters(center, GeoPoint(it.lat, it.lng)) <= search.radius })
+
+        // 요청은 반경 5000으로 나가고, 응답의 다섯 곳을 모두 찾음 ("준비 중" 없음)
+        val calls = FakeCalls(200, ok("""{"places":[${saved.stops.joinToString(",") { placeJson(it, visited = it.name == "동쪽") }}]}"""))
+        val result = runBlocking { loadCourseProgress(course, createApiService(calls)) }.getOrThrow()
+        assertEquals("5000", calls.requests.single().url.queryParameter("radius"))
+        assertEquals(5, result.items.count { it.place != null })
+        assertEquals(1, result.done)
+        assertEquals("서쪽1", result.next?.name)
+    }
+
+    // 가까이 모인 코스는 자르지 않음: 가장 먼 장소까지의 거리 + 여유 그대로
+    @Test
+    fun progressSearchRadiusIsNotCappedForNearbyStops() {
+        val search = courseSearch(cafeCourse) // 약 111m 간격의 다섯 곳: 가운데에서 가장 먼 곳이 약 222m
+        assertEquals(222.0 + COURSE_SEARCH_MARGIN_M, search.radius.toDouble(), 5.0)
+        assertTrue(search.radius < COURSE_SEARCH_MAX_M)
+    }
+
+    // 상한보다 넓게 퍼진 코스(서버의 장소 좌표가 바뀌는 등): 원을 5000m로 자르고, 원 밖의 장소는 응답에 없어서 "준비 중".
+    // 원 안의 곳을 다 가 보면 다음 목적지가 없지만 완주는 아님 → 카드는 "나머지는 준비 중"과 [새 코스 받기] (MyPageInterestCourseTest)
+    @Test
+    fun stopsOutsideTheCappedCircleAreNotReady() {
+        val saved = scattered(west = 100.0, east = 12_000.0)
+        val course = interestCourse(cafeKind, saved)!!
+        val search = courseSearch(course)
+        assertEquals(5_000, search.radius)
+        val center = GeoPoint(search.lat, search.lng)
+        val (inside, outside) = saved.stops.partition { distanceMeters(center, GeoPoint(it.lat, it.lng)) <= search.radius }
+        assertEquals(listOf("서쪽1", "서쪽2", "서쪽3", "서쪽4"), inside.map { it.name })
+        assertEquals(listOf("동쪽"), outside.map { it.name })
+
+        // 서버는 원 안의 장소만 줌 (모두 가 본 곳)
+        val calls = FakeCalls(200, ok("""{"places":[${inside.joinToString(",") { placeJson(it, visited = true) }}]}"""))
+        val result = runBlocking { loadCourseProgress(course, createApiService(calls)) }.getOrThrow()
+        assertEquals("5000", calls.requests.single().url.queryParameter("radius"))
+        assertEquals(4, result.done)
+        assertEquals(5, result.total)
+        assertNull(result.items.last().place) // 동쪽 = 준비 중
+        assertNull(result.nextPlace)
+        assertFalse(result.complete)
+        assertEquals("4/5 · 나머지는 준비 중", courseCardText(result))
     }
 }

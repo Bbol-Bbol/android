@@ -29,11 +29,19 @@ data class SavedCourses(val interests: List<String> = emptyList(), val courses: 
     /** 관심 카테고리를 바꿔 끼움. 코스는 그대로 */
     fun withInterests(interests: List<String>): SavedCourses = copy(interests = interests)
 
-    /** 코스를 넣음. 같은 카테고리의 코스가 있으면 그 자리에서 바꿔 끼움 (완주 뒤 [새 코스 받기]) */
+    /** 코스를 넣음. 같은 카테고리의 코스가 있으면 그 자리에서 바꿔 끼움 ([새 코스 받기]) */
     fun withCourse(course: SavedCourse): SavedCourses =
         if (courses.any { it.category == course.category }) copy(courses = courses.map { if (it.category == course.category) course else it })
         else copy(courses = courses + course)
 }
+
+/**
+ * 관심사 코스를 처음 만들어 봤는데 못 만든 마지막 시도 (카테고리마다 하나). 앱이 켜져 있는 동안만 기억하고 휴대폰에 저장하지 않음.
+ * 마이 탭에 들어올 때마다 같은 자리에서 추천을 다시 받지 않으려는 것 (ui/course/InterestCourse.kt의 coursesToMake)
+ *   lat, lng = 추천을 받은 내 위치
+ *   failed   = 추천 요청이 실패함(true) / 요청은 됐는데 주변에 장소가 적음(false)
+ */
+data class MakeAttempt(val lat: Double, val lng: Double, val failed: Boolean)
 
 /**
  * 저장해 둔 글자(JSON)를 관심사 코스로 읽음. 저장한 적이 없으면(null) 빈 값, 못 읽으면(모양이 바뀜 등)도 빈 값
@@ -60,6 +68,11 @@ object InterestCourseStore {
     private val _saved = MutableStateFlow(SavedCourses())
     val saved = _saved.asStateFlow()
 
+    /** 카테고리 코드 → 그 코스를 못 만든 마지막 시도. 앱이 켜져 있는 동안만 (저장하지 않음). 로그아웃하면 비움 */
+    @Volatile
+    var attempts: Map<String, MakeAttempt> = emptyMap()
+        private set
+
     /** BbolApp.onCreate에서 한 번 호출 */
     fun init(context: Context) {
         prefs = context.applicationContext.getSharedPreferences("interest_courses", Context.MODE_PRIVATE)
@@ -72,8 +85,16 @@ object InterestCourseStore {
     /** 만든 코스를 저장함. 같은 카테고리의 코스가 있으면 바꿈 */
     fun put(course: SavedCourse) = save(_saved.value.withCourse(course))
 
+    /** category의 코스를 만들어 본 결과를 기억함. attempt = 못 만든 시도, 만들었으면 null (기억을 지움) */
+    fun noteAttempt(category: String, attempt: MakeAttempt?) {
+        attempts = if (attempt == null) attempts - category else attempts + (category to attempt)
+    }
+
     /** 로그아웃·탈퇴 시 (TokenStore.clear). 다음에 로그인한 계정에 앞 사람의 코스가 보이지 않게 */
-    fun clear() = save(SavedCourses())
+    fun clear() {
+        attempts = emptyMap()
+        save(SavedCourses())
+    }
 
     private fun save(courses: SavedCourses) {
         if (courses == _saved.value) return

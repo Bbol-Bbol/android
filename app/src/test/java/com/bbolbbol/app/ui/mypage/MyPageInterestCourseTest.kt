@@ -1,6 +1,7 @@
 package com.bbolbbol.app.ui.mypage
 
 import com.bbolbbol.app.data.ApiException
+import com.bbolbbol.app.data.MakeAttempt
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
@@ -10,11 +11,13 @@ import com.bbolbbol.app.data.SavedStop
 import com.bbolbbol.app.ui.course.CourseDraft
 import com.bbolbbol.app.ui.course.CourseNotice
 import com.bbolbbol.app.ui.course.CourseProgress
+import com.bbolbbol.app.ui.course.CourseSpot
 import com.bbolbbol.app.ui.course.CourseState
 import com.bbolbbol.app.ui.course.PALACE_TOUR
 import com.bbolbbol.app.ui.course.QuestCourse
 import com.bbolbbol.app.ui.course.courseEntries
 import com.bbolbbol.app.ui.course.courseProgress
+import com.bbolbbol.app.ui.course.coursesToMake
 import com.bbolbbol.app.ui.course.draftInterestCourse
 import com.bbolbbol.app.ui.title.TitleCode
 import com.bbolbbol.app.ui.title.earnedTitles
@@ -27,7 +30,8 @@ import org.junit.Test
 
 /**
  * 마이페이지 연작 퀘스트 카드에서 코스가 여럿일 때 (MyPageScreen.kt의 코스 상태, MyPageCourseCard.kt의 버튼과 문구):
- * 보이는 코스, 코스마다의 상태 바꾸기, 다시 받기, 늦게 온 응답, 코스 만들기·새 코스 받기의 결과, 버튼 자리와 진행 한 줄.
+ * 보이는 코스, 코스마다의 상태 바꾸기, 다시 받기, 늦게 온 응답, 코스 만들기·새 코스 받기의 결과, 버튼 자리와 진행 한 줄,
+ * 지금 있는 곳에서 먼 코스, 못 만든 코스를 다시 받는 조건.
  * 코스 목록과 코스 만들기의 규칙은 ui/course/InterestCourseTest, 도장 칸 모양은 MyPageCourseCardTest
  */
 class MyPageInterestCourseTest {
@@ -55,9 +59,9 @@ class MyPageInterestCourseTest {
 
     // ---------------- 보이는 코스 ----------------
 
-    // 처음 상태는 궁궐 순례 하나 (전과 같은 카드). 관심사를 받으면 목록의 첫 코스가 보이고, 칩을 고르면 그 코스
+    // 처음 상태는 궁궐 순례 하나 (전과 같은 카드). 관심사를 받으면 코스가 있는 첫 자리가 보이고, 칩을 고르면 그 코스
     @Test
-    fun shownCourseIsFirstUntilPicked() {
+    fun shownCourseIsFirstMadeUntilPicked() {
         val initial = MyPageUiState()
         assertEquals(listOf("PALACE_TOUR"), initial.courseEntries.map { it.code })
         assertEquals("PALACE_TOUR", initial.courseShown.code)
@@ -66,10 +70,25 @@ class MyPageInterestCourseTest {
         val loaded = initial.withCourseEntries(entries)
         assertEquals("INTEREST_CAFE", loaded.courseShown.code)
         assertEquals("PALACE_TOUR", loaded.copy(coursePicked = "PALACE_TOUR").courseShown.code)
-        // 고른 코스가 목록에서 빠지면(관심사를 바꿈, 온보딩을 못 받음) 첫 코스로 돌아감
+        // 고른 코스가 목록에서 빠지면(관심사를 바꿈, 온보딩을 못 받음) 코스가 있는 첫 자리로 돌아감
         val picked = loaded.copy(coursePicked = "INTEREST_PARK")
-        assertEquals("INTEREST_PARK", picked.courseShown.code)
+        assertEquals("INTEREST_PARK", picked.courseShown.code) // 아직 못 만든 코스의 칩도 고르면 보임
         assertEquals("PALACE_TOUR", picked.withCourseEntries(courseEntries(emptyList())).courseShown.code)
+    }
+
+    // 관심사 코스를 아직 못 만들었으면(내 위치를 기다림) 빈 칸 대신 궁궐 순례가 먼저 보이고, 코스가 만들어지면 그 코스로 바뀜
+    @Test
+    fun shownCourseMovesToTheCourseOnceItIsMade() {
+        val waiting = MyPageUiState().withCourseEntries(courseEntries(listOf("CAFE", "PARK")))
+        assertEquals("PALACE_TOUR", waiting.courseShown.code)
+        val draft = draftInterestCourse("PARK", section("PARK", recommended(1, "PARK"), recommended(2, "PARK"), recommended(3, "PARK")))
+        draft as CourseDraft.Made
+        val made = waiting.courseMade(waiting.courseEntries[1], draft, renew = false, entries = courseEntries(listOf("CAFE", "PARK"), listOf(draft.saved)))
+        assertEquals("INTEREST_PARK", made.courseShown.code) // 카페는 아직 없어서 둘째 관심사의 코스
+        // 사용자가 궁궐 순례 칩을 골라 둔 뒤라면 그대로 궁궐 순례
+        val pickedPalace = waiting.copy(coursePicked = "PALACE_TOUR")
+            .courseMade(waiting.courseEntries[1], draft, renew = false, entries = courseEntries(listOf("CAFE", "PARK"), listOf(draft.saved)))
+        assertEquals("PALACE_TOUR", pickedPalace.courseShown.code)
     }
 
     // ---------------- 코스마다의 상태 ----------------
@@ -209,10 +228,22 @@ class MyPageInterestCourseTest {
         // 진행률을 처음 받는 중이면 꺼진 버튼으로 자리만
         assertEquals(CourseAction.WAIT, courseAction(cafe, CourseState(loading = true)))
         assertEquals(CourseAction.WAIT, courseAction(palace, CourseState()))
-        // 요청 실패, 아직 못 만든 코스는 버튼 없음
+        // 진행률 요청이 실패하면 버튼 없음
         assertEquals(CourseAction.NONE, courseAction(cafe, CourseState(failed = true)))
-        assertEquals(CourseAction.NONE, courseAction(park, CourseState()))
-        assertEquals(CourseAction.NONE, courseAction(park, CourseState(making = true)))
+    }
+
+    // 아직 못 만든 관심사 코스: 만드는 중이거나 내 위치를 기다리는 동안에도 꺼진 버튼으로 자리를 잡음 (코스가 만들어질 때 카드 높이가 그대로)
+    @Test
+    fun missingCourseKeepsTheButtonSlot() {
+        assertEquals(CourseAction.WAIT, courseAction(park, CourseState())) // 내 위치를 기다리는 중이거나 곧 만듦
+        assertEquals(CourseAction.WAIT, courseAction(park, CourseState(making = true)))
+        // 주변에 장소가 적어 못 만들었으면 버튼 없음 (다른 동네로 가야 만들어짐)
+        assertEquals(CourseAction.NONE, courseAction(park, CourseState(notice = CourseNotice.TOO_FEW)))
+        // 추천 요청이 실패했으면 [다시 시도]. 눌렀는데 내 위치를 모를 때도 버튼은 그대로
+        assertEquals(CourseAction.RETRY, courseAction(park, CourseState(notice = CourseNotice.FAILED)))
+        assertEquals(CourseAction.RETRY, courseAction(park, CourseState(notice = CourseNotice.NO_LOCATION)))
+        // 먼 코스 표시는 아직 없는 코스에는 뜻이 없음
+        assertEquals(CourseAction.WAIT, courseAction(park, CourseState(), far = true))
     }
 
     // 남은 곳이 모두 서버에서 사라져("준비 중") 더 갈 수 없는 관심사 코스도 새 코스를 받을 수 있음. 궁궐 순례는 버튼 없음
@@ -222,6 +253,104 @@ class MyPageInterestCourseTest {
         assertFalse(stuck.complete)
         assertEquals(CourseAction.RENEW, courseAction(cafe, CourseState(progress = stuck)))
         assertEquals(CourseAction.NONE, courseAction(palace, CourseState(progress = courseProgress(PALACE_TOUR, emptyList()))))
+        // 진행률 요청의 원(5000m) 밖에 한 곳이 남고 나머지는 다 가 봄: 다음 목적지가 없고 완주도 아님 → 새 코스 받기
+        val oneOutside = courseProgress(
+            cafeCourse.stops,
+            cafeCourse.stops.mapIndexed { index, stop ->
+                if (index == 4) null
+                else Place(placeId = stop.placeId!!, name = stop.name, lat = stop.lat, lng = stop.lng, isHot = false, isCompleted = false, visitedBefore = true)
+            },
+        )
+        assertEquals(4, oneOutside.done)
+        assertFalse(oneOutside.complete)
+        assertNull(oneOutside.nextPlace)
+        val state = CourseState(progress = oneOutside)
+        assertEquals(CourseAction.RENEW, courseAction(cafe, state))
+        assertEquals("4/5 · 나머지는 준비 중", courseLine(cafe, state, oneOutside, locationKnown = true))
+        assertEquals("새 코스 받기", courseRenewLabel(cafe, state, far = false))
+    }
+
+    // ---------------- 지금 있는 곳에서 먼 코스 ----------------
+
+    // 새로 잰 내 위치가 코스 가운데에서 3km 넘게 떨어져 있으면 먼 코스. 위치를 모르거나 궁궐 순례, 아직 없는 코스는 아님
+    @Test
+    fun farFromCourseNeedsAFreshLocationAndAnInterestCourse() {
+        val s = state()
+        assertNull(s.courseAt)
+        assertFalse(s.farFromCourse(cafe)) // 내 위치를 모름
+        val near = s.copy(courseAt = CourseSpot(37.502, 127.0)) // 카페 코스의 가운데
+        assertFalse(near.farFromCourse(cafe))
+        val away = s.copy(courseAt = CourseSpot(37.402, 127.0)) // 남쪽으로 약 11km (다른 동네)
+        assertTrue(away.farFromCourse(cafe))
+        assertFalse(away.farFromCourse(park)) // 아직 못 만든 코스
+        assertFalse(away.farFromCourse(palace)) // 궁궐 순례는 고정 코스라 멀어도 그대로
+    }
+
+    // 먼 관심사 코스는 완주 전에도 새 코스를 받을 수 있음: 한 줄과 버튼 글자가 바뀜. 궁궐 순례는 멀어도 길잡이 그대로
+    @Test
+    fun farInterestCourseOffersANearbyCourse() {
+        val two = progress(cafeCourse, 0, 1)
+        val state = CourseState(progress = two)
+        assertEquals(CourseAction.GUIDE, courseAction(cafe, state, far = false))
+        assertEquals(CourseAction.RENEW, courseAction(cafe, state, far = true))
+        assertEquals("2/5 · 지금 있는 곳에서 멀어요", courseLine(cafe, state, two, locationKnown = true, far = true))
+        assertEquals("이 근처로 새 코스 받기", courseRenewLabel(cafe, state, far = true))
+        assertEquals("새 코스를 받는 중…", courseRenewLabel(cafe, state.copy(making = true), far = true))
+        // 진행률을 아직 못 받았으면 자리만, 요청이 실패했으면 버튼 없음 (멀어도)
+        assertEquals(CourseAction.WAIT, courseAction(cafe, CourseState(loading = true), far = true))
+        assertEquals(CourseAction.NONE, courseAction(cafe, CourseState(failed = true), far = true))
+
+        // 완주한 코스는 멀어도 완주 문구와 [새 코스 받기] 그대로
+        val done = progress(cafeCourse, 0, 1, 2, 3, 4)
+        assertEquals(CourseAction.RENEW, courseAction(cafe, CourseState(progress = done), far = true))
+        assertEquals("5/5 · 완주했어요!", courseLine(cafe, CourseState(progress = done), done, locationKnown = true, far = true))
+        assertEquals("새 코스 받기", courseRenewLabel(cafe, CourseState(progress = done), far = true))
+
+        // 궁궐 순례는 멀어도 길잡이와 다음 목적지 그대로 (새 코스가 없음)
+        val palaceOne = progress(PALACE_TOUR, 0)
+        assertEquals(CourseAction.GUIDE, courseAction(palace, CourseState(progress = palaceOne), far = true))
+        assertEquals("1/5 · 다음: 창덕궁", courseLine(palace, CourseState(progress = palaceOne), palaceOne, locationKnown = true, far = true))
+    }
+
+    // ---------------- 못 만든 코스를 다시 받는 조건 ----------------
+
+    // 마이 탭에 다시 들어왔을 때: 못 만들었던 코스는 추천을 다시 받는 대신 지난번 까닭을 바로 다시 보임
+    @Test
+    fun rememberedAttemptsShowTheirNoticeAgain() {
+        val list = courseEntries(listOf("CAFE", "PARK", "MUSEUM"), listOf(savedCafes())) // 카페만 만들어 둠
+        val attempts = mapOf("PARK" to MakeAttempt(37.5, 127.0, failed = false), "MUSEUM" to MakeAttempt(37.5, 127.0, failed = true))
+        val reloaded = MyPageUiState().coursesReloading(list).withMakeAttempts(attempts)
+        assertEquals(CourseState(notice = CourseNotice.TOO_FEW), reloaded.courseState("INTEREST_PARK"))
+        assertEquals(CourseState(notice = CourseNotice.FAILED), reloaded.courseState("INTEREST_MUSEUM"))
+        assertEquals(CourseAction.NONE, courseAction(list[1], reloaded.courseState("INTEREST_PARK")))
+        assertEquals(CourseAction.RETRY, courseAction(list[2], reloaded.courseState("INTEREST_MUSEUM")))
+        // 만들어 둔 코스와 궁궐 순례에는 까닭을 붙이지 않음 (기억이 남아 있어도)
+        val withCafe = reloaded.withMakeAttempts(attempts + ("CAFE" to MakeAttempt(37.5, 127.0, failed = true)) + ("HERITAGE" to MakeAttempt(37.5, 127.0, failed = true)))
+        assertNull(withCafe.courseState("INTEREST_CAFE").notice)
+        assertNull(withCafe.palaceCourse.notice)
+        // 기억이 없으면 그대로
+        assertSame(reloaded, reloaded.withMakeAttempts(emptyMap()))
+    }
+
+    // 만드는 중인 자리와 이미 까닭이 보이는 자리는 기억으로 덮지 않음
+    @Test
+    fun rememberedAttemptsDoNotOverrideWhatIsShown() {
+        val attempts = mapOf("PARK" to MakeAttempt(37.5, 127.0, failed = true))
+        val making = state(park.code to CourseState(making = true))
+        assertEquals(CourseState(making = true), making.withMakeAttempts(attempts).courseState(park.code))
+        val noLocation = state(park.code to CourseState(notice = CourseNotice.NO_LOCATION))
+        assertEquals(CourseNotice.NO_LOCATION, noLocation.withMakeAttempts(attempts).courseState(park.code).notice)
+    }
+
+    // 500m 넘게 움직여 다시 만들기 시작하면 지난번 까닭이 지워지고, 만들어지면 코스가 보임
+    @Test
+    fun movedFarEnoughMakesTheCourseAgain() {
+        val attempts = mapOf("PARK" to MakeAttempt(37.5, 127.0, failed = false))
+        val shown = state().withMakeAttempts(attempts)
+        assertEquals(CourseNotice.TOO_FEW, shown.courseState(park.code).notice)
+        // 같은 자리: 다시 받을 코스가 없음. 다른 동네(약 1.1km): 공원 코스를 다시 받음
+        assertEquals(emptyList<String>(), coursesToMake(shown.courseEntries, attempts, CourseSpot(37.5, 127.0)).map { it.code })
+        assertEquals(listOf(park.code), coursesToMake(shown.courseEntries, attempts, CourseSpot(37.51, 127.0)).map { it.code })
     }
 
     // ---------------- 진행 한 줄 ----------------

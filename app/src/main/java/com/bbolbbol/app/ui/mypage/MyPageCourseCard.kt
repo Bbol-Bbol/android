@@ -42,11 +42,13 @@ import androidx.lifecycle.compose.dropUnlessResumed
 import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.ui.course.CourseEntry
 import com.bbolbbol.app.ui.course.CourseItem
+import com.bbolbbol.app.ui.course.CourseNotice
 import com.bbolbbol.app.ui.course.CourseProgress
 import com.bbolbbol.app.ui.course.CourseState
 import com.bbolbbol.app.ui.course.INTEREST_COURSE_SIZE
 import com.bbolbbol.app.ui.course.courseCardText
 import com.bbolbbol.app.ui.course.courseEmptyText
+import com.bbolbbol.app.ui.course.courseFarText
 import com.bbolbbol.app.ui.course.courseNoticeText
 import com.bbolbbol.app.ui.course.interestCourseKind
 import com.bbolbbol.app.ui.theme.PawIcon
@@ -71,12 +73,15 @@ import com.bbolbbol.app.ui.theme.PawIcon
 //   [          다음 목적지 길잡이          ]
 //
 // - 코스 칩: 내 관심 카테고리 순서대로, 궁궐 순례는 관심사에 유적지가 없으면 맨 끝. 관심사에서 온 칩에는 작은 "관심사" 표시.
-//   고른 칩은 연보라 바탕 + 보라 테두리. 처음에는 목록의 첫 코스
+//   고른 칩은 연보라 바탕 + 보라 테두리. 처음에는 코스가 실제로 있는 첫 자리 (ui/course/의 selectedEntry)
 // - 도장 칸: 가 본 곳 = 보라로 채운 원 + 흰 체크, 안 가 본 곳 = 빈 원(다음 목적지는 보라 테두리), 서버에서 못 찾은 곳 = 회색 점선 원 "준비 중"
 // - 찾은 장소의 칸을 누르면 지도 탭에서 그 장소의 의뢰서를 엶 (의뢰서에 연작 퀘스트 띠가 보임)
 // - [다음 목적지 길잡이]: 다음 목적지를 진행 중인 퀘스트로 수락하고 지도 탭의 길잡이로 감. 다음 목적지가 없으면 버튼이 없음
 // - 관심사 코스를 완주하면 "5/5 · 완주했어요!"와 [새 코스 받기]: 주변 추천을 다시 받아 안 가 본 곳으로 새 코스를 만듦. 궁궐 순례는 완주해도 그대로
-// - 관심사 코스를 아직 못 만들었으면(내 위치를 모름, 주변에 장소가 적음) 옅은 빈 원 다섯 칸과 안내 한 줄
+// - 지금 있는 곳이 관심사 코스에서 멀면(3km 넘게) 완주 전에도 "2/5 · 지금 있는 곳에서 멀어요"와 [이 근처로 새 코스 받기]
+// - 관심사 코스를 아직 못 만들었으면(내 위치를 모름, 주변에 장소가 적음) 옅은 빈 원 다섯 칸과 안내 한 줄. 추천 요청이 실패했으면 [다시 시도]
+// - 카드 높이를 고정함: 도장 칸의 이름은 코스와 상관없이 늘 두 줄 자리, 코스를 만드는 중이거나 내 위치를 기다릴 때도 꺼진 버튼으로 버튼 자리를 잡음
+//   → 칩을 바꾸거나 코스가 만들어질 때 아래 카드들이 오르내리지 않음
 // - 쓰는 값: MyPageUiState.courseEntries / coursePicked / courseStates (마이 탭에 들어올 때마다 코스마다 GET /places 한 번, 캐시 없음)
 // =====================================================================================
 
@@ -86,38 +91,74 @@ private val STAMP_SIZE = 44.dp
 /** 제목 줄 앞의 동그란 배지 크기 (코스가 하나일 때의 "(궁) 궁궐 순례") */
 private val COURSE_BADGE_SIZE = 24.dp
 
+/**
+ * 도장 칸의 장소 이름 줄 수. 코스와 상관없이 늘 두 줄 자리를 잡음 (궁 이름처럼 한 줄인 이름도):
+ * 관심사 코스의 가게 이름은 길어서 두 줄이 필요하고, 코스마다 줄 수가 다르면 칩을 바꿀 때 카드 높이가 달라짐
+ */
+private const val STAMP_NAME_LINES = 2
+
 /** 카드 맨 아래 버튼 자리에 둘 것 (courseAction) */
 internal enum class CourseAction {
     GUIDE, // [다음 목적지 길잡이]
-    RENEW, // [새 코스 받기]: 관심사 코스를 완주했거나, 남은 곳이 모두 "준비 중"이라 더 갈 수 없음
-    WAIT, // 진행률을 처음 받는 중: 꺼진 [다음 목적지 길잡이]로 자리만 잡아 둠 → 진행률이 오면서 아래 카드들이 밀려 내려가지 않음
-    NONE, // 버튼 없음: 코스를 아직 못 만듦, 요청 실패, 궁궐 순례 완주
+    RENEW, // [새 코스 받기]: 관심사 코스를 완주했거나, 남은 곳이 모두 "준비 중"이라 더 갈 수 없거나, 지금 있는 곳에서 멂
+    RETRY, // [다시 시도]: 추천 요청이 실패해 관심사 코스를 못 만듦 (같은 자리에서는 자동으로 다시 받지 않아서 버튼으로 다시 받음)
+    WAIT, // 꺼진 [다음 목적지 길잡이]로 자리만 잡아 둠: 진행률을 처음 받는 중, 관심사 코스를 만드는 중, 코스를 만들 내 위치를 기다리는 중
+    //      → 진행률이 오거나 코스가 만들어지면서 아래 카드들이 밀려 내려가지 않음
+    NONE, // 버튼 없음: 주변에 장소가 적어 코스를 못 만듦, 진행률 요청 실패, 궁궐 순례 완주
 }
 
-/** 코스 자리 entry와 그 상태 state로 버튼 자리에 둘 것을 정함 */
-internal fun courseAction(entry: CourseEntry, state: CourseState): CourseAction {
-    if (entry.course == null || state.failed) return CourseAction.NONE
+/**
+ * 코스 자리 entry와 그 상태 state로 버튼 자리에 둘 것을 정함.
+ *   far = 지금 있는 곳이 그 코스에서 먼지 (MyPageUiState.courseFar). 관심사 코스만 봄: 멀면 완주 전에도 새 코스를 받을 수 있음
+ */
+internal fun courseAction(entry: CourseEntry, state: CourseState, far: Boolean = false): CourseAction {
+    // 아직 못 만든 관심사 코스: 까닭이 없으면 만드는 중이거나 내 위치를 기다리는 중
+    if (entry.course == null) return when (state.notice) {
+        null -> CourseAction.WAIT
+        CourseNotice.TOO_FEW -> CourseAction.NONE
+        else -> CourseAction.RETRY // 추천 요청 실패, [다시 시도]를 눌렀는데 내 위치를 모름
+    }
+    if (state.failed) return CourseAction.NONE
     val progress = state.progress ?: return CourseAction.WAIT
     return when {
+        entry.generated && (far || progress.nextPlace == null) -> CourseAction.RENEW
         progress.nextPlace != null -> CourseAction.GUIDE
-        entry.generated -> CourseAction.RENEW
         else -> CourseAction.NONE
     }
 }
 
+/** 관심사 코스가 지금 있는 곳에서 멀어서 카드가 "멀어요"로 바뀌는지: 다음 목적지가 남아 있을 때만 (완주했거나 막힌 코스는 그 문구가 먼저) */
+private fun farLine(entry: CourseEntry, progress: CourseProgress, far: Boolean): Boolean =
+    far && entry.generated && progress.nextPlace != null
+
 /**
  * 도장 칸 아래의 진행 한 줄.
  *   코스를 아직 못 만듦 → 까닭이나 "만드는 중" (ui/course/의 courseEmptyText)
- *   진행률을 받음      → "1/5 · 다음: 창덕궁" / "5/5 · 완주했어요!" (courseCardText)
+ *   진행률을 받음      → "1/5 · 다음: 창덕궁" / "5/5 · 완주했어요!" (courseCardText).
+ *                       관심사 코스가 지금 있는 곳에서 멀면 "2/5 · 지금 있는 곳에서 멀어요" (courseFarText)
  *   요청이 실패함      → "불러오지 못했어요" (장소를 못 찾은 "준비 중"과 다름)
  *   그 밖             → 받는 중이거나 아직 받기 전
  *   progress = 카드에 보일 진행률 (실패했으면 전에 받은 값을 쓰지 않으므로 null)
+ *   locationKnown = 코스를 만들 내 위치(새로 잰 위치)를 아는지, far = 지금 있는 곳이 그 코스에서 먼지
  */
-internal fun courseLine(entry: CourseEntry, state: CourseState, progress: CourseProgress?, locationKnown: Boolean): String = when {
+internal fun courseLine(entry: CourseEntry, state: CourseState, progress: CourseProgress?, locationKnown: Boolean, far: Boolean = false): String = when {
     entry.course == null -> courseEmptyText(interestCourseKind(entry.category)?.placeWord.orEmpty(), state, locationKnown)
-    progress != null -> courseCardText(progress)
+    progress != null -> if (farLine(entry, progress, far)) courseFarText(progress) else courseCardText(progress)
     state.failed -> "불러오지 못했어요. 마이 탭에 다시 들어와 주세요"
     else -> "진행 상황을 불러오는 중…"
+}
+
+/**
+ * [새 코스 받기] 버튼의 글자. 받는 중이면 "새 코스를 받는 중…",
+ * 지금 있는 곳에서 멀어서 완주 전에 연 버튼이면 "이 근처로 새 코스 받기", 그 밖(완주, 남은 곳이 모두 준비 중)에는 "새 코스 받기"
+ */
+internal fun courseRenewLabel(entry: CourseEntry, state: CourseState, far: Boolean): String {
+    val progress = state.progress
+    return when {
+        state.making -> "새 코스를 받는 중…"
+        progress != null && farLine(entry, progress, far) -> "이 근처로 새 코스 받기"
+        else -> "새 코스 받기"
+    }
 }
 
 /**
@@ -125,12 +166,14 @@ internal fun courseLine(entry: CourseEntry, state: CourseState, progress: Course
  *   entries = 코스 목록 (칩 줄). 하나뿐이면 칩 줄 없이 그 코스의 제목 줄을 보임
  *   shown   = 지금 보이는 코스 자리 (고른 칩)
  *   state   = 그 코스의 상태: 진행률(아직 못 받았으면 null이고 도장 칸은 옅은 빈 원), 받는 중, 실패, 만드는 중, 안내
- *   busy    = 어느 코스든 추천을 받아 만드는 중 → [새 코스 받기]를 잠깐 막음 (한 번에 하나만 만듦)
- *   locationKnown = 내 위치를 아는지. 관심사 코스를 못 만든 자리의 안내를 고름 (위치를 기다림 / 곧 만듦)
+ *   busy    = 어느 코스든 추천을 받아 만드는 중 → [새 코스 받기]와 [다시 시도]를 잠깐 막음 (한 번에 하나만 만듦)
+ *   locationKnown = 코스를 만들 내 위치(새로 잰 위치)를 아는지. 관심사 코스를 못 만든 자리의 안내를 고름 (위치를 기다림 / 곧 만듦)
+ *   far     = 지금 있는 곳이 보이는 코스에서 먼지 → 관심사 코스면 완주 전에도 [이 근처로 새 코스 받기]
  *   onSelect     = 코스 칩을 누름
  *   onPlaceClick = 도장 칸을 누름 → 그 장소의 의뢰서
  *   onGuideNext  = [다음 목적지 길잡이] → 다음 목적지를 수락하고 길잡이
  *   onRenew      = [새 코스 받기]
+ *   onRetry      = [다시 시도] (못 만든 관심사 코스를 다시 만들어 봄)
  */
 @Composable
 internal fun CourseCard(
@@ -139,10 +182,12 @@ internal fun CourseCard(
     state: CourseState,
     busy: Boolean,
     locationKnown: Boolean,
+    far: Boolean,
     onSelect: (code: String) -> Unit,
     onPlaceClick: (placeId: Long) -> Unit,
     onGuideNext: (next: Place) -> Unit,
     onRenew: (code: String) -> Unit,
+    onRetry: (code: String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val course = shown.course
@@ -173,12 +218,12 @@ internal fun CourseCard(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            // 도장 칸. 칸마다 같은 폭이라 장소 이름이 원 바로 아래 가운데에 옴
+            // 도장 칸. 칸마다 같은 폭이라 장소 이름이 원 바로 아래 가운데에 옴. 이름은 늘 두 줄 자리 (STAMP_NAME_LINES)
             Row(Modifier.fillMaxWidth()) {
                 if (course == null) {
                     // 아직 못 만든 관심사 코스: 옅은 빈 원만 (만든 코스와 같은 높이를 잡아 둠)
                     repeat(INTEREST_COURSE_SIZE) {
-                        CourseStamp(name = "", state = StampState.UNKNOWN, nameLines = 2, onClick = null, modifier = Modifier.weight(1f))
+                        CourseStamp(name = "", state = StampState.UNKNOWN, onClick = null, modifier = Modifier.weight(1f))
                     }
                 } else {
                     course.stops.forEachIndexed { index, stop ->
@@ -186,8 +231,6 @@ internal fun CourseCard(
                         CourseStamp(
                             name = stop.name,
                             state = stampState(item, isNext = item != null && item.stop == progress?.next),
-                            // 관심사 코스의 장소 이름(가게 이름)은 길어서 두 줄까지. 궁 이름은 한 줄
-                            nameLines = if (shown.generated) 2 else 1,
                             // 찾은 장소만 눌림. dropUnlessResumed: 연타해도 지도 탭으로 한 번만 넘어감
                             onClick = item?.place?.let { place -> dropUnlessResumed { onPlaceClick(place.placeId) } },
                             modifier = Modifier.weight(1f),
@@ -196,10 +239,10 @@ internal fun CourseCard(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            // 진행 한 줄: "1/5 · 다음: 창덕궁" / "5/5 · 완주했어요!" / 받는 중 / 실패 / 코스를 못 만든 까닭.
+            // 진행 한 줄: "1/5 · 다음: 창덕궁" / "5/5 · 완주했어요!" / "2/5 · 지금 있는 곳에서 멀어요" / 받는 중 / 실패 / 코스를 못 만든 까닭.
             // 한 줄로 자르지 않음: 좁은 화면이나 큰 글자 설정에서 안내가 "…"으로 잘리지 않고 다음 줄로 넘어가게
             Text(
-                courseLine(shown, state, progress, locationKnown),
+                courseLine(shown, state, progress, locationKnown, far),
                 style = MaterialTheme.typography.bodyMedium,
                 color = when {
                     progress?.complete == true -> colors.primary
@@ -218,7 +261,7 @@ internal fun CourseCard(
                     color = colors.onSurfaceVariant,
                 )
             }
-            when (courseAction(shown, state)) {
+            when (courseAction(shown, state, far)) {
                 CourseAction.GUIDE, CourseAction.WAIT -> {
                     val next = progress?.nextPlace
                     Spacer(Modifier.height(12.dp))
@@ -241,7 +284,18 @@ internal fun CourseCard(
                         modifier = Modifier.fillMaxWidth().height(44.dp),
                         shape = CircleShape,
                     ) {
-                        Text(if (state.making) "새 코스를 받는 중…" else "새 코스 받기", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text(courseRenewLabel(shown, state, far), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
+                CourseAction.RETRY -> {
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { onRetry(shown.code) },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        shape = CircleShape,
+                    ) {
+                        Text("다시 시도", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
                 CourseAction.NONE -> Unit
@@ -327,12 +381,11 @@ internal fun stampState(item: CourseItem?, isNext: Boolean): StampState = when {
 }
 
 /**
- * 도장 칸: 원 + 아래 장소 이름.
- *   nameLines = 이름 줄 수. 늘 이 줄 수만큼 자리를 잡아서(짧은 이름도) 코스 안의 칸과 카드 높이가 이름 길이에 따라 달라지지 않음
- *   onClick   = 눌렀을 때 (그 장소의 의뢰서). null이면 눌리지 않음 (못 찾은 곳, 아직 못 받음)
+ * 도장 칸: 원 + 아래 장소 이름. 이름은 늘 STAMP_NAME_LINES줄 자리를 잡아서(짧은 이름도) 칸과 카드 높이가 이름 길이나 코스에 따라 달라지지 않음
+ *   onClick = 눌렀을 때 (그 장소의 의뢰서). null이면 눌리지 않음 (못 찾은 곳, 아직 못 받음)
  */
 @Composable
-private fun CourseStamp(name: String, state: StampState, nameLines: Int, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun CourseStamp(name: String, state: StampState, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(
         // 칸 전체(원 + 이름)가 눌림. 물결은 둥근 네모 안에만
@@ -374,7 +427,7 @@ private fun CourseStamp(name: String, state: StampState, nameLines: Int, onClick
             }
         }
         Spacer(Modifier.height(6.dp))
-        // 한 줄(궁 이름)이나 두 줄(가게 이름). 넘치면 끝이 "…"
+        // 두 줄 자리 (궁 이름처럼 짧으면 첫 줄만 참). 넘치면 끝이 "…"
         Text(
             name,
             modifier = Modifier.padding(horizontal = 2.dp),
@@ -385,8 +438,8 @@ private fun CourseStamp(name: String, state: StampState, nameLines: Int, onClick
                 else -> colors.onSurface
             },
             textAlign = TextAlign.Center,
-            minLines = nameLines,
-            maxLines = nameLines,
+            minLines = STAMP_NAME_LINES,
+            maxLines = STAMP_NAME_LINES,
             overflow = TextOverflow.Ellipsis,
         )
     }
