@@ -87,13 +87,20 @@ class QuestScrollTest {
     }
 
     @Test
-    fun thePlaceNameBreaksOnlyAtSpaces() {
+    fun thePlaceNameBreaksOnlyAtSpacesAndBeforeAnOpeningBracket() {
         val joiner = "\u2060" // 줄바꿈 금지 문자 (폭 없음)
         // 붙어 있는 글자 사이마다 넣고, 띄어쓰기 앞뒤에는 넣지 않음 → 띄어쓰기에서만 줄이 바뀜
         assertEquals("경${joiner}복${joiner}궁", keepWordsTogether("경복궁"))
         assertEquals("스${joiner}타${joiner}벅${joiner}스 노${joiner}량${joiner}진${joiner}역${joiner}점", keepWordsTogether("스타벅스 노량진역점"))
         // 보이는 글자는 그대로
         assertEquals("스타벅스 노량진역점", keepWordsTogether("스타벅스 노량진역점").replace(joiner, ""))
+        // 여는 괄호 앞에는 넣지 않음 → 괄호까지 붙여 쓴 이름이 낱말 가운데가 아니라 괄호 앞에서 다음 줄로 넘어감 ("마로니에공원 / (대학로)").
+        // 괄호와 그 안의 글, 닫는 괄호는 붙어 있음
+        assertEquals("마${joiner}로${joiner}니${joiner}에${joiner}공${joiner}원(${joiner}대${joiner}학${joiner}로${joiner})", keepWordsTogether("마로니에공원(대학로)"))
+        assertEquals("마로니에공원(대학로)", keepWordsTogether("마로니에공원(대학로)").replace(joiner, ""))
+        // 띄어 쓴 괄호는 전과 같음 (띄어쓰기에서 줄이 바뀜), 괄호로 시작하는 글은 맨 앞에 아무것도 넣지 않음
+        assertEquals("서${joiner}울${joiner}숲 (${joiner}성${joiner}수${joiner})", keepWordsTogether("서울숲 (성수)"))
+        assertEquals("(${joiner}주${joiner})${joiner}뽈${joiner}뽈", keepWordsTogether("(주)뽈뽈"))
         assertEquals("A", keepWordsTogether("A"))
         assertEquals("", keepWordsTogether(""))
     }

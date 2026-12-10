@@ -220,12 +220,15 @@ internal val STAMPED_NAME_PADDING = STAMP_SIDE + STAMP_SIZE + 4.dp - PAPER_SIDE_
 /** 도장 그림(테두리, 발바닥, 글자)을 처음 맞춘 지름. 다른 크기로 찍을 때는 안의 것을 같은 비율로 줄임 */
 private val STAMP_DESIGN_SIZE = 90.dp
 
-/** 붙어 있는 두 글자의 사이 (keepWordsTogether) */
-private val INSIDE_WORD = Regex("(?<=\\S)(?=\\S)")
+/** 붙어 있는 두 글자의 사이. 뒤 글자가 여는 괄호 "("인 곳은 뺌 (keepWordsTogether) */
+private val INSIDE_WORD = Regex("(?<=\\S)(?=[^\\s(])")
 
 /**
- * 글이 띄어쓰기에서만 줄이 바뀌게 함: 붙어 있는 글자 사이마다 줄바꿈 금지 문자(U+2060, 폭 없음)를 넣음.
- * 한글은 그냥 두면 낱말 가운데에서도 줄이 바뀌어서 "스타벅스 노량진역점"이 "스타벅스 노량진 / 역점"처럼 끊김 (지도 탭 진행 중 띠의 QuestRow와 같은 방법).
+ * 글이 띄어쓰기와 여는 괄호 앞에서만 줄이 바뀌게 함: 붙어 있는 글자 사이마다 줄바꿈 금지 문자(U+2060, 폭 없음)를 넣음.
+ * 한글은 그냥 두면 낱말 가운데에서도 줄이 바뀌어서 "스타벅스 노량진역점"이 "스타벅스 노량진 / 역점"처럼 끊김
+ * (지도 탭 진행 중 띠의 QuestRow가 설명 줄에 쓰는 것과 같은 방법. 거기는 장소 이름이 아니라서 괄호를 따로 다루지 않음).
+ * 여는 괄호 "(" 앞에는 넣지 않음: "마로니에공원(대학로)"처럼 괄호까지 붙여 쓴 이름은 통째로 한 낱말이 돼서, 도장이 찍힌 의뢰서의 좁은 이름 칸(152dp)에서
+ * 낱말 가운데 아무 데서나 끊겼음 (12-10 리뷰) → 괄호 앞에서 다음 줄로 넘어감 ("마로니에공원 / (대학로)"). 괄호와 그 안의 글, 닫는 괄호는 붙어 있음.
  * 한 낱말이 줄보다 길면 안드로이드가 그 낱말 안에서 끊으므로 글이 잘리지는 않음
  */
 internal fun keepWordsTogether(text: String): String = text.replace(INSIDE_WORD, "\u2060")
@@ -659,7 +662,7 @@ private fun QuestPaperContent(
                     Spacer(Modifier.width(10.dp))
                     Icon(PawIcon, contentDescription = null, Modifier.size(16.dp), tint = QuestTitlePaw)
                 }
-                // 장소 이름: 제목 바로 아래 크게, 가운데. 띄어쓰기에서만 줄이 바뀜 (keepWordsTogether)
+                // 장소 이름: 제목 바로 아래 크게, 가운데. 띄어쓰기와 여는 괄호 앞에서만 줄이 바뀜 (keepWordsTogether)
                 // 도착 인증을 끝낸 곳은 좌우를 도장 폭만큼 비움 (STAMPED_NAME_PADDING): 위 양 모서리의 도장이 이름 줄 높이까지 내려와서,
                 // 긴 이름이 도장 밑으로 들어가지 않고 다음 줄로 넘어가게 함.
                 //   - "임무 완료" 도장(왼쪽)이 없어도 양쪽을 똑같이 비움: 이름이 가운데에 있고, 나중에 그 도장이 찍혀도 줄이 다시 바뀌지 않음
