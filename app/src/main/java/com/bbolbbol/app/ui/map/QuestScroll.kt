@@ -136,7 +136,8 @@ import java.util.Locale
 //           / 맨 아래 연보라 버튼 한 줄 [카드 공유 | 파티 퀘스트 | 카카오맵] (카드 공유는 방금 인증했을 때만)
 //   12-10 "글이 많다"는 의견으로 줄임: 같은 말을 두 번 하던 문장을 빼고, 문장은 칩으로("인증 12"), 버튼 아래 안내 글은 작은 글씨로 (HintText)
 //   기간 한정 행사 장소(카테고리 EVENT)면 주소 아래에 기간과 행사 이미지가 붙고, 맨 아래 [카카오맵]이 [행사 정보]가 되고 그 아래 출처가 더 붙음 (QuestEvent.kt)
-//   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 구석에 비스듬히 찍힘 (ClearStamp)
+//   인증하면 분홍 발바닥 "CLEAR" 도장이 종이 오른쪽 위 모서리(제목 줄의 오른쪽)에 비스듬히 찍힘 (ClearStamp). 칩 줄과 주소 줄을 가리지 않는 자리이고,
+//   도장이 찍힌 의뢰서는 장소 이름이 좌우의 도장 자리를 비우고 다음 줄로 넘어감 (자리와 크기는 아래 "도장 자리" 상수)
 //   오늘 인증을 마친 곳은 분류 칩 줄 맨 앞에 지도의 완료 핀과 같은 회색 "오늘 완료" 칩이 붙음 (DoneTodayChip)
 //   사진까지 올려 다 끝나면 목표 줄의 점수 대신 그 아래에 분홍 "받은 점수" 한 칸이 생김 (EarnedBox, 12-10 A안. 도장은 사용자 의견으로 이전처럼 두 개 그대로 둠)
 //   재방문이면 분류 칩 줄에 옅은 "재방문" 칩이 붙음 (점수가 낮고 사진 보너스가 없는 까닭. 12-10까지 분홍 보상 칸 두 개에 있던 이름과 점수를 칩과 목표 줄로 옮김)
@@ -146,7 +147,7 @@ import java.util.Locale
 // 화면 상태는 그대로 MapUiState(MapScreen.kt)에 있고, 이 파일은 그리기만 함.
 //
 // 장소 임무 (ui/mission/): 목표 둘째 줄이 "사진 남기기" 대신 그 장소의 오늘 임무 문장("음료 한 잔 찍기")이 되고,
-//   판정하는 임무면 그 줄 끝의 점수가 사진 + 임무 보너스 합계가 되고, 임무를 해낸 사진을 올리면 보라색 "임무 완료" 도장이 CLEAR 도장 맞은편(왼쪽 위)에 찍힘.
+//   판정하는 임무면 그 줄 끝의 점수가 사진 + 임무 보너스 합계가 되고, 임무를 해낸 사진을 올리면 보라색 "임무 완료" 도장이 CLEAR 도장 맞은편(왼쪽 위 모서리)에 찍힘.
 //   규칙과 문구는 ui/mission/QuestMission.kt, 사진 판정과 결과 창은 MapScreen.kt(MapViewModel.photoTaken)
 //
 // 쓰는 API (api-docs.json, API.csv 확인):
@@ -188,6 +189,44 @@ private const val SCALLOP_D = 5
 
 /** CLEAR 도장이 기울어진 각도(도). 음수 = 왼쪽으로 기울어짐 */
 private const val STAMP_TILT = -14f
+
+// ---------------- 도장 자리 ----------------
+// CLEAR 도장은 종이 오른쪽 위 모서리, "임무 완료" 도장(ui/mission/MissionViews.kt)은 왼쪽 위 모서리: 제목 "퀘스트 의뢰서" 줄의 양옆 빈자리.
+// 두 도장이 같은 값을 써서 늘 좌우 대칭이 됨. 12-10까지는 위에서 72dp 아래, 옆에서 24dp 안쪽에 90dp 크기로 찍어서 분류 칩 줄과 주소 줄을 덮었음.
+// 치수의 근거 (360dp 폭 화면: 종이 폭 316dp, 제목 줄은 가운데 약 150dp → 양옆에 83dp씩 빔. 종이 위에서 이름 줄 52~80dp, 칩 줄 88dp~)
+//   옆 6dp + 지름 72dp = 78dp → 제목 줄의 발바닥(83dp~)에 닿지 않음
+//   위 10dp + 지름 72dp = 82dp → 칩 줄(88dp~)에 닿지 않음. 이름 줄 높이(52~80dp)까지는 내려오므로 이름은 좌우를 비움 (STAMPED_NAME_PADDING)
+
+/** 도장의 지름. 시연에서 잘 보이게 72dp보다 작게 하지 않음 (칩 줄을 가리지 않으면서 모서리에 들어가는 가장 큰 크기) */
+internal val STAMP_SIZE = 72.dp
+
+/** 종이 위 끝에서 도장까지. 위 가장자리 물결(SCALLOP_D 5dp)에 닿지 않게 */
+internal val STAMP_TOP = 10.dp
+
+/** 종이 옆 끝에서 도장까지 */
+internal val STAMP_SIDE = 6.dp
+
+/** 종이 안 내용의 좌우 여백 (QuestPaperContent의 Column) */
+internal val PAPER_SIDE_PADDING = 20.dp
+
+/**
+ * 도착 인증을 끝낸 의뢰서에서 장소 이름의 좌우에 비우는 폭: 도장의 안쪽 끝(옆 6 + 지름 72)에서 4dp 더 띄운 곳까지 = 내용 칸 기준 62dp.
+ * 긴 이름이 도장 밑으로 들어가지 않고 다음 줄로 넘어감
+ */
+internal val STAMPED_NAME_PADDING = STAMP_SIDE + STAMP_SIZE + 4.dp - PAPER_SIDE_PADDING
+
+/** 도장 그림(테두리, 발바닥, 글자)을 처음 맞춘 지름. 다른 크기로 찍을 때는 안의 것을 같은 비율로 줄임 */
+private val STAMP_DESIGN_SIZE = 90.dp
+
+/** 붙어 있는 두 글자의 사이 (keepWordsTogether) */
+private val INSIDE_WORD = Regex("(?<=\\S)(?=\\S)")
+
+/**
+ * 글이 띄어쓰기에서만 줄이 바뀌게 함: 붙어 있는 글자 사이마다 줄바꿈 금지 문자(U+2060, 폭 없음)를 넣음.
+ * 한글은 그냥 두면 낱말 가운데에서도 줄이 바뀌어서 "스타벅스 노량진역점"이 "스타벅스 노량진 / 역점"처럼 끊김 (지도 탭 진행 중 띠의 QuestRow와 같은 방법).
+ * 한 낱말이 줄보다 길면 안드로이드가 그 낱말 안에서 끊으므로 글이 잘리지는 않음
+ */
+internal fun keepWordsTogether(text: String): String = text.replace(INSIDE_WORD, "\u2060")
 
 /**
  * 의뢰서 목표 한 줄.
@@ -554,14 +593,16 @@ private fun QuestPaperContent(
     val uriHandler = LocalUriHandler.current
     val detail = ui.detail
     val error = ui.detailError
+    // 도착 인증을 끝낸 의뢰서인지 (이 시트에서 방금 인증했거나, 오늘 인증해 둔 장소). CLEAR 도장이 찍히고 장소 이름이 도장 자리를 비움
+    val stamped = ui.checkIn != null || detail?.isCompleted == true
     // 종이 안 글은 모두 가운데 정렬. 기본 글씨 = bodyMedium(14sp)에 가운데 정렬을 더해서,
     // style을 따로 주지 않은 안내 글(수락 안내, 거리 안내, 오류 등)이 여러 줄이 되어도 가운데로 모이게 함
     ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center)) {
-        // Box: 내용 위에 CLEAR 도장을 종이 오른쪽 위 구석에 겹쳐 찍기 위해 감쌈
+        // Box: 내용 위에 도장을 종이 위쪽 양 모서리에 겹쳐 찍기 위해 감쌈 (CLEAR = 오른쪽, 임무 완료 = 왼쪽)
         Box(Modifier.fillMaxWidth()) {
             Column(
                 // 위아래 여백 16dp → 20dp: 위아래 물결 가장자리(SCALLOP_D 5dp)가 글자에 닿지 않게
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
+                Modifier.fillMaxWidth().padding(horizontal = PAPER_SIDE_PADDING, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, // 칩·이름·주소·버튼을 모두 가운데에
             ) {
@@ -573,8 +614,17 @@ private fun QuestPaperContent(
                     Spacer(Modifier.width(10.dp))
                     Icon(PawIcon, contentDescription = null, Modifier.size(16.dp), tint = QuestTitlePaw)
                 }
-                // 장소 이름: 제목 바로 아래 크게, 가운데
-                Text(name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                // 장소 이름: 제목 바로 아래 크게, 가운데. 띄어쓰기에서만 줄이 바뀜 (keepWordsTogether)
+                // 도착 인증을 끝낸 곳은 좌우를 도장 폭만큼 비움 (STAMPED_NAME_PADDING): 위 양 모서리의 도장이 이름 줄 높이까지 내려와서,
+                // 긴 이름이 도장 밑으로 들어가지 않고 다음 줄로 넘어가게 함.
+                //   - "임무 완료" 도장(왼쪽)이 없어도 양쪽을 똑같이 비움: 이름이 가운데에 있고, 나중에 그 도장이 찍혀도 줄이 다시 바뀌지 않음
+                //   - 축하 창이 떠 있는 동안(도장은 아직)에도 미리 비움: 창을 닫고 도장이 찍힐 때 이름이 움직이지 않음
+                Text(
+                    keepWordsTogether(name),
+                    modifier = if (stamped) Modifier.padding(horizontal = STAMPED_NAME_PADDING) else Modifier,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                )
                 // 분류 칩 줄. 추천 근거 배지도 같은 모양으로 붙이고, 많으면 다음 줄로 넘어감. 가운데 정렬
                 // ([퀘스트 포기]는 여기 두지 않고, 아래 [도착 완료] 옆에 나란히 둠)
                 if (detail != null) FlowRow(
@@ -582,7 +632,7 @@ private fun QuestPaperContent(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     // 오늘 인증을 마친 곳: 지도의 완료 핀과 같은 회색 칩. 도장을 못 보고 지나쳐도 오늘 끝낸 곳인지 칩 줄에서 바로 앎.
-                    // 맨 앞에 둠: 줄 끝에 두면 칩이 많을 때 종이 오른쪽 위의 CLEAR 도장(위 72dp, 오른쪽 24dp, 90dp) 밑에 깔릴 수 있음
+                    // 맨 앞에 둠: 칩 줄에서 가장 먼저 읽히는 자리 (12-10까지는 도장이 칩 줄 끝을 덮어서 앞에 뒀고, 도장을 위 모서리로 올린 뒤에도 그대로 둠)
                     if (doneTodayChip(detail, ui.checkIn)) DoneTodayChip()
                     QuestChip(detail.categoryName, MaterialTheme.colorScheme.primaryContainer)
                     if (detail.isHot) QuestChip(HOT_LABEL, MaterialTheme.colorScheme.tertiaryContainer)
@@ -644,7 +694,7 @@ private fun QuestPaperContent(
                         // ---- 연작 퀘스트 띠 (옅은 보라 둥근 띠, QuestCourseStrip.kt) ----
                         // 코스 장소(궁궐 순례의 다섯 궁, 내 관심사 코스의 장소)의 의뢰서에만. "궁궐 순례 2/5 · 다음: 창경궁 ›"을 누르면 다음 목적지의 길잡이로 감.
                         // 진행률은 장소 상세와 따로 받아서 늦게 올 수 있음 → 받는 중에도 같은 높이의 띠를 먼저 그려 아래 버튼이 밀리지 않음.
-                        // 칩 줄 바로 아래가 아니라 여기 둠: 그 자리는 CLEAR·임무 완료 도장에 가림
+                        // 칩 줄 바로 아래가 아니라 여기 둠: 12-10까지 그 자리가 CLEAR·임무 완료 도장에 가려서 정한 자리이고, 도장을 위 모서리로 올린 뒤에도 옮기지 않음
                         ui.course.strip(detail.placeId)?.let { CourseStripRow(it, onClick = onCourseNext) }
                         // ---- 한줄평 띠 (연보라 둥근 칸 한 줄, QuestReviewStrip.kt) ----
                         // "한줄평 12" + 많이 고른 키워드 2개 + "›". 띠 어디를 눌러도 이 장소의 한줄평 화면으로 감
@@ -757,21 +807,19 @@ private fun QuestPaperContent(
                     }
                 }
             }
-            // CLEAR 도장: 도착 인증을 끝냈으면 퀘스트 제목(장소 이름) 오른쪽 아래쪽에 찍음
+            // CLEAR 도장: 도착 인증을 끝냈으면 종이 오른쪽 위 모서리(제목 "퀘스트 의뢰서" 줄의 오른쪽)에 찍음. 자리는 STAMP_TOP, STAMP_SIDE
             // 방금 인증했으면 축하 창(폭죽, ui.celebrate)이 먼저 뜨므로, 축하 창을 닫은 뒤에 "쾅" 찍히게 함 (시연에서 잘 보이게)
             // 오늘 이미 인증해 둔 장소를 다시 열었으면 애니메이션 없이 찍힌 채로 보여줌
-            val stamped = ui.checkIn != null || detail?.isCompleted == true
             if (stamped && !ui.celebrate) {
                 ClearStamp(
                     animate = ui.checkIn != null,
-                    // 종이 오른쪽 위 기준 고정 자리. top으로 높이, end로 오른쪽 끝과의 거리를 맞춤
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 72.dp, end = 24.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = STAMP_TOP, end = STAMP_SIDE),
                 )
             }
-            // "임무 완료" 도장 (ui/mission/MissionViews.kt): 임무를 해낸 사진을 올렸으면 CLEAR 도장 맞은편(왼쪽 위)에 찍음
-            // (12-10 사용자: A안의 COMPLETE 도장 하나보다 이전 도장 두 개가 나음, 대신 도장을 키움)
+            // "임무 완료" 도장 (ui/mission/MissionViews.kt): 임무를 해낸 사진을 올렸으면 CLEAR 도장 맞은편(왼쪽 위 모서리)에 같은 크기로 찍음
+            // (12-10 사용자: A안의 COMPLETE 도장 하나보다 이전 도장 두 개가 나음)
             if (missionStamped(ui.photo, ui.mission.reported, ui.mission.earlier)) {
-                MissionStamp(Modifier.align(Alignment.TopStart).padding(top = 72.dp, start = 24.dp))
+                MissionStamp(STAMP_SIZE, Modifier.align(Alignment.TopStart).padding(top = STAMP_TOP, start = STAMP_SIDE))
             }
         }
     }
@@ -1024,12 +1072,16 @@ private fun EarnedBox(earned: EarnedSummary) {
 }
 
 /**
- * 분홍 발바닥 CLEAR 도장. 동그라미 두 겹 테두리 안에 발바닥 + "CLEAR", 비스듬히(STAMP_TILT) 찍힘.
+ * 분홍 발바닥 CLEAR 도장. 동그라미 두 겹 테두리 안에 발바닥 + "CLEAR", 비스듬히(STAMP_TILT) 찍힘. 지름은 STAMP_SIZE.
  *   animate = true면 크게(2.4배) 투명하게 시작해서 통통 튀며 제자리로 내려와 "쾅" 찍히는 느낌을 줌
  *             false면(이미 인증해 둔 장소를 다시 열었을 때) 처음부터 찍혀 있음
+ * 안의 테두리·발바닥·글자는 처음 맞춘 크기(STAMP_DESIGN_SIZE 90dp)의 값에 같은 비율(k)을 곱해서 모양이 그대로 줄어듦.
+ * 글자 크기는 dp로 정해 sp로 바꿔 씀: 휴대폰의 글자 크기 설정을 키워도 정해진 크기의 동그라미 밖으로 글자가 넘치지 않음
  */
 @Composable
 private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
+    val k = STAMP_SIZE / STAMP_DESIGN_SIZE
+    val density = LocalDensity.current
     val scale = remember { Animatable(if (animate) 2.4f else 1f) }
     val alpha = remember { Animatable(if (animate) 0f else 0.9f) }
     LaunchedEffect(Unit) {
@@ -1045,15 +1097,24 @@ private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
                 this.alpha = alpha.value
                 rotationZ = STAMP_TILT
             }
-            .size(90.dp) // 종이 오른쪽 위 구석에 들어가는 크기 (12-10 70dp에서 키움)
-            .border(3.dp, QuestStamp, CircleShape) // 바깥 테두리
-            .padding(5.dp)
-            .border(1.5.dp, QuestStamp, CircleShape), // 안쪽 얇은 테두리
+            .size(STAMP_SIZE)
+            .border(3.dp * k, QuestStamp, CircleShape) // 바깥 테두리
+            .padding(5.dp * k)
+            .border(1.5.dp * k, QuestStamp, CircleShape), // 안쪽 얇은 테두리
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(PawIcon, contentDescription = null, Modifier.size(28.dp), tint = QuestStamp)
-            Text("CLEAR", color = QuestStamp, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+            Icon(PawIcon, contentDescription = null, Modifier.size(28.dp * k), tint = QuestStamp)
+            Text(
+                "CLEAR",
+                color = QuestStamp,
+                fontSize = with(density) { (18.dp * k).toSp() },
+                lineHeight = with(density) { (20.dp * k).toSp() },
+                fontWeight = FontWeight.Black,
+                letterSpacing = with(density) { (1.2.dp * k).toSp() },
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }

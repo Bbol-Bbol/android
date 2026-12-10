@@ -25,10 +25,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.bbolbbol.app.ui.theme.BbolSky
 import com.bbolbbol.app.ui.theme.PawIcon
@@ -40,7 +41,7 @@ import java.time.LocalDateTime
 // ======================================================================
 // 장소 임무의 그림 두 가지. 글과 규칙은 QuestMission.kt
 //   MissionResultDialog  찍은 사진의 판정 결과 창 (지도 화면이 띄움)
-//   MissionStamp         임무를 해낸 사진을 올리면 의뢰서 왼쪽 위에 찍히는 "임무 완료" 도장
+//   MissionStamp         임무를 해낸 사진을 올리면 의뢰서 왼쪽 위 모서리에 찍히는 "임무 완료" 도장 (자리와 크기는 의뢰서가 정함: QuestScroll.kt의 "도장 자리" 상수)
 // ======================================================================
 
 /** 지금 시각을 다시 읽는 간격(ms) */
@@ -98,14 +99,21 @@ internal fun MissionResultDialog(text: MissionDialogText, onAction: (MissionDial
 /** "임무 완료" 도장이 기울어진 각도(도). CLEAR 도장(왼쪽으로 기울어짐)과 마주 보게 오른쪽으로 기울임 */
 private const val MISSION_STAMP_TILT = 12f
 
+/** 도장 그림(테두리, 발바닥, 글자)을 처음 맞춘 지름. 다른 크기로 찍을 때는 안의 것을 같은 비율로 줄임 (CLEAR 도장과 같은 값) */
+private val MISSION_STAMP_DESIGN_SIZE = 90.dp
+
 /**
  * 보라색 "임무 완료" 도장. CLEAR 도장(QuestScroll.kt의 ClearStamp)과 같은 모양이고 색과 글만 다름:
  * 동그라미 두 겹 테두리 안에 발바닥 + "임무 완료". 크게 투명하게 시작해서 통통 튀며 제자리에 찍힘.
  * 임무를 해낸 사진을 올린 그 시트에서만 보이므로 늘 찍히는 동작을 보여 줌
+ *   size = 도장의 지름. 의뢰서가 CLEAR 도장과 같은 값(QuestScroll.kt의 STAMP_SIZE)을 넘겨서 두 도장이 늘 같은 크기로 마주 봄
+ * 글자 크기는 dp로 정해 sp로 바꿔 씀: 휴대폰의 글자 크기 설정을 키워도 정해진 크기의 동그라미 밖으로 글자가 넘치지 않음
  */
 @Composable
-internal fun MissionStamp(modifier: Modifier = Modifier) {
+internal fun MissionStamp(size: Dp, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.primary
+    val k = size / MISSION_STAMP_DESIGN_SIZE
+    val density = LocalDensity.current
     val scale = remember { Animatable(2.4f) }
     val alpha = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -120,19 +128,19 @@ internal fun MissionStamp(modifier: Modifier = Modifier) {
                 this.alpha = alpha.value
                 rotationZ = MISSION_STAMP_TILT
             }
-            .size(90.dp) // CLEAR 도장과 같은 크기 (12-10 70dp에서 키움)
-            .border(3.dp, color, CircleShape) // 바깥 테두리
-            .padding(5.dp)
-            .border(1.5.dp, color, CircleShape), // 안쪽 얇은 테두리
+            .size(size)
+            .border(3.dp * k, color, CircleShape) // 바깥 테두리
+            .padding(5.dp * k)
+            .border(1.5.dp * k, color, CircleShape), // 안쪽 얇은 테두리
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(PawIcon, contentDescription = null, Modifier.size(22.dp), tint = color)
+            Icon(PawIcon, contentDescription = null, Modifier.size(22.dp * k), tint = color)
             Text(
                 "임무\n완료",
                 color = color,
-                fontSize = 16.sp,
-                lineHeight = 17.sp,
+                fontSize = with(density) { (16.dp * k).toSp() },
+                lineHeight = with(density) { (17.dp * k).toSp() },
                 fontWeight = FontWeight.Black,
                 textAlign = TextAlign.Center,
             )

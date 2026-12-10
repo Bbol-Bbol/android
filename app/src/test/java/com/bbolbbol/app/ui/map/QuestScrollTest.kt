@@ -2,6 +2,7 @@ package com.bbolbbol.app.ui.map
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import com.bbolbbol.app.data.ApiResponse
 import com.bbolbbol.app.data.CompletionResponse
 import com.bbolbbol.app.data.Network
@@ -14,7 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 퀘스트 의뢰서(QuestScroll.kt)의 목표 줄과 줄 끝의 점수, 큰 버튼, 주소 줄, 분류 칩 줄의 규칙을 확인함 */
+/** 퀘스트 의뢰서(QuestScroll.kt)의 목표 줄과 줄 끝의 점수, 큰 버튼, 주소 줄, 분류 칩 줄, 맨 아래 버튼 줄, 도장 자리의 규칙을 확인함 */
 class QuestScrollTest {
     // PlaceDetailTest와 같은 GET /places/1 응답 (첫 방문, 사진 보너스 있음, 반경 300m)
     private val body = """{"success":true,"code":"COMMON200","message":"요청 성공","data":{"placeId":1,"name":"경복궁","category":"HERITAGE","categoryName":"유적지","address":"서울 종로구 세종로 1-1","roadAddress":"서울 종로구 사직로 161","phone":null,"lat":37.5796,"lng":126.977,"radius":300,"notifyRadius":400,"kakaoPlaceUrl":"https://example.com/sample-place/1","rewardPoint":300,"expectedPoint":300,"photoBonusAvailable":true,"isHot":true,"hotType":"CURATED","completedCount":2,"visitedBefore":false,"isCompleted":false,"myLastCompletedAt":null}}"""
@@ -78,6 +79,32 @@ class QuestScrollTest {
         assertEquals("서울", shortAddress("서울"))
         assertEquals("서울특별시 ", shortAddress("서울특별시 "))
         assertEquals("", shortAddress(""))
+    }
+
+    @Test
+    fun thePlaceNameBreaksOnlyAtSpaces() {
+        val joiner = "\u2060" // 줄바꿈 금지 문자 (폭 없음)
+        // 붙어 있는 글자 사이마다 넣고, 띄어쓰기 앞뒤에는 넣지 않음 → 띄어쓰기에서만 줄이 바뀜
+        assertEquals("경${joiner}복${joiner}궁", keepWordsTogether("경복궁"))
+        assertEquals("스${joiner}타${joiner}벅${joiner}스 노${joiner}량${joiner}진${joiner}역${joiner}점", keepWordsTogether("스타벅스 노량진역점"))
+        // 보이는 글자는 그대로
+        assertEquals("스타벅스 노량진역점", keepWordsTogether("스타벅스 노량진역점").replace(joiner, ""))
+        assertEquals("A", keepWordsTogether("A"))
+        assertEquals("", keepWordsTogether(""))
+    }
+
+    @Test
+    fun theStampsSitInTheTopCornersClearOfTheTitleAndTheChipRow() {
+        // 시연에서 잘 보이게 키운 도장: 72dp보다 작게 하지 않음
+        assertTrue(STAMP_SIZE >= 72.dp)
+        // 360dp 폭 화면: 종이 폭 316dp, 제목 줄(발바닥 포함 약 150dp)이 가운데 → 양옆에 83dp씩 빔. 도장이 제목 줄에 닿지 않음
+        assertTrue(STAMP_SIDE + STAMP_SIZE <= 83.dp)
+        // 분류 칩 줄은 종이 위에서 약 88dp 아래에서 시작: 도장이 칩 줄(과 그 아래 주소 줄, 목표 줄)을 덮지 않음
+        assertTrue(STAMP_TOP + STAMP_SIZE <= 88.dp)
+        // 도장이 찍힌 의뢰서의 장소 이름은 도장의 안쪽 끝보다 안쪽에서 시작 (이름이 도장 밑으로 들어가지 않음)
+        assertTrue(PAPER_SIDE_PADDING + STAMPED_NAME_PADDING > STAMP_SIDE + STAMP_SIZE)
+        // 그래도 이름에 150dp는 남김 (22sp 글자 일곱 자 안팎. 종이 안쪽 폭 = 316 - 좌우 여백)
+        assertTrue(316.dp - (PAPER_SIDE_PADDING + STAMPED_NAME_PADDING) * 2 >= 150.dp)
     }
 
     @Test
