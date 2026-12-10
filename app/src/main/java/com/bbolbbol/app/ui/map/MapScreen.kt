@@ -400,6 +400,9 @@ class MapViewModel : ViewModel() {
     // 마지막으로 검색한 뒤 처음 본 확대 정도. 확대·축소만 해도 [이 지역 재검색]을 보여주려고 씀 (null = 검색 뒤 아직 지도 이동 없음)
     private var searchedZoom: Int? = null
     private var missionDoneJob: Job? = null // 오늘 활동 일지에서 "사진 임무까지 해낸 장소"를 받는 요청 (loadMissionDone)
+    // [도착 완료]를 보냈는데 응답을 못 받은 장소 (CheckInRecovery.kt의 unansweredAfter). 그 뒤에 서버가 "오늘은 이미 인증함"이라고 하면,
+    // 이 장소일 때만 그 인증을 방금 한 것으로 되살림 (표시가 없으면 다른 기기가 한 인증일 수 있음). 성공하거나 되살리면 지우고, 의뢰서를 새로 열 때도 지움
+    private var unansweredCheckIn: Long? = null
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -506,6 +509,7 @@ class MapViewModel : ViewModel() {
     fun selectPlace(place: Place) {
         detailJob?.cancel() // 먼저 누른 장소의 응답이 늦게 도착해서 지금 장소를 덮어쓰지 않게
         dropMissionPhoto()
+        unansweredCheckIn = null // 새로 받는 상세가 오늘 인증됐는지 알려 주므로 "응답을 못 받은 [도착 완료]" 표시는 지움
         _ui.update { it.withoutSheet().closingGuideUnless(place.placeId).copy(selected = place) }
         reviewActions.open(place.placeId) // 한줄평 띠는 상세와 따로 받음 (상세 표시를 기다리게 하지 않음)
         detailJob = viewModelScope.launch {
@@ -617,6 +621,7 @@ class MapViewModel : ViewModel() {
     fun openPlace(placeId: Long, moveCamera: Boolean = true, checkInWith: (suspend () -> Location?)? = null) {
         detailJob?.cancel()
         dropMissionPhoto()
+        unansweredCheckIn = null // selectPlace와 같음
         // 지도를 그 장소로 옮기며 여는 것(목록에서 고름)이면 그 핀만 보이게. 길잡이 카드에서 연 것은 길잡이 핀 거르기를 그대로 씀
         _ui.update { it.withoutSheet().closingGuideUnless(placeId).copy(focus = if (moveCamera) placeId else null) }
         reviewActions.open(placeId) // 한줄평 띠는 상세와 따로 받음
@@ -712,17 +717,25 @@ class MapViewModel : ViewModel() {
                 )
                 apiCall { Network.api.complete(placeId, body) }
             }
-            // 서버가 "오늘은 이미 인증함"(COMPLETION409)이라고 했으면, 앞서 누른 [도착 완료]가 서버에는 닿았는데 응답만 못 받은 것일 수 있음 (느린 와이파이).
-            // 오늘 활동 일지에서 그 인증을 찾아 방금 성공한 것처럼 이어 감 (CheckInRecovery.kt). 되살리지 못하면 거절을 그대로 두고, 맨 아래에서 상세를 다시 받음
+            // 서버가 "오늘은 이미 인증함"(COMPLETION409)이라고 했고, 앞서 이 장소로 보낸 [도착 완료]의 응답을 못 받았던 것이면 (unansweredCheckIn):
+            // 그 요청이 서버에는 저장된 것 (느린 와이파이). 오늘 활동 일지에서 그 인증을 찾아 방금 성공한 것처럼 이어 감 (CheckInRecovery.kt).
+            // 그런 표시가 없거나(다른 기기가 한 인증일 수 있음) 되살리지 못하면 거절을 그대로 두고, 맨 아래에서 상세를 다시 받음
             val already = alreadyCheckedIn(answer.exceptionOrNull())
-            val result = if (already) recoverCheckIn(placeId) ?: answer else answer
+            val result = if (mayRecoverCheckIn(unansweredCheckIn, placeId, answer.exceptionOrNull())) recoverCheckIn(placeId) ?: answer else answer
+            unansweredCheckIn = unansweredAfter(unansweredCheckIn, placeId, result)
+            // 이 의뢰서에 이 장소의 인증이 이미 들어가 있으면(먼저 온 응답으로 성공했거나 되살림) 뒤늦게 온 이 결과는 버림:
+            // 응답을 기다리는 동안 의뢰서를 닫았다 다시 열고 한 번 더 눌러서 요청이 둘이 된 것. 받아들이면 축하 창·인증 횟수·한줄평 초안·새 칭호가
+            // 한 번 더 되거나(같은 인증의 성공), 떠 있는 축하 창과 [사진 올리기]가 지워짐(거절). holdsCheckIn (CheckInRecovery.kt)
+            if (_ui.value.holdsCheckIn(placeId)) return@launch
             // 새 칭호 (ui/title/): 칭호를 받을 수도 있는 인증이면 견줄 값을 만들어 둠. 이 장소의 시트가 떠 있을 때만 (아니면 축하 창도 뜨지 않음).
             // 아래 update가 연작 퀘스트 진행률을 바꾸기 전의 값(인증 전)을 읽음
             val before = _ui.value.takeIf { it.selected?.placeId == placeId }
             val titleCheck = result.getOrNull()?.let { done -> before?.let { titleCheckFor(done, it) } }
-            // 서버가 "없는 장소"(PLACE404: 행사 기간이 끝났거나 내려감)라고 거절했으면 상세를 못 받았을 때처럼 진행 중에서 빼고 그 안내를 의뢰서에 보임.
-            // update { } 밖에서 한 번만 부름 (detailFailure)
-            val gone = result.exceptionOrNull()?.takeIf(::placeNotFound)?.let { detailFailure(placeId, it) }
+            // 서버가 "없는 장소"(PLACE404: 행사 기간이 끝났거나 내려감)라고 거절했으면 상세를 못 받았을 때처럼 진행 중에서 빼고 그 안내를 의뢰서에 보임
+            // (detailFailure. update { } 밖에서 한 번만 부름). 진행 중이 아니라서 뺄 것이 없으면 서버 문구("존재하지 않는 장소") 대신 앱 말투의 안내를 보임 (rejectMessage)
+            val gone = result.exceptionOrNull()?.takeIf(::placeNotFound)?.let { e ->
+                if (questPlaceGone(e, placeId, QuestStore.accepted.value.map { it.placeId })) detailFailure(placeId, e) else rejectMessage(e)
+            }
             if (result.isSuccess) {
                 AppIcon.onProgress() // 아이콘의 발바닥이 다시 기운을 차림
                 QuestStore.remove(placeId) // 진행 중 → 완료
@@ -747,7 +760,9 @@ class MapViewModel : ViewModel() {
                     // 임무 보너스 마감은 서버가 정해 줌(인증 + 1시간). 임무를 모르는 옛 서버면 없음(null)
                     mission = result.getOrNull()?.let { ui.mission.copy(deadline = parseServerTime(it.missionDeadline)) } ?: ui.mission,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
-                        it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
+                        // 인증 횟수는 받아 둔 상세가 이 인증을 아직 모를 때만 올림. 상세가 이미 "오늘 인증함"이면(뒤늦게 온 성공: 그 사이 "이미 인증함" 거절로
+                        // 상세를 다시 받아 둠, showCompletedToday) 서버가 이 인증까지 센 값이라 또 올리지 않음
+                        it.copy(isCompleted = true, visitedBefore = true, completedCount = if (it.isCompleted) it.completedCount else it.completedCount + 1)
                     },
                     // 칭호를 받을 수도 있는 인증이면 축하 창이 뜨는 순간부터 새 칭호 줄의 자리를 잡아 둠 (이름은 loadNewTitles가 채움)
                     newTitles = if (titleCheck != null) emptyList() else null,
@@ -763,7 +778,7 @@ class MapViewModel : ViewModel() {
                     // 되살린 인증: 활동 일지에는 누적 점수가 없어서 0으로 채워 둠 → 다시 받아 넣음. 못 받으면 그대로 둠 (지금 화면에 쓰는 곳은 없음)
                     done != null -> apiCall { Network.api.pointSummary() }
                         .onSuccess { point -> _ui.update { it.withTotalPoint(done.completionId, point.totalPoint) } }
-                    // 되살리지 못한 "이미 인증함": 상세를 다시 받아 오늘 인증해 둔 곳으로 보임.
+                    // 되살리지 않은 "이미 인증함"(응답을 못 받은 [도착 완료]가 없었거나, 일지의 인증과 맞지 않음): 상세를 다시 받아 오늘 인증해 둔 곳으로 보임.
                     // 활동 일지를 못 받아서(인터넷 끊김) 실패한 것이면 위에서 그 문구를 보였고 여기서는 아무것도 안 함 (다시 누르면 또 되살리기를 해 봄)
                     alreadyCheckedIn(result.exceptionOrNull()) -> showCompletedToday(placeId)
                 }
@@ -773,20 +788,22 @@ class MapViewModel : ViewModel() {
 
     /**
      * 서버가 "오늘은 이미 인증함"(COMPLETION409)이라고 거절한 도착 인증을 오늘 활동 일지에서 찾아 되살림 (CheckInRecovery.kt의 recoveredCheckIn).
+     * 이 휴대폰이 그 장소로 [도착 완료]를 보냈는데 응답을 못 받았을 때만 부름 (mayRecoverCheckIn)
      *   성공 = 되살린 인증. checkIn이 방금 성공한 것처럼 이어 감 (축하 창, [사진 올리기], 임무, 진행 중에서 빼기)
-     *   실패 = 활동 일지를 못 받음 (인터넷 끊김 등). checkIn이 그 문구를 보여 줌
-     *   null = 되살릴 수 없음: 그 장소의 의뢰서가 떠 있지 않거나, 방금 한 인증으로 볼 수 없음 (다른 기기에서 사진까지 올림 등) → showCompletedToday
+     *   실패 = 활동 일지를 못 받음 (인터넷 끊김 등). checkIn이 그 문구를 보여 주고, 표시가 남아 있어서 다시 누르면 또 되살리기를 해 봄
+     *   null = 되살릴 수 없음: 그 장소의 의뢰서가 떠 있지 않거나, 일지의 인증이 방금 보낸 것과 맞지 않음 (사진이 이미 있음 등) → showCompletedToday
      */
     private suspend fun recoverCheckIn(placeId: Long): Result<CompletionResponse>? {
         val before = _ui.value.detail?.takeIf { it.placeId == placeId } ?: return null
         val today = seoulToday() // 서버의 "오늘"은 한국 시간 기준
         val log = apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }
             .getOrElse { return Result.failure(it) }
-        return recoveredCheckIn(before, log.completions, seoulNow())?.let { Result.success(it) }
+        return recoveredCheckIn(before, log.completions)?.let { Result.success(it) }
     }
 
     /**
-     * [도착 완료]를 눌렀더니 오늘 이미 인증돼 있었는데(COMPLETION409) 방금 한 인증으로 되살리지 못했을 때 부름.
+     * [도착 완료]를 눌렀더니 오늘 이미 인증돼 있었는데(COMPLETION409) 방금 한 인증으로 되살리지 않았을 때 부름
+     * (이 휴대폰이 응답을 못 받은 [도착 완료]가 없었음 = 다른 기기가 한 인증일 수 있음, 또는 되살릴 수 없었음).
      * 오늘 인증된 것은 맞으니 진행 중에서 빼고 핀을 회색으로 바꿈. 그 장소의 의뢰서가 떠 있으면 상세를 다시 받아 "오늘 인증해 둔 곳"으로 보임
      * (의뢰서를 닫았다 다시 여는 것과 같음: openPlace → findPhotoTarget이 CLEAR 도장, 사진을 안 올렸으면 [사진 올리기], 받은 점수를 채우고,
      *  그 사이 장소가 없어졌으면 detailFailure가 안내함). 지도는 옮기지 않음
@@ -2046,11 +2063,15 @@ internal fun rejectMessage(e: Throwable?): String? = when ((e as? ApiException)?
     "COMPLETION4031" -> "온보딩을 마쳐야 도착을 인증할 수 있어요."
     "COMPLETION4004" -> "인증한 지 1시간이 지나서 사진을 올릴 수 없어요."
     "COMPLETION4091" -> "이 인증에는 이미 사진을 올렸어요."
+    "PLACE404" -> PLACE_GONE_MESSAGE // 도착 인증을 보냈더니 없는 장소 (서버 문구 "존재하지 않는 장소" 대신)
     else -> e?.message
 }
 
 /** 진행 중인 퀘스트의 장소가 서버에서 없어져서 진행 중에서 뺐을 때의 안내 (MapViewModel.detailFailure) */
 internal const val QUEST_GONE_MESSAGE = "기간이 끝났거나 없어진 장소라 진행 중에서 뺐어요."
+
+/** 도착 인증을 보낸 장소가 서버에서 없어졌는데 진행 중인 퀘스트는 아니라서 뺄 것이 없을 때의 안내 (rejectMessage). QUEST_GONE_MESSAGE와 같은 말투 */
+internal const val PLACE_GONE_MESSAGE = "기간이 끝났거나 없어진 장소예요."
 
 /**
  * 장소 상세(GET /places/{placeId})를 못 불러왔을 때, 그 장소를 진행 중인 퀘스트에서 빼야 하는지.
