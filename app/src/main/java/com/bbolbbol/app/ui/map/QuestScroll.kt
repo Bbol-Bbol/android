@@ -129,10 +129,14 @@ import java.util.Locale
 // ======================================================================
 // 퀘스트 의뢰서 (지도에서 핀을 눌렀을 때 뜨는 장소 시트)
 //
-//   QuestScrollPanel이 지도 화면 안에 띄우는 두루마리 (ModalBottomSheet 대신 써서 아래 탭바를 가리지 않음)
+//   QuestScrollPanel이 지도 화면 한가운데에 띄우는 두루마리 (ModalBottomSheet 대신 써서 아래 탭바를 가리지 않음)
 //   위 손잡이 막대(ScrollRod) → 흰 종이(QuestPaper, 위아래 가장자리 반원 물결) → 아래 손잡이 막대
-//   다 펼쳐진 크기의 자리를 처음부터 잡아 두고, 위 막대는 그 자리 맨 위에 고정, 아래 막대가 내려가며 종이가 위에서 아래로 펼쳐짐
-//   순서: 핀을 누름 → 막대 두 개만 붙은 채 아래에서 올라옴 → 다 올라오면 종이가 위에서 아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
+//   다 펼쳐진 크기의 자리를 화면 세로 가운데에 처음부터 잡아 두고, 종이는 그 가운데에서 위아래로 같은 길이만 보임 (paperSpan).
+//   위 막대는 보이는 범위의 위 끝을, 아래 막대는 아래 끝을 따라감
+//   순서: 핀을 누름 → 맞붙은 막대 두 개가 가운데에서 살짝 커지며 나타남(0.18초) → 종이가 가운데에서 위아래로 펼쳐짐(0.7초, 끝에 살짝 튕김)
+//   닫을 때는 거꾸로: 두 막대가 가운데로 모이며 종이를 감고(0.35초) 그 자리에서 흐려지며 사라짐.
+//   아래로 끌면 위 막대가 손가락을 따라 내려오고 아래 막대가 같은 만큼 올라와 감김
+//   (12-10 사용자 의견으로 바꿈. 그 전에는 화면 아래 끝에서 올라와 위에서 아래로 펼쳐지고, 닫을 때는 위 막대가 아래 막대까지 감아 내렸음)
 //   종이 안(가운데 정렬): 분홍 발바닥 사이 "퀘스트 의뢰서" / 장소 이름(크게) / 분류 칩 / [위치 아이콘] 주소 · 거리 (한 줄)
 //           / 목표 2줄(연보라 칸, 점선 동그라미, 줄 오른쪽 끝에 그 목표의 점수) / 한줄평 띠(한 줄) / 큰 둥근 버튼 / 사진
 //           / 맨 아래 연보라 버튼 한 줄 [카드 공유 | 파티 퀘스트 | 카카오맵] (카드 공유는 방금 인증했을 때만)
@@ -162,16 +166,22 @@ import java.util.Locale
 //   퀘스트 "수락"은 서버 API가 없어서 지금처럼 앱 안의 QuestStore에만 저장함
 // ======================================================================
 
-/** 종이가 펼쳐지는 시간(ms). 끝의 작은 튕김까지 포함 */
+/** 종이가 가운데에서 위아래로 펼쳐지는 시간(ms). 끝의 작은 튕김까지 포함 */
 private const val UNROLL_MS = 700
 
-/** 장소 상세를 이 시간(ms)까지만 기다렸다가 두루마리를 올림. 더 늦으면 로딩 표시가 있는 채로 먼저 엶 */
+/** 장소 상세를 이 시간(ms)까지만 기다렸다가 두루마리를 띄움. 더 늦으면 로딩 표시가 있는 채로 먼저 엶 */
 private const val PANEL_WAIT_MS = 1500L
 
-/** 두루마리 칸(QuestScrollPanel)이 올라오고 내려가는 시간(ms) */
-private const val PANEL_SLIDE_MS = 260
+/** 맞붙은 두 막대가 가운데 자리에 나타나는 시간(ms). 흐림 0 → 1, 크기 PANEL_APPEAR_SCALE → 1 */
+private const val PANEL_APPEAR_MS = 180
 
-/** 닫을 때 위 막대가 종이를 감으며 아래로 내려가는 시간(ms) */
+/** 두 막대가 나타나기 시작할 때의 크기 배율. 1에 가깝게 둬서 살짝 커지는 정도로만 보임 */
+private const val PANEL_APPEAR_SCALE = 0.92f
+
+/** 조금만 끌다가 손을 뗐을 때 종이가 다시 펼쳐지는 시간(ms) */
+private const val DRAG_BACK_MS = 260
+
+/** 닫을 때 두 막대가 가운데로 모이며 종이를 감는 시간(ms) */
 private const val ROLL_CLOSE_MS = 350
 
 /** 다 감은 뒤 그 자리에서 흐려지며 사라지는 시간(ms) */
@@ -496,13 +506,68 @@ internal fun paperButtonWidths(wanted: List<Int>, total: Int): List<Int> {
     return base.mapIndexed { i, width -> if (i < rest) width + 1 else width }
 }
 
+// ---------------- 두루마리의 움직임 (펼치기, 감기, 끌기) ----------------
+// 화면과 떼어 놓은 계산. QuestScrollSheet(막대 자리, 종이 자르기)와 QuestScrollPanel(끌기)이 쓰고 QuestScrollMotionTest가 확인함
+
+/**
+ * 지금 보이는 종이 범위 (종이 위 끝에서 잰 px). 늘 종이 가운데에서 위아래로 같은 길이.
+ *   top    = 보이는 범위의 위 끝. 위 막대는 다 펼쳐진 자리(종이 위 끝)에서 이만큼 내려와 있음
+ *   bottom = 보이는 범위의 아래 끝. 아래 막대는 다 펼쳐진 자리(종이 아래 끝)에서 (높이 − bottom)만큼 올라와 있음 = top과 같은 거리
+ */
+internal data class PaperSpan(val top: Float, val bottom: Float)
+
+/**
+ * 보이는 종이 범위 = 가운데 ± (높이 × 펼쳐진 정도 × (1 − 감은 정도)) / 2. 열기·닫기·끌기를 이 식 하나로 그림.
+ *   height = 다 펼쳐진 종이의 높이(px)
+ *   unroll = 펼쳐진 정도(0~1). 열 때 0 → 1: 맞붙어 있던 두 막대가 가운데에서 위아래로 같은 거리씩 벌어짐
+ *   rolled = 감은 정도(0~1). 닫거나 끌 때 0 → 1: 두 막대가 가운데로 같은 거리씩 모임 (rolledNow)
+ * 0~1을 벗어난 값은 잘라서, 종이가 내용보다 길어지거나 위아래가 뒤집히지 않음
+ */
+internal fun paperSpan(height: Float, unroll: Float, rolled: Float): PaperSpan {
+    val half = height * unroll.coerceIn(0f, 1f) * (1f - rolled.coerceIn(0f, 1f)) / 2f
+    return PaperSpan(top = height / 2f - half, bottom = height / 2f + half)
+}
+
+/**
+ * 손가락으로 아래로 끌어 내린 거리(px) → 감은 정도(0~1).
+ * 위 막대가 손가락을 그대로 따라 내려오게 맞춤: 감은 정도가 r이면 위 막대는 (펼쳐진 종이 길이의 절반 × r)만큼 내려오므로 r = 끈 거리 ÷ (높이 × unroll ÷ 2).
+ * 펼쳐진 종이 길이의 절반을 끌면 두 막대가 가운데에서 만나 다 감기고(1), 더 끌어도 1. 아직 펼쳐지지 않았으면(unroll = 0) 감을 것이 없어서 0
+ */
+internal fun dragRoll(dragY: Float, paperHeight: Float, unroll: Float): Float {
+    val half = paperHeight * unroll / 2f // 위 막대가 가운데까지 내려오는 거리
+    return if (half > 0f) (dragY / half).coerceIn(0f, 1f) else 0f
+}
+
+/**
+ * 지금 감은 정도. 닫히는 중이 아니면 손가락으로 끈 만큼(dragged = dragRoll의 값), 닫히는 중이면 닫기 애니메이션 값(closeRoll).
+ * 닫히는 중에도 손가락으로 감아 둔 만큼보다 덜 감기지는 않게 둘 중 큰 값을 씀:
+ * 닫기가 시작된 첫 프레임에는 애니메이션 값이 아직 끈 자리로 옮겨지기 전이라 0인데, 그대로 쓰면 그 한 프레임 동안 종이가 다 펼쳐진 모양으로 그려져서
+ * 끌어 내리다 놓을 때 종이가 번쩍 펼쳐졌다가 다시 감기는 잔상이 보였음
+ */
+internal fun rolledNow(closing: Boolean, closeRoll: Float, dragged: Float): Float = if (closing) maxOf(closeRoll, dragged) else dragged
+
+/**
+ * 끌어 내릴 수 있는 가장 먼 거리(px) = 두루마리 칸 높이의 절반: 두 막대가 가운데에서 만나는 거리(종이 길이의 절반)를 조금 지난 곳.
+ * 여기서 멈춰야, 다 감은 뒤에 위로 밀었을 때 헛도는 구간이 길지 않고 곧 다시 펼쳐짐
+ */
+internal fun scrollDragLimit(panelHeight: Int): Float = panelHeight / 2f
+
+/**
+ * 끌다가 손을 뗐을 때 마저 감고 닫을지. 아니면 다시 펼침.
+ * 충분히 끌었거나(dismissDistance = PANEL_DISMISS_DP 120dp), 빠르게 아래로 튕겼거나(PANEL_DISMISS_VELOCITY), 끌 수 있는 끝까지 끌었으면(dragLimit) 닫음.
+ * 끝까지 끈 것도 치는 까닭: 오류 글만 있는 짧은 두루마리는 끝까지 끌어도 120dp가 안 돼서, 이것이 없으면 천천히 끌어서는 닫을 수 없음
+ */
+internal fun closesOnRelease(dragY: Float, velocityY: Float, dismissDistance: Float, dragLimit: Float): Boolean =
+    dragY > dismissDistance || velocityY > PANEL_DISMISS_VELOCITY || (dragLimit > 0f && dragY >= dragLimit)
+
 /**
  * 장소 시트 전체 = 두루마리 퀘스트 의뢰서. MapScreen에서 QuestScrollPanel 안에 넣어 부름.
  * 퀘스트 흐름: [퀘스트 수락] → 진행 중(목표 첫 줄에 남은 거리, 버튼이 [도착 완료]) → 인증하면 CLEAR 도장 → [사진 올리기](보너스)
- *   dragY    = 손가락으로 아래로 끌어 내린 거리(px)를 읽는 함수 (QuestScrollPanel). 끄는 동안 위 막대이 손가락을 따라 내려오며 종이를 감음.
+ *   appeared = 맞붙은 두 막대가 가운데 자리에 다 나타났는지 (QuestScrollPanel). true가 되면 그때 종이를 가운데에서 위아래로 펼침
+ *   closing  = 닫히는 중인지 (QuestScrollPanel). true가 되면 두 막대가 가운데로 모이며 종이를 감음
+ *   dragY    = 손가락으로 아래로 끌어 내린 거리(px)를 읽는 함수 (QuestScrollPanel). 끄는 동안 위 막대가 손가락을 따라 내려오고
+ *              아래 막대가 같은 만큼 올라와 종이를 감음.
  *              함수로 받는 까닭: 끄는 동안 매 프레임 바뀌는 값을 그리기 단계(graphicsLayer)에서만 읽어서 화면 전체를 다시 구성하지 않게
- *   closing  = 닫히는 중인지 (QuestScrollPanel). true가 되면 위 막대이 종이를 감으며 아래로 내려감
- *   sheetExpanded = 두루마리 칸이 아래에서 다 올라왔는지 (QuestScrollPanel의 slidUp). true가 되면 그때 종이를 펼침
  *   name     = 장소 이름 (상세가 오기 전에도 바로 보여줌)
  *   ui       = 지도 화면 상태. detail, checkIn, photo 등을 읽음
  *   blocker  = [도착 완료]를 누를 수 없는 이유 (누를 수 있으면 null). MapScreen.kt의 checkInBlocker
@@ -517,7 +582,7 @@ internal fun paperButtonWidths(wanted: List<Int>, total: Int): List<Int> {
 @OptIn(ExperimentalLayoutApi::class) // FlowRow
 @Composable
 internal fun QuestScrollSheet(
-    sheetExpanded: Boolean,
+    appeared: Boolean,
     closing: Boolean,
     dragY: () -> Float,
     name: String,
@@ -535,7 +600,7 @@ internal fun QuestScrollSheet(
     onWriteReview: () -> Unit,
     onCourseNext: () -> Unit,
 ) {
-    // 종이가 펼쳐진 정도. 0 = 말려 있음, 1 = 다 펼쳐짐. 시트가 처음 뜰 때 한 번만 0 → 1
+    // 종이가 펼쳐진 정도. 0 = 말려 있음(두 막대가 가운데에서 맞붙음), 1 = 다 펼쳐짐. 시트가 처음 뜰 때 한 번만 0 → 1
     val unroll = remember { Animatable(0f) }
 
     /**
@@ -553,54 +618,52 @@ internal fun QuestScrollSheet(
             1f at UNROLL_MS
         })
     }
-    // 두루마리 칸이 아래에서 다 올라온 뒤에 펼침. 두 동작이 겹치면 펼쳐지는 게 칸이 올라오는 데 묻혀서 잘 안 보임
-    LaunchedEffect(sheetExpanded) { if (sheetExpanded) unrollOnce() }
-    // 닫을 때 종이를 감은 정도. 0 = 안 감음, 1 = 다 감음. 위 막대가 종이를 감으며 아래 막대까지 내려감
-    val rollDown = remember { Animatable(0f) }
-    // 종이의 원래(다 펼쳐진) 높이(px). 아래 막대을 펼쳐진 만큼만 내려 보내는 데 씀
+    // 두 막대가 가운데 자리에 다 나타난 뒤에 펼침. 두 동작이 겹치면 펼쳐지는 게 나타나는 데 묻혀서 잘 안 보임
+    LaunchedEffect(appeared) { if (appeared) unrollOnce() }
+    // 닫을 때 종이를 감은 정도. 0 = 안 감음, 1 = 다 감음(두 막대가 가운데에서 맞붙음)
+    val closeRoll = remember { Animatable(0f) }
+    // 종이의 원래(다 펼쳐진) 높이(px). 두 막대를 보이는 종이 범위의 위아래 끝에 맞춰 옮기는 데 씀
     var paperHeight by remember { mutableIntStateOf(0) }
 
-    /** 손가락으로 끌어 내린 만큼 감은 정도(0~1). 지금 보이는 종이 길이(높이 × unroll)에 대한 끈 거리의 비율 → 위 막대이 손가락을 그대로 따라옴 */
-    fun dragRoll(): Float {
-        val shown = paperHeight * unroll.value
-        return if (shown > 0f) (dragY() / shown).coerceIn(0f, 1f) else 0f
-    }
+    /** 손가락으로 끌어 내린 만큼 감은 정도(0~1). 위 막대가 손가락을 그대로 따라옴 (dragRoll) */
+    fun draggedRoll(): Float = dragRoll(dragY(), paperHeight.toFloat(), unroll.value)
 
     /**
-     * 지금 감은 정도. 닫히는 중이면 애니메이션 값(rollDown), 아니면 손가락으로 끈 만큼.
-     * 닫히는 중에도 손가락으로 감은 만큼(dragRoll)보다 덜 감기지는 않게 maxOf로 막음.
-     * (closing이 true가 된 첫 프레임에는 아래 LaunchedEffect가 아직 rollDown을 끈 자리로 옮기기(snapTo) 전이라 rollDown = 0.
-     *  그대로 쓰면 그 한 프레임 동안 종이가 다 펼쳐진 모양으로 그려져서, 끌어 내리다 놓으면 종이가 위로 튀었다가 다시 감기는 잔상이 보였음)
+     * 지금 보이는 종이 범위 (paperSpan). height = 다 펼쳐진 종이 높이(px).
+     * 감은 정도는 닫히는 중이면 닫기 애니메이션 값, 아니면 손가락으로 끈 만큼. 닫히는 첫 프레임에 종이가 다 펼쳐진 모양으로 번쩍이지 않게 하는 것은 rolledNow
      */
-    fun rolled(): Float = if (closing) maxOf(rollDown.value, dragRoll()) else dragRoll()
+    fun span(height: Float): PaperSpan = paperSpan(height, unroll.value, rolledNow(closing, closeRoll.value, draggedRoll()))
 
-    // 닫을 때: 아래 막대은 그대로 두고, 위 막대이 아래로 감겨 내려감.
-    // 손가락으로 끌다가 놓아서 닫히면 그 자리(끈 만큼 감긴 곳)부터 이어서 감음. 펼치던 중이었으면 펼치기를 멈추고 그 자리까지만 감음
+    // 닫을 때: 두 막대가 가운데로 모이며 종이를 감음.
+    // 손가락으로 끌다가 놓아서 닫히면 그 자리(끈 만큼 감긴 곳)부터 이어서 감음. 펼치던 중이었으면 펼치기를 멈추고 그 자리에서 감음
     LaunchedEffect(closing) {
         if (!closing) return@LaunchedEffect
         unroll.stop()
-        rollDown.snapTo(dragRoll())
-        rollDown.animateTo(1f, tween(ROLL_CLOSE_MS, easing = FastOutSlowInEasing))
+        closeRoll.snapTo(draggedRoll())
+        closeRoll.animateTo(1f, tween(ROLL_CLOSE_MS, easing = FastOutSlowInEasing))
     }
 
-    // 바닥에서 16dp 띄워서 두루마리 아래 끝이 화면 끝에 딱 붙지 않게 함 (양옆 여백 12dp → 8dp: 막대가 종이보다 넓게 보이도록 막대 자리를 넓힘)
-    // 펼치는 방식: 다 펼쳐진 크기의 자리를 처음부터 잡아 둠 → 위 막대는 그 자리 맨 위에 그대로 있고,
-    // 종이는 위에서부터 (높이 × unroll)만큼만 보이며, 아래 막대가 그 끝을 따라 아래로 내려감 = 위에서 아래로 펼쳐짐
-    Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
-        // 위 손잡이 막대. 펼쳐지는 동안은 움직이지 않고, 끌어 내리거나 닫을 때 감은 만큼(감은 정도 × 펼쳐진 종이 길이) 아래로 내려감
-        // 내려온 위 막대가 종이에 가려지지 않는 까닭: 종이는 감긴 부분(막대 위쪽)을 잘라 내고 그 아래만 그림 (UnrolledShape의 rolledTop)
-        ScrollRod(modifier = Modifier.graphicsLayer { translationY = rolled() * unroll.value * paperHeight })
+    // 위아래를 16dp씩 띄움: 내용이 화면보다 길 때 두루마리 끝이 화면 끝에 딱 붙지 않게. 위아래가 같아야 종이의 가운데가 칸의 가운데와 맞음
+    // (QuestScrollPanel이 칸을 화면 세로 가운데에 두고, 나타날 때 칸의 가운데를 중심으로 살짝 키움).
+    // 양옆 여백은 8dp: 막대가 종이보다 넓게 보이도록 막대 자리를 넓힘
+    // 펼치는 방식: 다 펼쳐진 크기의 자리를 처음부터 잡아 둠 → 종이는 가운데에서 위아래로 같은 길이만 보이고(paperSpan),
+    // 위 막대는 보이는 범위의 위 끝에, 아래 막대는 아래 끝에 붙어서 따라감 = 가운데에서 위아래로 펼쳐짐. 감을 때는 거꾸로 가운데로 모임
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp)) {
+        // 위 손잡이 막대. 자리는 다 펼쳐진 종이의 위 끝이고, 보이는 범위의 위 끝까지 내려서 그림 (다 펼쳐지면 제자리)
+        // 내려온 위 막대가 종이에 가려지지 않는 까닭: 종이는 보이는 범위 밖(막대가 지나온 위쪽)을 잘라 내고 그 아래만 그림 (UnrolledShape)
+        ScrollRod(modifier = Modifier.graphicsLayer { translationY = span(paperHeight.toFloat()).top })
         Box(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp) // 종이는 막대보다 양옆 14dp씩 좁게 → 막대가 양옆으로 튀어나와 손잡이처럼 보임
                 .onSizeChanged { paperHeight = it.height } // 다 펼쳐진 종이 높이를 기억
-                // 위에서부터 (높이 × unroll)만큼만 보이게 자름. 자리는 처음부터 다 차지하므로 위 막대는 움직이지 않음.
-                // 잘린 위아래 가장자리는 반원 물결 모양(UnrolledShape)이라, 펼쳐지는 동안에도 끝이 물결로 보임.
+                // 가운데에서 위아래로 보이는 범위만 남기고 자름. 자리는 처음부터 다 차지함.
+                // 잘린 위아래 가장자리는 반원 물결 모양(UnrolledShape)이라, 펼쳐지거나 감기는 동안에도 끝이 물결로 보임.
                 // 그림자(shadowElevation)도 잘린 모양을 따라 함께 늘어남
                 .graphicsLayer {
                     clip = true
-                    shape = UnrolledShape(unroll.value, rolled(), scallopWidth = SCALLOP_W.dp.toPx(), scallopDepth = SCALLOP_D.dp.toPx())
+                    val visible = span(size.height)
+                    shape = UnrolledShape(visible.top, visible.bottom, scallopWidth = SCALLOP_W.dp.toPx(), scallopDepth = SCALLOP_D.dp.toPx())
                     shadowElevation = 3.dp.toPx() // 지도 위에 살짝 떠 보이게 하는 그림자
                 }
                 .background(QuestPaper)
@@ -614,8 +677,8 @@ internal fun QuestScrollSheet(
             QuestPaperContent(name, ui, blocker, accepted, distance, onAccept, onGiveUp, onCheckIn, onTakePhoto, onShareCard, onCreateUserQuest, onOpenReviews, onWriteReview, onCourseNext)
         }
         // 아래 손잡이 막대. 위 막대와 똑같이 생김
-        // 처음에는 (펼쳐지지 않은 종이 높이)만큼 위로 올려서 위 막대 바로 아래에 붙여 두고, 펼쳐지는 만큼 아래로 내려옴
-        ScrollRod(modifier = Modifier.graphicsLayer { translationY = -(1f - unroll.value) * paperHeight })
+        // 자리는 다 펼쳐진 종이의 아래 끝이고, 보이는 범위의 아래 끝까지 올려서 그림: 위 막대가 내려온 만큼 똑같이 올라옴
+        ScrollRod(modifier = Modifier.graphicsLayer { translationY = span(paperHeight.toFloat()).bottom - paperHeight })
     }
 }
 
@@ -877,24 +940,20 @@ private fun QuestPaperContent(
 }
 
 /**
- * 종이를 위에서부터 fraction(0~1)만큼만 보이게 자르는 모양. 0 = 안 보임, 1 = 다 보임.
+ * 종이를 위 끝에서 잰 top ~ bottom(px) 범위만 보이게 자르는 모양. 범위는 paperSpan이 줌: 종이 가운데에서 위아래로 같은 길이이고, top = bottom이면 안 보임.
  * graphicsLayer의 shape로 써서, 자르기(clip)와 그림자가 같은 모양을 따라가게 함.
  * 보이는 범위의 위아래 끝을 반원 물결로 깎음. 펼치거나 감는 동안에도 잘린 끝이 늘 물결 모양.
- *   rolledTop    = 닫을 때 위 막대가 감은 정도(0~1). 보이는 범위의 위 끝이 이만큼 내려감
  *   scallopWidth = 반원 하나의 폭(px). 종이 폭을 이 폭에 가장 가깝게 똑같이 나눔
  *   scallopDepth = 반원의 깊이(px). 위 끝은 아래로, 아래 끝은 위로 이만큼 파임
  */
 private class UnrolledShape(
-    private val fraction: Float,
-    private val rolledTop: Float = 0f,
+    private val top: Float,
+    private val bottom: Float,
     private val scallopWidth: Float = 0f,
     private val scallopDepth: Float = 0f,
 ) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        // 보이는 범위: 위는 (닫을 때 위 막대가 감은 만큼), 아래는 (펼쳐진 만큼)
-        val bottom = size.height * fraction
-        val top = bottom * rolledTop
-        // 물결을 그릴 수 없을 만큼 좁거나(펼치기 시작·감기 끝) 물결 크기가 없으면 예전처럼 네모로 자름
+        // 물결을 그릴 수 없을 만큼 좁거나(펼치기 시작·감기 끝) 물결 크기가 없으면 네모로 자름
         if (scallopWidth <= 0f || scallopDepth <= 0f || bottom - top < scallopDepth * 2) {
             return Outline.Rectangle(Rect(0f, top, size.width, bottom))
         }
@@ -1171,44 +1230,45 @@ private fun ClearStamp(animate: Boolean, modifier: Modifier = Modifier) {
 }
 
 /**
- * 두루마리를 지도 화면 안에서 아래에서 올라오게 띄우는 칸. ModalBottomSheet 대신 씀.
+ * 두루마리를 지도 화면 한가운데에 띄우는 칸. ModalBottomSheet 대신 씀.
  * ModalBottomSheet는 화면 맨 위에 새 창(Window)으로 떠서 아래 탭바까지 덮었음.
  * 이 칸은 지도 화면 안(AppNavHost의 Scaffold가 탭바 높이만큼 비워 둔 곳)에만 그리므로 탭바를 가리지 않고, 탭바도 그대로 누를 수 있음.
- * ModalBottomSheet가 해 주던 일을 여기서 직접 함:
- *   - 열릴 때 아래에서 올라옴 (다 올라오면 content의 slidUp = true → 종이를 펼침)
- *   - 아래로 쓸어 내리면 위 막대가 손가락을 따라 내려오며 종이를 감고, 충분히 감으면 닫힘 (조금만 내리면 다시 펼쳐짐)
+ * 12-10 사용자 의견으로 자리를 화면 아래 끝에서 세로 가운데로 옮기고, 아래에서 올라오던 것을 가운데에서 펼쳐지게 바꿈.
+ *   - 열릴 때: 맞붙은 두 막대가 가운데 자리에서 흐림 0 → 1로 살짝 커지며 나타남 (다 나타나면 content의 appeared = true → 종이를 가운데에서 위아래로 펼침)
+ *   - 아래로 쓸어 내리면 위 막대가 손가락을 따라 내려오고 아래 막대가 같은 만큼 올라와 종이를 감고, 충분히 감으면 닫힘 (조금만 내리면 다시 펼쳐짐)
  *   - 뒤의 옅은 덮개를 누르거나 뒤로 가기를 누르면 닫힘
- *   - 닫힐 때는 위 막대가 종이를 아래로 감아 내린 뒤(content의 closing = true) 그 자리에서 흐려지며 사라짐
- *   - 내용이 화면보다 길면 안에서 위아래로 스크롤됨
+ *   - 닫힐 때는 두 막대가 가운데로 모이며 종이를 감은 뒤(content의 closing = true) 그 자리에서 흐려지며 사라짐
+ *   - 내용이 화면보다 길면 칸이 화면 높이까지만 커지고 안에서 위아래로 스크롤됨 (이때는 종이의 가운데가 화면 가운데보다 조금 아래)
  *   ready     = 의뢰서의 높이를 정하는 응답을 다 받았는지 (MapScreen.kt의 scrollReady): 장소 상세(GET /places/{placeId}, 실패도 포함)와,
- *               오늘 인증해 둔 곳이면 그 인증의 기록(활동 일지, 포인트 내역)까지. 받은 뒤에 올라와야 다 펼쳐진 크기를 알고 위에서 아래로 한 번에 펼칠 수 있음.
- *               PANEL_WAIT_MS(1.5초)가 지나도 안 오면 기다리지 않고 로딩 표시가 있는 채로 먼저 올림
- *   onDismiss = 다 내려가서 사라진 뒤에 부름 (MapViewModel.closePlace)
+ *               오늘 인증해 둔 곳이면 그 인증의 기록(활동 일지, 포인트 내역)까지. 받은 뒤에 띄워야 다 펼쳐진 크기를 알고 한 번에 펼칠 수 있음.
+ *               PANEL_WAIT_MS(1.5초)가 지나도 안 오면 기다리지 않고 로딩 표시가 있는 채로 먼저 띄움
+ *   onDismiss = 다 감기고 사라진 뒤에 부름 (MapViewModel.closePlace)
  */
 @Composable
-internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @Composable (slidUp: Boolean, closing: Boolean, dragY: () -> Float) -> Unit) {
+internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @Composable (appeared: Boolean, closing: Boolean, dragY: () -> Float) -> Unit) {
     val readyNow by rememberUpdatedState(ready) // 아래 LaunchedEffect 안에서 늘 최신 값을 읽게 함
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val dismissDistance = with(density) { PANEL_DISMISS_DP.dp.toPx() } // 이만큼 넘게 내리면 닫힘
-    var panelHeight by remember { mutableIntStateOf(0) } // 칸의 지금 높이(px). 종이가 펼쳐지는 동안 계속 커짐
-    var started by remember { mutableStateOf(false) } // 올라오기 시작했는지. 그 전에는 칸을 화면 아래에 숨겨 둠
-    var slidUp by remember { mutableStateOf(false) } // 다 올라왔는지
+    var rootHeight by remember { mutableIntStateOf(0) } // 지도 화면(탭바 위)의 높이(px). 나타나기 전의 칸을 화면 밖으로 치워 두는 데 씀
+    var panelHeight by remember { mutableIntStateOf(0) } // 칸의 높이(px) = 다 펼쳐진 두루마리의 높이. 내용이 화면보다 길면 화면 높이
+    var started by remember { mutableStateOf(false) } // 나타나기 시작했는지. 그 전에는 칸을 화면 아래에 치워 둠
+    var appeared by remember { mutableStateOf(false) } // 두 막대가 다 나타났는지
     var dismissing by remember { mutableStateOf(false) } // 닫히는 중인지 (두 번 닫지 않게)
-    // 칸이 제자리에서 아래로 내려가 있는 거리(px). 0 = 제자리. 열릴 때 아래에서 올라오는 데만 씀
-    var offsetY by remember { mutableFloatStateOf(0f) }
-    // 손가락으로 아래로 끌어 내린 거리(px). 칸은 움직이지 않고, content가 이만큼 위 막대를 내려서 종이를 감음.
+    // 나타난 정도. 0 = 안 보임, 1 = 다 나타남. 열릴 때 한 번만 0 → 1 (흐림과 크기에 같이 씀)
+    var appear by remember { mutableFloatStateOf(0f) }
+    // 손가락으로 아래로 끌어 내린 거리(px). 칸은 움직이지 않고, content가 이만큼 위 막대를 내리고 아래 막대를 올려서 종이를 감음.
     // 손가락으로 끌 때 바로 바뀌어야 해서 Animatable 대신 상태값을 씀
     var dragY by remember { mutableFloatStateOf(0f) }
     var fade by remember { mutableFloatStateOf(1f) } // 칸과 덮개의 불투명도. 닫을 때 1 → 0
 
     /**
-     * 닫기: 위 막대를 아래로 감아 내린 뒤(content의 closing = true, ROLL_CLOSE_MS) 그 자리에서 흐려지며 사라지고 onDismiss.
+     * 닫기: 두 막대가 가운데로 모이며 종이를 감은 뒤(content의 closing = true, ROLL_CLOSE_MS) 그 자리에서 흐려지며 사라지고 onDismiss.
      * 아래로 쓸기·덮개 누르기·뒤로 가기 모두 이 모션. 쓸어서 닫으면 손가락으로 감은 자리부터 이어서 마저 감음
      */
     fun dismiss() {
         if (dismissing) return
-        dismissing = true // content에 closing으로 넘어가서 위 막대가 종이를 감기 시작함
+        dismissing = true // content에 closing으로 넘어가서 두 막대가 종이를 감기 시작함
         scope.launch {
             delay(ROLL_CLOSE_MS.toLong()) // 다 감길 때까지 기다림
             animate(1f, 0f, animationSpec = tween(PANEL_FADE_MS)) { v, _ -> fade = v }
@@ -1216,12 +1276,12 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
         }
     }
 
-    /** 손을 뗐을 때: 충분히 감았거나 빠르게 튕겨 내렸으면 마저 감고 닫음. 아니면 다시 펼침(dragY → 0) */
+    /** 손을 뗐을 때: 충분히 감았거나 빠르게 튕겨 내렸으면 마저 감고 닫음 (closesOnRelease). 아니면 다시 펼침(dragY → 0) */
     suspend fun settle(velocityY: Float) {
-        if (dragY > dismissDistance || velocityY > PANEL_DISMISS_VELOCITY) {
+        if (closesOnRelease(dragY, velocityY, dismissDistance, scrollDragLimit(panelHeight))) {
             dismiss()
         } else {
-            animate(dragY, 0f, animationSpec = tween(PANEL_SLIDE_MS)) { v, _ -> dragY = v }
+            animate(dragY, 0f, animationSpec = tween(DRAG_BACK_MS)) { v, _ -> dragY = v }
         }
     }
 
@@ -1236,10 +1296,10 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
                 return Offset(0f, dragY - before)
             }
 
-            // 내용이 맨 위라 더 못 내려가면, 남은 만큼 위 막대를 끌어 내려 종이를 감음 (칸 높이를 넘지는 않게)
+            // 내용이 맨 위라 더 못 내려가면, 남은 만큼 위 막대를 끌어 내려 종이를 감음 (두 막대가 만나는 곳을 조금 지난 데까지만: scrollDragLimit)
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (dismissing || available.y <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
-                dragY = (dragY + available.y).coerceAtMost(panelHeight.toFloat())
+                dragY = (dragY + available.y).coerceAtMost(scrollDragLimit(panelHeight))
                 return Offset(0f, available.y)
             }
 
@@ -1252,21 +1312,21 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
         }
     }
 
-    // 상세가 오면(또는 1.5초가 지나면) 높이를 잰 뒤에 아래에서 올라옴. 이때는 종이가 말려 있어서 위아래 대만 올라옴
+    // 상세가 오면(또는 1.5초가 지나면) 높이를 잰 뒤에 가운데 자리에서 나타남. 이때는 종이가 말려 있어서 맞붙은 두 막대만 보임
     LaunchedEffect(Unit) {
         withTimeoutOrNull(PANEL_WAIT_MS) { snapshotFlow { readyNow }.first { it } } // 상세(와 오늘 인증 기록)를 기다림 (최대 1.5초)
         snapshotFlow { panelHeight }.first { it > 0 } // 높이를 잴 때까지
         // 상세가 막 도착했으면 그 내용으로 다시 그리고 잰 높이를 써야 하므로 두 프레임 기다림
         withFrameNanos { }
         withFrameNanos { }
-        offsetY = panelHeight.toFloat()
+        if (dismissing) return@LaunchedEffect // 기다리는 사이에 닫기 시작했으면 나타나지 않고 그대로 사라짐
         started = true
-        animate(offsetY, 0f, animationSpec = tween(PANEL_SLIDE_MS)) { v, _ -> offsetY = v }
-        slidUp = true
+        animate(0f, 1f, animationSpec = tween(PANEL_APPEAR_MS, easing = FastOutSlowInEasing)) { v, _ -> appear = v }
+        if (!dismissing) appeared = true // 나타나는 사이에 닫기 시작했으면 펼치지 않음
     }
     BackHandler(onBack = ::dismiss) // 뒤로 가기 = 닫기
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onSizeChanged { rootHeight = it.height }) {
         // 뒤의 옅은 덮개(8%). 지도는 그대로 보이고, 누르면 닫힘. 덮개가 지도 터치를 막아서 시트가 떠 있는 동안 지도는 안 움직임
         Box(
             Modifier
@@ -1275,20 +1335,26 @@ internal fun QuestScrollPanel(ready: Boolean, onDismiss: () -> Unit, content: @C
                 .background(Color.Black.copy(alpha = 0.08f))
                 .pointerInput(Unit) { detectTapGestures { dismiss() } },
         )
+        // 칸은 화면 세로 가운데. 높이는 다 펼쳐진 두루마리만큼이고(화면보다 길면 화면 높이까지), 종이는 그 안에서 가운데부터 펼쳐짐
         Box(
             Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.Center)
                 .fillMaxWidth()
                 .onSizeChanged { panelHeight = it.height }
-                // 올라오기 전에는 자기 높이만큼 아래로 숨김 → 첫 화면에 번쩍 보이지 않음
                 .graphicsLayer {
-                    translationY = if (started) offsetY else size.height
-                    alpha = fade // 닫을 때 다 감은 뒤 흐려지며 사라짐
+                    // 나타나기 전에는 화면 높이만큼 아래로 치워 둠 → 첫 화면에 번쩍 보이지 않고, 그 자리의 덮개를 눌러도 닫을 수 있음
+                    translationY = if (started) 0f else rootHeight.toFloat()
+                    // 열릴 때: 흐림 0 → 1, 크기 PANEL_APPEAR_SCALE → 1 (칸의 가운데 = 맞붙은 두 막대의 자리를 중심으로 살짝 커짐).
+                    // 닫을 때: 다 감은 뒤 흐려지며 사라짐 (fade)
+                    alpha = appear * fade
+                    val scale = PANEL_APPEAR_SCALE + (1f - PANEL_APPEAR_SCALE) * appear
+                    scaleX = scale
+                    scaleY = scale
                 }
                 .nestedScroll(connection)
                 .verticalScroll(rememberScrollState()),
         ) {
-            content(slidUp, dismissing) { dragY }
+            content(appeared, dismissing) { dragY }
         }
     }
 }

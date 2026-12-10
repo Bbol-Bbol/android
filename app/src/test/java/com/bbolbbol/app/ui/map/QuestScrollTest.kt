@@ -19,7 +19,7 @@ import java.time.LocalDateTime
 
 /**
  * 퀘스트 의뢰서(QuestScroll.kt)의 목표 줄과 줄 끝의 점수, 큰 버튼, 주소 줄, 분류 칩 줄, 맨 아래 버튼 줄, 도장 자리의 규칙과
- * 두루마리를 언제 올리는지(MapScreen.kt의 scrollReady)를 확인함
+ * 두루마리를 언제 띄우는지(MapScreen.kt의 scrollReady)를 확인함
  */
 class QuestScrollTest {
     // PlaceDetailTest와 같은 GET /places/1 응답 (첫 방문, 사진 보너스 있음, 반경 300m)
@@ -304,19 +304,19 @@ class QuestScrollTest {
 
     @Test
     fun theScrollWaitsForTodaysRecordOnlyWhenThePlaceWasCompletedToday() {
-        // 상세를 아직 못 받음: 기다림. 못 받은 것으로 끝났으면(오류 글만 보임) 바로 올림
+        // 상세를 아직 못 받음: 기다림. 못 받은 것으로 끝났으면(오류 글만 보임) 바로 띄움
         assertFalse(MapUiState().scrollReady())
         assertTrue(MapUiState(detailError = "인터넷 연결을 확인해 주세요.").scrollReady())
-        // 인증 안 한 곳: 상세만 받으면 올림 (찾을 인증 기록이 없음)
+        // 인증 안 한 곳: 상세만 받으면 띄움 (찾을 인증 기록이 없음)
         assertTrue(MapUiState(detail = first).scrollReady())
         // 오늘 인증해 둔 곳을 다시 엶: 그 인증의 기록 찾기가 끝날 때까지 기다림 (받은 점수 칸이나 [사진 올리기]가 종이를 펼친 뒤에 생기지 않게)
         val reopened = MapUiState(detail = first.copy(isCompleted = true, visitedBefore = true))
         assertFalse(reopened.scrollReady())
         assertTrue(reopened.copy(todayLookupDone = true).scrollReady())
-        // 찾는 도중에 온 값(활동 일지의 사진·점수)만으로는 올리지 않음: 포인트 내역까지 받아야 끝남
+        // 찾는 도중에 온 값(활동 일지의 사진·점수)만으로는 띄우지 않음: 포인트 내역까지 받아야 끝남
         assertFalse(reopened.copy(photoAlready = true, todayEarned = 380).scrollReady())
         assertFalse(reopened.copy(photoFor = 9, todayEarned = 300).scrollReady())
-        // 기록 찾기가 실패로 끝나도(찾은 값 없음) 끝난 것이라 올림: 영영 안 뜨는 일이 없음
+        // 기록 찾기가 실패로 끝나도(찾은 값 없음) 끝난 것이라 띄움: 영영 안 뜨는 일이 없음
         assertTrue(reopened.copy(todayLookupDone = true, photoFor = null, todayEarned = null).scrollReady())
         // 이 시트에서 방금 인증함: 이미 떠 있는 시트이고 기록은 찾지 않으므로 기다리게 하지 않음
         val done = CompletionResponse(completionId = 9, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 1300, photoBonusPoint = 50)
