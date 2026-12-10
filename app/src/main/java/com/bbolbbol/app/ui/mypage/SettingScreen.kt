@@ -33,6 +33,8 @@ import com.bbolbbol.app.data.NicknameChangeRequest
 import com.bbolbbol.app.data.OnboardingRequest
 import com.bbolbbol.app.data.TokenStore
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.onboarding.isInterestOption
+import com.bbolbbol.app.ui.onboarding.selectableInterests
 import com.bbolbbol.app.ui.theme.PillTextField
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -193,8 +195,9 @@ class SettingViewModel : ViewModel() {
                     // 예전에 "선택 안 함"(UNDISCLOSED)으로 저장된 값은 안 고른 상태(null)로 바꿔서 칩이 비어 보이게 함
                     gender = o?.gender?.takeIf { it != UNDISCLOSED } ?: s.gender,
                     ageGroup = o?.ageGroup?.takeIf { it != UNDISCLOSED } ?: s.ageGroup,
-                    interests = o?.interests ?: s.interests,
-                    categories = c?.toList() ?: s.categories, // 칩 목록용 (코드, 이름) 쌍
+                    // 관심 카테고리로 고를 수 없는 것(기간 한정 행사)은 칩 목록에서 빼고, 전에 골라 둔 값에서도 뺌 (OnboardingScreen.kt의 isInterestOption)
+                    interests = o?.interests?.let(::selectableInterests) ?: s.interests,
+                    categories = c?.toList()?.filter { isInterestOption(it.first) } ?: s.categories, // 칩 목록용 (코드, 이름) 쌍
                 )
             }
         }

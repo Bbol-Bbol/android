@@ -60,7 +60,7 @@ import kotlinx.coroutines.launch
 // 화면 하나 = UiState + ViewModel + Screen. (LoginScreen.kt와 같은 모양)
 // 온보딩을 두 단계로 나눔. 단계는 UiState.step 하나로만 바뀌고, 화면(라우트)은 그대로 하나임:
 //   들어오면   GET /users/me          loginType == KAKAO 이고 첫 온보딩(onboardingCompleted=false)이면 닉네임 입력칸을 보여줌
-//             GET /place-categories  2단계에 보여줄 관심 카테고리 목록
+//             GET /place-categories  2단계에 보여줄 관심 카테고리 목록 (기간 한정 행사는 뺌: interestOptions)
 //   1단계 (PROFILE)   닉네임(카카오 첫 가입만) · 성별 · 연령대  →  [다음]  (성별·연령대 둘 다 골라야 켜짐)
 //   2단계 (INTERESTS) 관심 카테고리 2열 타일 (최대 3개)       →  [시작하기] (1개 이상 골라야 켜짐)
 //                     [시작하기] = PATCH /users/me/onboarding 한 번 → 홈
@@ -72,6 +72,27 @@ import kotlinx.coroutines.launch
 /** api-docs 규칙: 2~10자 한글·영문·숫자 */
 private val NICKNAME_REGEX = Regex("^[가-힣a-zA-Z0-9]{2,10}$")
 private const val MAX_INTERESTS = 3
+
+/** 관심 카테고리로 고를 수 없는 카테고리: 기간 한정 행사 (ui/map/QuestEvent.kt의 EVENT_CATEGORY와 같은 코드) */
+private const val INTEREST_EXCLUDED = "EVENT"
+
+/**
+ * 관심 카테고리로 고를 수 있는 카테고리인지. 기간 한정 행사(EVENT)만 뺌 (온보딩 2단계 타일, 개인정보 관리의 관심 카테고리 칩).
+ * 행사를 관심사로 고르면 홈의 관심사 구역이 기간 한정 행사로만 채워지고 관심사 코스(ui/course/)는 만들어지지 않아서 고르는 목록에서 숨김.
+ * 서버(GET /place-categories, PATCH /users/me/onboarding)는 그대로 행사를 주고받음: 앱에서 고르는 목록만 바뀜.
+ * 지도 위 카테고리 버튼이나 활동 일지·한줄평의 카테고리 이름처럼 보여 주기만 하는 곳에는 행사가 그대로 나옴
+ */
+internal fun isInterestOption(code: String): Boolean = code != INTEREST_EXCLUDED
+
+/** 서버가 준 카테고리 목록에서 관심 카테고리로 고를 수 있는 것만 남김 (서버 순서 그대로) */
+internal fun interestOptions(categories: List<Category>): List<Category> = categories.filter { isInterestOption(it.code) }
+
+/**
+ * 저장돼 있던 관심 카테고리에서 이제 고를 수 없는 것(행사)을 뺌 (개인정보 관리 SettingScreen.kt).
+ * 전에 행사를 골라 둔 사용자: 칩 목록에 행사가 없어서 그대로 두면 "고른 수 3/3"인데 켜진 칩은 2개이고, 행사를 끌 칩이 없어 다른 것도 못 고름.
+ * 빼고 나면 보이는 칩과 고른 수가 맞고, [프로필 저장]을 누르면 행사 없이 저장됨. 행사만 골라 뒀으면 빈 목록 → 하나를 골라야 저장할 수 있음
+ */
+internal fun selectableInterests(saved: List<String>): List<String> = saved.filter(::isInterestOption)
 
 /**
  * 2단계 관심 카테고리 타일의 높이. 가로는 한 줄을 두 타일이 반씩 나눠 가지므로 화면 너비에 따라 정해짐.
@@ -167,7 +188,8 @@ class OnboardingViewModel : ViewModel() {
                     needsNickname = me.getOrNull()
                         ?.let { it.loginType == LOGIN_TYPE_KAKAO && !it.onboardingCompleted }
                         ?: state.needsNickname,
-                    categories = categories.getOrNull()?.categories ?: state.categories,
+                    // 관심 카테고리로 고를 수 없는 것(기간 한정 행사)은 타일 목록에서 뺌
+                    categories = categories.getOrNull()?.categories?.let(::interestOptions) ?: state.categories,
                 )
             }
         }
