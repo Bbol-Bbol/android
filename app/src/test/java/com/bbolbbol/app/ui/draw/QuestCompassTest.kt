@@ -63,6 +63,23 @@ class QuestCompassTest {
         assertEquals(10.0, heading, 0.01)
     }
 
+    // 방위 필터는 값의 개수가 아니라 흐른 시간만큼 따라감. 8ms마다 오든 66ms마다 오든 0.4초 뒤에는 같은 만큼(약 63%)
+    @Test
+    fun headingSmoothingDependsOnTimeNotEventRate() {
+        fun after(stepMs: Double, totalMs: Double): Double {
+            var heading = 0.0
+            repeat((totalMs / stepMs).toInt()) { heading = smoothHeading(heading, 90.0, headingAlpha(stepMs)) }
+            return heading
+        }
+        val fast = after(8.0, 400.0)
+        val slow = after(80.0, 400.0)
+        assertEquals(fast, slow, 0.5)
+        assertEquals(90.0 * 0.632, fast, 1.0)
+        // 시간이 안 흐르거나 거꾸로면 그대로
+        assertEquals(0.0, headingAlpha(0.0), 1e-9)
+        assertEquals(0.0, headingAlpha(-5.0), 1e-9)
+    }
+
     @Test
     fun headingStaysStableFlatTiltedAndUpright() {
         // 회전 행렬은 행 우선, 열 = 기기 X·Y·Z축이 세계(동·북·위)에서 가리키는 방향
@@ -80,6 +97,36 @@ class QuestCompassTest {
         val h = (Math.sqrt(2.0) / 2).toFloat()
         assertEquals(225.0, headingFromRotationMatrix(floatArrayOf(-h, 0f, h, h, 0f, h, 0f, 1f, 0f)), 1e-4)
     }
+
+    // 위쪽은 북을 향한 채 옆으로 기울여도(roll) 방위가 거의 그대로. 예전 식은 옆으로 50도면 40도 넘게 돌았음
+    @Test
+    fun headingIgnoresSidewaysTilt() {
+        for (rollDeg in listOf(-60.0, -50.0, -30.0, 30.0, 50.0)) {
+            for (pitchDeg in listOf(0.0, 20.0)) {
+                assertEquals("roll $rollDeg pitch $pitchDeg", 0.0, signed(headingFromRotationMatrix(tiltedNorth(pitchDeg, rollDeg))), 5.0)
+            }
+        }
+    }
+
+    /** 위쪽이 북을 향한 폰을 앞뒤로 pitch, 옆으로 roll만큼 기울인 회전 행렬 (기기 → 세계, 행 우선) */
+    private fun tiltedNorth(pitchDeg: Double, rollDeg: Double): FloatArray {
+        val p = Math.toRadians(pitchDeg)
+        val r = Math.toRadians(rollDeg)
+        // 먼저 기기 Y축을 축으로 roll, 그다음 세계 X(동)축을 축으로 pitch
+        val x = doubleArrayOf(Math.cos(r), 0.0, -Math.sin(r))
+        val y = doubleArrayOf(0.0, 1.0, 0.0)
+        val z = doubleArrayOf(Math.sin(r), 0.0, Math.cos(r))
+        fun pitch(v: DoubleArray) = doubleArrayOf(v[0], v[1] * Math.cos(p) - v[2] * Math.sin(p), v[1] * Math.sin(p) + v[2] * Math.cos(p))
+        val (dx, dy, dz) = listOf(pitch(x), pitch(y), pitch(z))
+        return floatArrayOf(
+            dx[0].toFloat(), dy[0].toFloat(), dz[0].toFloat(),
+            dx[1].toFloat(), dy[1].toFloat(), dz[1].toFloat(),
+            dx[2].toFloat(), dy[2].toFloat(), dz[2].toFloat(),
+        )
+    }
+
+    /** 0~360도를 −180~180도로 (북쪽 근처 값을 견주기 쉽게) */
+    private fun signed(degrees: Double) = if (degrees > 180) degrees - 360 else degrees
 
     @Test
     fun lowAccuracyHidesTheArrow() {
@@ -107,6 +154,22 @@ class QuestCompassTest {
         assertEquals(10f, shortestTurn(725f, 15f), 1e-3f)
         assertEquals(-90f, shortestTurn(-720f, 270f), 1e-3f)
         assertEquals(0f, shortestTurn(90f, 90f), 1e-3f)
+    }
+
+    // 화살표는 프레임마다 목표 쪽으로 따라감. 목표가 프레임마다 바뀌어도 멈추지 않고, 넘어가지 않고, 짧은 쪽으로 돎
+    @Test
+    fun arrowFollowsEveryFrame() {
+        // 한 프레임(16ms)에도 움직임. 예전에는 값이 매 프레임 바뀌면 애니메이션이 다시 시작되어 제자리였음
+        assertTrue(followArrow(0f, 90f, 16f) > 5f)
+        // 0.5초면 거의 다 따라감 (목표를 넘지 않음)
+        var angle = 0f
+        repeat(30) { angle = followArrow(angle, 90f, 16f) }
+        assertTrue(angle in 85f..90f)
+        // 359도 → 1도는 +쪽으로 (거꾸로 한 바퀴 돌지 않음)
+        assertTrue(followArrow(359f, 1f, 16f) > 359f)
+        // 시간이 안 흐르거나 거꾸로면 그대로
+        assertEquals(30f, followArrow(30f, 90f, 0f), 1e-3f)
+        assertEquals(30f, followArrow(30f, 90f, -5f), 1e-3f)
     }
 
     /** 다른 문제는 없고 방향을 아는 상태에서 거리와 위치 오차만 바꿔 봄 */
