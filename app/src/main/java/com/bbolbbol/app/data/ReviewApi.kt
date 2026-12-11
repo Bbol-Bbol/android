@@ -1,7 +1,6 @@
 package com.bbolbbol.app.data
 
 import com.bbolbbol.app.BuildConfig
-import kotlinx.serialization.SerializationException
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -125,16 +124,11 @@ internal suspend fun reviewCallNoData(call: suspend () -> ApiResponse<Unit>): Re
 
 /**
  * 쓰기·고치기용: 화면이 응답 본문(MyPlaceReview)을 쓰지 않아서(목록을 첫 쪽부터 다시 받음) HTTP가 성공이면 성공으로 봄.
- * 본문을 풀다가 실패해도(SerializationException: 2xx 응답의 본문을 풀 때만 남) 서버에는 이미 반영됐으므로 성공.
+ * 본문을 풀다가 실패해도(apiCall의 DECODE 오류: 2xx 응답의 본문을 풀 때만 남) 서버에는 이미 반영됐으므로 성공.
  * 이걸 실패로 돌리면 화면은 "실패"라고 하는데 한줄평은 남아 있고, 다시 보내면 "이미 한줄평을 남겼어요"(REVIEW409)가 됨.
  * 서버가 거절했거나(4xx, 5xx) 인터넷이 끊긴 것은 그대로 실패 (apiCall)
  */
 internal suspend fun <T> reviewCallIgnoringData(call: suspend () -> ApiResponse<T>): Result<Unit> {
-    val result = try {
-        apiCall(call)
-    } catch (e: SerializationException) {
-        return Result.success(Unit)
-    }
-    val failure = result.exceptionOrNull()
-    return if (failure != null) Result.failure(failure) else Result.success(Unit)
+    val failure = apiCall(call).exceptionOrNull()
+    return if (failure == null || (failure as? ApiException)?.code == DECODE_ERROR) Result.success(Unit) else Result.failure(failure)
 }

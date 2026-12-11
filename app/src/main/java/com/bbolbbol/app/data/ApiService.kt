@@ -147,7 +147,7 @@ data class CompletionRequest(
 
 /**
  * 도착 인증 결과. 서버는 필드를 더 주지만 지금 쓰는 것만 적음.
- * mission으로 시작하는 두 필드는 장소 임무(ui/mission/)가 씀. 임무를 모르는 옛 서버는 안 줘서 null이고, 그러면 임무 보상 칸과 도장을 숨김
+ * mission으로 시작하는 두 필드는 장소 임무(ui/mission/)가 씀. 임무를 모르는 옛 서버는 안 줘서 null이고, 그러면 의뢰서의 임무 점수와 도장을 숨김
  */
 @Serializable
 data class CompletionResponse(
@@ -159,6 +159,9 @@ data class CompletionResponse(
     val photoBonusPoint: Int, // 1시간 안에 사진을 올리면 더 받을 점수. 재방문이면 0
     val missionBonusPoint: Int? = null, // 임무를 통과한 사진을 missionDeadline까지 올리면 더 받을 점수. 첫 방문·재방문 모두 같음
     val missionDeadline: String? = null, // 임무 보너스 마감 = 인증 + 1시간. ISO-8601, 한국 시간 (예: 2026-12-09T15:05:00)
+    // 서버가 적은 인증 시각. ISO-8601, 한국 시간 (활동 일지의 completedAt과 같은 값). 새 칭호(새벽 산책자) 확인에 씀 (ui/title/).
+    // 안 주는 서버면 null. 위치 인자로 만드는 곳이 그대로 돌게 맨 뒤에 둠
+    val completedAt: String? = null,
 )
 
 /** 인증 사진 업로드 결과 */
@@ -174,6 +177,7 @@ data class PhotoUploadResponse(
  * 활동 일지(내 도착 인증 기록) 한 페이지. GET users/me/completions 의 data.
  *   - 지도 화면(MapScreen.kt): myCompletions(from, to)로 오늘 기록만 받아서 사진 업로드 가능 여부를 봄
  *   - 마이페이지(ActivityLogScreen.kt, MyPageScreen.kt): completionLog(cursor, size)로 최신순 20개씩 이어 받음
+ *   - 내 칭호(ui/title/TitleLoader.kt): completionLog(cursor, size = 50)로 전체를 끝까지 이어 받아 칭호를 셈 (마이페이지 카드, 도착 인증 축하 창)
  * nextCursor / hasNext 는 커서 페이징용. 지도 화면처럼 기간으로만 받을 때는 안 써서 기본값을 둠
  */
 @Serializable

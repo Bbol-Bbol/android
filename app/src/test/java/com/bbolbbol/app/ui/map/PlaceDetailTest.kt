@@ -33,10 +33,11 @@ class PlaceDetailTest {
     @Test
     fun photoHintDependsOnWhatIsKnownAboutTheCheckIn() {
         val first = CompletionResponse(completionId = 1, placeId = 1, isFirstVisit = true, earnedPoint = 300, totalPoint = 300, photoBonusPoint = 50)
-        assertEquals("1시간 안에 사진을 올리면 50점을 더 받아요.", photoHint(first))
+        // 점수는 목표 줄과 버튼에 나오므로 안내에는 기한만 남김
+        assertEquals("1시간 안에 올려야 점수를 받아요.", photoHint(first))
         assertEquals("사진을 올리면 활동 일지에 남아요.", photoHint(first.copy(isFirstVisit = false, photoBonusPoint = 0)))
-        // 앱을 껐다 켠 뒤처럼 방금 한 인증이 아니면 보너스 여부를 모름
-        assertEquals("오늘 인증에 사진을 올릴 수 있어요. 첫 방문이었다면 인증하고 1시간 안에 올려야 해요.", photoHint(null))
+        // 앱을 껐다 켠 뒤처럼 방금 한 인증이 아니면 첫 방문이었는지 모름 → 첫 방문 사진의 기한(서버가 1시간 뒤 거절)을 알림
+        assertEquals("첫 방문 사진은 인증 뒤 1시간 안에만 올릴 수 있어요.", photoHint(null))
     }
 
     @Test

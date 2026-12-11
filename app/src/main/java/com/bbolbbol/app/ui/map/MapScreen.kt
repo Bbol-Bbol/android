@@ -69,11 +69,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,6 +112,8 @@ import com.bbolbbol.app.data.Badge
 import com.bbolbbol.app.data.Category
 import com.bbolbbol.app.data.CompletionRequest
 import com.bbolbbol.app.data.CompletionResponse
+import com.bbolbbol.app.data.InterestCourseStore
+import com.bbolbbol.app.data.MissionDoneStore
 import com.bbolbbol.app.data.Network
 import com.bbolbbol.app.data.PhotoUploadResponse
 import com.bbolbbol.app.data.Place
@@ -118,6 +122,14 @@ import com.bbolbbol.app.data.QuestStore
 import com.bbolbbol.app.data.RecommendationSection
 import com.bbolbbol.app.data.RecommendedPlace
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.course.CourseProgress
+import com.bbolbbol.app.ui.course.CourseUi
+import com.bbolbbol.app.ui.course.PALACE_TOUR
+import com.bbolbbol.app.ui.course.acceptCourseNext
+import com.bbolbbol.app.ui.course.activeCourses
+import com.bbolbbol.app.ui.course.courseCandidate
+import com.bbolbbol.app.ui.course.courseUiOf
+import com.bbolbbol.app.ui.course.loadCourseProgress
 import com.bbolbbol.app.ui.guide.GiveUpDialog
 import com.bbolbbol.app.ui.guide.GuideCamera
 import com.bbolbbol.app.ui.guide.GuideCameraEffect
@@ -142,7 +154,9 @@ import com.bbolbbol.app.ui.mission.PhotoUpload
 import com.bbolbbol.app.ui.mission.judged
 import com.bbolbbol.app.ui.mission.missionDeadlineAfter
 import com.bbolbbol.app.ui.mission.missionDialogText
+import com.bbolbbol.app.ui.mission.missionDone
 import com.bbolbbol.app.ui.mission.missionFor
+import com.bbolbbol.app.ui.mission.missionPassedPlaces
 import com.bbolbbol.app.ui.mission.missionReward
 import com.bbolbbol.app.ui.mission.openPoint
 import com.bbolbbol.app.ui.mission.parseServerTime
@@ -164,6 +178,12 @@ import com.bbolbbol.app.ui.theme.PawIcon
 import com.bbolbbol.app.ui.theme.PawPath
 import com.bbolbbol.app.ui.theme.PlaceIcon
 import com.bbolbbol.app.ui.theme.categoryColor
+import com.bbolbbol.app.ui.title.doneTitles
+import com.bbolbbol.app.ui.title.loadAllCompletions
+import com.bbolbbol.app.ui.title.mayGainTitle
+import com.bbolbbol.app.ui.title.newTitleLines
+import com.bbolbbol.app.ui.title.rememberDoneTitles
+import com.bbolbbol.app.ui.title.titlesGainedBy
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -176,6 +196,7 @@ import com.kakao.vectormap.KakaoMapReadyCallback
 import com.kakao.vectormap.LatLng
 import com.kakao.vectormap.MapLifeCycleCallback
 import com.kakao.vectormap.MapView
+import com.kakao.vectormap.camera.CameraAnimation
 import com.kakao.vectormap.camera.CameraPosition
 import com.kakao.vectormap.camera.CameraUpdateFactory
 import com.kakao.vectormap.label.CompetitionType
@@ -199,8 +220,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color as ComposeColor
 
 // 내 위치를 모를 때(위치 권한이 없거나 아직 못 받음) 지도를 처음 열면 보여줄 위치(경복궁)와 첫 장소 검색 기준.
@@ -222,6 +243,32 @@ private const val RESEARCH_MOVE_M = 200.0
 
 /** 지도 가운데(center)가 마지막으로 검색한 자리(searched)에서 충분히 멀어져서 [이 지역 재검색]을 보여줄지 */
 internal fun needsResearch(searched: GeoPoint, center: GeoPoint): Boolean = distanceMeters(searched, center) > RESEARCH_MOVE_M
+
+/**
+ * 방금 끝난 지도 이동(끝난 자리 center)을 "사용자가 검색한 자리를 벗어남"으로 볼지 (MapViewModel.cameraMoved).
+ * 의뢰서가 떠 있는 동안(sheetOpen)에 끝난 이동은 자리로 따지지 않음: 그동안은 의뢰서의 덮개가 지도 터치를 막아서 손으로는 지도를 옮길 수 없고(QuestScrollPanel),
+ * 끝나는 이동은 앱이 옮긴 것뿐임 (목록에서 연 장소를 한가운데로, 그 핀을 의뢰서 위쪽 틈으로: ScrollPinLift.kt).
+ * 따지면 안 되는 까닭: 앱이 연달아 두 번 옮길 때(한가운데로 옮긴 직후 핀을 올림) 첫 이동의 "끝남" 알림이 둘째 이동을 시작한 뒤에 늦게 올 수 있는데,
+ * 그때는 "검색한 자리"가 이미 둘째 이동에 맞춰 옮겨져 있어서(cameraLifted) 벗어난 것으로 잘못 보게 됨.
+ * 의뢰서를 닫은 뒤의 이동은 옮겨 둔 "검색한 자리"를 기준으로 예전처럼 따짐
+ */
+internal fun leftSearchedSpot(searched: GeoPoint, center: GeoPoint, sheetOpen: Boolean): Boolean = !sheetOpen && needsResearch(searched, center)
+
+/**
+ * 지도 위쪽 줄(카테고리 버튼, [이 지역 재검색], 안내)의 바깥 여백. 그 줄의 높이(GuideLayout.top)에는 위아래 여백이 들어 있어서,
+ * 줄의 내용이 끝나는 자리 = 높이 − 이 여백. 의뢰서가 뜰 때 핀을 올려 둘 틈의 위 끝을 구할 때 씀 (MapScreen의 centerLifting, ScrollPinLift.kt).
+ * 카테고리 버튼은 누르는 영역(48dp)이 보이는 버튼(36dp)보다 위아래로 6dp씩 커서, 버튼만 떠 있을 때 이 자리는 보이는 버튼보다 6dp 아래임
+ */
+private val MAP_TOP_PADDING = 12.dp
+
+/** 지도 위쪽 줄 안에서 위아래로 놓인 것들(카테고리 버튼, [이 지역 재검색], 안내) 사이의 간격 */
+private val MAP_TOP_SPACING = 8.dp
+
+/**
+ * 지금 떠 있는 의뢰서가 나타나기 시작하며 알려 준 것 (QuestScrollPanel의 onAppear): 어느 장소의 의뢰서인지와, 다 펼쳐진 윗막대의 위 끝(px, 지도 화면의 위 끝 기준).
+ * MapScreen이 이것으로 지도를 옮겨 그 장소의 핀을 의뢰서 위쪽 틈에 보이게 함 (ScrollPinLift.kt)
+ */
+private class ScrollAppeared(val placeId: Long, val rodTop: Float)
 
 data class MapUiState(
     val places: List<Place> = emptyList(),
@@ -255,6 +302,10 @@ data class MapUiState(
     val photoAlready: Boolean = false,
     // 다시 연 장소의 오늘 인증이 받은 점수(활동 일지 earnedPoint, 받은 보너스 포함). 다 끝난 의뢰서의 받은 점수 칸에 씀 (QuestScroll.kt earnedSummary)
     val todayEarned: Int? = null,
+    // 오늘 인증해 둔 장소를 열었을 때, 그 인증의 기록(활동 일지의 사진·점수 → 포인트 내역의 받은 보너스)을 다 찾아봤는지 (MapViewModel.findPhotoTarget).
+    // 찾음·못 찾음·요청 실패 모두 "끝남"(true). 두루마리는 이것까지 기다렸다가 뜸 (scrollReady): 그 결과로 받은 점수 칸이나 [사진 올리기]가 생겨서,
+    // 종이를 펼친 뒤에 오면 종이가 늦게 늘어남. 시트를 닫거나 다른 장소를 열면 false로 (withoutSheet)
+    val todayLookupDone: Boolean = false,
     val categories: List<Category> = emptyList(), // 지도 위 카테고리 버튼. 못 받았으면 버튼 없이 전체를 보여줌
     val category: String? = null, // 마커를 보여줄 카테고리 코드. null = 전체
     val showRecommended: Boolean = false, // 추천 장소 목록 시트를 띄움
@@ -270,14 +321,26 @@ data class MapUiState(
     val review: QuestReviewUi = QuestReviewUi(),
     // 의뢰서에 붙는 장소 임무: 오늘의 임무, 임무 보너스 마감, 찍은 사진의 판정과 결과 창 (ui/mission/QuestMission.kt). 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
     val mission: MissionUi = MissionUi(),
+    // 의뢰서에 붙는 연작 퀘스트 띠 "궁궐 순례 2/5 · 다음: 창경궁 ›" (ui/course/, QuestCourseStrip.kt). 코스 장소(다섯 궁, 내 관심사 코스의 장소)의 의뢰서에만 있음.
+    // 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
+    val course: CourseUi = CourseUi(),
+    // 이 시트에서 방금 한 도착 인증으로 새로 받은 칭호의 이름 ("카페 탐험가 Lv.1"). 축하 창에 "새 칭호: …" 한 줄로 보임 (ui/title/의 newTitleLines).
+    //   null    = 칭호를 받을 수 없는 인증 (또는 인증 전) → 축하 창에 줄이 없음
+    //   빈 목록 = 칭호를 받을 수도 있는 인증: 축하 창이 뜰 때부터 줄 자리를 잡아 둠. 인증한 뒤 활동 일지를 받아 견주므로 이름은 조금 뒤에 채워지고,
+    //            새 칭호가 없으면 빈 자리로 남음 (늦게 온 줄이 아래의 키워드 칩과 버튼을 밀어 내지 않게)
+    // 시트를 닫거나 다른 장소를 열면 비움(withoutSheet)
+    val newTitles: List<String>? = null,
 ) {
     /** 바텀시트를 닫거나 다른 장소를 열 때 시트에 쓰는 값을 모두 비움. 길잡이(guiding)는 그대로 둬서 시트를 닫으면 길잡이로 돌아옴 */
     fun withoutSheet() = copy(
         selected = null, detail = null, detailError = null,
         checkingIn = false, checkIn = null, celebrate = false, checkInError = null,
-        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, photoAlready = false, todayEarned = null, focus = null,
+        photoFor = null, uploadingPhoto = false, photo = null, photoError = null, photoAlready = false, todayEarned = null, todayLookupDone = false,
+        focus = null,
         review = review.cleared(), // 띠와 쓰기 시트를 비움. 받아 둔 키워드 목록만 남김
         mission = MissionUi(), // 임무, 마감, 판정 결과 창을 비움. 하던 판정은 MapViewModel.dropMissionPhoto가 그만둠
+        course = CourseUi(), // 연작 퀘스트 띠를 비움. 받던 진행률은 detailJob과 같이 취소됨
+        newTitles = null, // 축하 창의 "새 칭호" 줄을 비움. 받던 활동 일지의 늦은 응답은 인증 id로 걸러 냄 (loadNewTitles)
     )
 
     /** 장소 상세를 열 때: 길잡이 장소가 아닌 다른 장소를 열면 길잡이를 닫음 (guideAfterOpening) */
@@ -287,6 +350,30 @@ data class MapUiState(
     /** 이 인증에 사진이 올라가 있는지: 이 시트에서 방금 올렸거나, 올리려 했더니 이미 올라가 있었음. 의뢰서의 둘째 목표 줄을 체크함 */
     val photoDone: Boolean get() = photo != null || photoAlready
 }
+
+/**
+ * 두루마리(QuestScroll.kt의 QuestScrollPanel)를 띄워도 되는지 = 의뢰서의 다 펼쳐진 높이가 정해졌는지.
+ * 종이는 다 펼쳐진 높이를 재서 펼치므로, 높이를 바꾸는 응답을 다 받은 뒤에 띄워야 펼친 뒤에 종이가 늘어나지 않음.
+ *   상세를 못 받음 (detailError)        바로 띄움 (오류 글만 보임)
+ *   상세를 아직 못 받음                 기다림
+ *   오늘 인증해 둔 곳을 다시 엶           그 인증의 기록 찾기(findPhotoTarget: 활동 일지 → 포인트 내역)가 끝날 때까지 기다림 (todayLookupDone).
+ *                                     찾은 결과로 받은 점수 칸이나 [사진 올리기]와 안내 글이 생김
+ *   그 밖                              상세만 받으면 띄움: 인증 안 한 곳은 찾을 기록이 없고,
+ *                                     이 시트에서 방금 인증한 곳(checkIn)은 이미 떠 있는 시트라 다시 기다리게 하지 않음
+ * 기다리는 요청이 끝나지 않아도 QuestScrollPanel이 1.5초(PANEL_WAIT_MS) 뒤에는 그냥 띄움
+ */
+internal fun MapUiState.scrollReady(): Boolean {
+    val detail = detail
+    return when {
+        detailError != null -> true
+        detail == null -> false
+        detail.isCompleted && checkIn == null -> todayLookupDone
+        else -> true
+    }
+}
+
+/** 방금 한 도착 인증으로 새 칭호를 받았는지 견줄 값 (MapViewModel.titleCheckFor → loadNewTitles): 인증 id와 인증 전·후의 궁궐 순례 진행률 */
+private class TitleCheck(val completionId: Long, val courseBefore: CourseProgress?, val courseAfter: CourseProgress?)
 
 class MapViewModel : ViewModel() {
     private val _ui = MutableStateFlow(MapUiState())
@@ -312,6 +399,10 @@ class MapViewModel : ViewModel() {
     private var searchedAt: GeoPoint? = null // 마지막으로 장소를 검색한 자리. [이 지역 재검색]을 보여줄지 정할 때 씀
     // 마지막으로 검색한 뒤 처음 본 확대 정도. 확대·축소만 해도 [이 지역 재검색]을 보여주려고 씀 (null = 검색 뒤 아직 지도 이동 없음)
     private var searchedZoom: Int? = null
+    private var missionDoneJob: Job? = null // 오늘 활동 일지에서 "사진 임무까지 해낸 장소"를 받는 요청 (loadMissionDone)
+    // [도착 완료]를 보냈는데 응답을 못 받은 장소 (CheckInRecovery.kt의 unansweredAfter). 그 뒤에 서버가 "오늘은 이미 인증함"이라고 하면,
+    // 이 장소일 때만 그 인증을 방금 한 것으로 되살림 (표시가 없으면 다른 기기가 한 인증일 수 있음). 성공하거나 되살리면 지우고, 의뢰서를 새로 열 때도 지움
+    private var unansweredCheckIn: Long? = null
 
     init {
         loadPlaces(JONGNO.latitude, JONGNO.longitude)
@@ -338,6 +429,22 @@ class MapViewModel : ViewModel() {
 
     /** 지도 위 카테고리 버튼을 누르면 부름. null = 전체 */
     fun selectCategory(code: String?) = _ui.update { it.copy(category = code) }
+
+    /**
+     * 지도 화면에 들어올 때마다 부름: 오늘 활동 일지를 받아, 사진 임무까지 해낸 장소 목록을 서버 기준으로 바꿔 끼움
+     * (data/MissionDoneStore.kt → 그 장소의 회색 핀에 보라 점, MapPin.kt).
+     * 매번 다시 받는 까닭: 다른 기기에서 한 것, 날짜가 바뀐 것, 로그아웃 뒤 다른 계정으로 들어온 것을 따라잡으려고.
+     * 이 앱에서 방금 올린 임무 사진은 저장소가 따로 들고 있어서, 늦게 온 응답이 그 점을 지우지 않음.
+     * 앞 요청이 아직 안 끝났으면 또 보내지 않고, 못 받으면 전에 받은 목록을 그대로 둠
+     */
+    fun loadMissionDone() {
+        if (missionDoneJob?.isActive == true) return
+        missionDoneJob = viewModelScope.launch {
+            val today = seoulToday() // 서버의 "오늘"과 같게 한국 시간
+            apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }
+                .onSuccess { log -> MissionDoneStore.replaceServer(today, missionPassedPlaces(log.completions)) }
+        }
+    }
 
     /**
      * (lat, lng) 주변 장소를 불러옴. 처음 들어올 때, 내 위치·고른 장소로 지도를 옮길 때, [이 지역 재검색]을 누를 때 부름.
@@ -376,25 +483,40 @@ class MapViewModel : ViewModel() {
 
     /**
      * 지도 이동이 끝날 때마다 부름. 검색한 자리에서 충분히 벗어났거나, 검색한 뒤로 확대·축소했으면 [이 지역 재검색]을 보여줌.
-     * 검색할 때의 확대 정도를 모르면(처음 들어올 때, 내 위치로 옮길 때) 검색 뒤 처음 끝난 이동의 확대 정도를 기준으로 삼음
+     * 검색할 때의 확대 정도를 모르면(처음 들어올 때, 내 위치로 옮길 때) 검색 뒤 처음 끝난 이동의 확대 정도를 기준으로 삼음.
+     * 의뢰서가 떠 있는 동안 끝난 이동은 벗어났는지를 따지지 않음 (앱이 옮긴 것뿐임: leftSearchedSpot). 확대 정도는 그때도 봄
      */
     fun cameraMoved(lat: Double, lng: Double, zoom: Int) {
         _ui.update { if (it.researchNotice == null) it else it.copy(researchNotice = null) }
         val searched = searchedAt ?: return
         val zoomChanged = searchedZoom?.let { it != zoom } ?: run { searchedZoom = zoom; false }
-        if (zoomChanged || needsResearch(searched, GeoPoint(lat, lng))) _ui.update { it.copy(showResearch = true) }
+        val left = leftSearchedSpot(searched, GeoPoint(lat, lng), sheetOpen = _ui.value.selected != null)
+        if (zoomChanged || left) _ui.update { it.copy(showResearch = true) }
+    }
+
+    /**
+     * 의뢰서가 뜰 때 그 장소의 핀이 의뢰서 위쪽 틈에 보이게 지도를 옮기기 직전에 부름 (ScrollPinLift.kt). (latDelta, lngDelta) = 지도 한가운데가 옮겨 갈 위경도 차이.
+     * 이 이동을 사용자가 지도를 옮긴 것으로 치지 않게 "마지막으로 검색한 자리"를 지도와 같이 옮겨 둠:
+     * 검색한 자리에서 벗어난 거리가 옮기기 전과 같아서, 의뢰서를 닫은 뒤 지도를 조금만 움직여도 [이 지역 재검색]이 뜨는 일이 없음 (이미 떠 있었으면 그대로 있음).
+     * 이 이동이 끝날 때의 cameraMoved는 의뢰서가 떠 있는 동안이라 자리를 따지지 않음 (leftSearchedSpot).
+     * 확대 정도는 바꾸지 않는 이동이라 searchedZoom은 그대로 둠. 장소를 다시 불러오지도 않음 (조금 옮기는 것이고, 의뢰서가 떠 있는 동안 고른 핀은 늘 그려짐)
+     */
+    fun cameraLifted(latDelta: Double, lngDelta: Double) {
+        searchedAt = searchedAt?.shifted(latDelta, lngDelta)
     }
 
     /** 마커를 누르면 부름. 바텀시트를 바로 띄우고 상세를 불러옴 */
     fun selectPlace(place: Place) {
         detailJob?.cancel() // 먼저 누른 장소의 응답이 늦게 도착해서 지금 장소를 덮어쓰지 않게
         dropMissionPhoto()
+        unansweredCheckIn = null // 새로 받는 상세가 오늘 인증됐는지 알려 주므로 "응답을 못 받은 [도착 완료]" 표시는 지움
         _ui.update { it.withoutSheet().closingGuideUnless(place.placeId).copy(selected = place) }
         reviewActions.open(place.placeId) // 한줄평 띠는 상세와 따로 받음 (상세 표시를 기다리게 하지 않음)
         detailJob = viewModelScope.launch {
             apiCall { Network.api.place(place.placeId) }
                 .onSuccess { data ->
-                    _ui.update { it.copy(detail = data, mission = it.mission.copy(current = todayMission(data))) }
+                    _ui.update { it.copy(detail = data, mission = it.mission.copy(current = todayMission(data)), course = courseSlot(data)) }
+                    launch { loadCourse(data) } // 연작 퀘스트 띠는 아래 일(사진 올릴 인증 찾기)을 기다리게 하지 않고 따로 받음
                     findPhotoTarget(data)
                 }
                 .onFailure { e ->
@@ -406,6 +528,33 @@ class MapViewModel : ViewModel() {
 
     /** 이 장소의 오늘 임무 (ui/mission/PlaceMission.kt). 장소 상세를 받을 때 정해 두고 시트가 떠 있는 동안 그대로 씀. 날짜는 서버의 "오늘"과 같게 한국 시간 */
     private fun todayMission(detail: PlaceDetail) = missionFor(detail.category, detail.placeId, seoulToday())
+
+    /**
+     * 장소 상세를 받을 때 연작 퀘스트 띠의 자리를 잡아 둠 (ui/course/): 코스 장소면 그 코스, 아니면 띠 없음.
+     *   - 코스 = 지금 돌 수 있는 코스 (activeCourses): 궁궐 순례와, 마이페이지에서 만들어 휴대폰에 저장해 둔 내 관심사 코스("카페 탐방" 등)
+     *   - 코스 장소 = 저장해 둔 장소 id가 같거나, 이름과 자리가 같은 곳 (courseCandidate)
+     *   - 한 장소가 두 코스에 들면 관심사 순서가 앞선 코스의 띠 하나만
+     * 상세와 같은 순간에 넣어야 의뢰서가 처음 그려질 때부터 띠 높이가 들어가 있어서, 펼쳐지는 중에 종이 높이가 바뀌지 않음
+     */
+    private fun courseSlot(detail: PlaceDetail) = CourseUi(
+        courseCandidate(detail.name, detail.lat, detail.lng, courses = activeCourses(InterestCourseStore.saved.value), placeId = detail.placeId),
+    )
+
+    /**
+     * 연작 퀘스트 띠의 진행률을 한 번 받음 (GET /places 한 번, 캐시 없음). 코스 장소가 아니면 아무것도 안 함.
+     * detailJob 안에서 부름 → 시트를 닫거나 다른 장소를 열면 같이 취소되고, 늦은 응답은 장소 id로 한 번 더 걸러 냄.
+     * 못 받았거나, 연 장소가 코스에서 찾은 장소가 아니면(이름만 같은 다른 곳) 띠를 치움.
+     * 받는 사이에 이 장소의 도착 인증이 끝났으면(상세의 visitedBefore) 받은 값을 인증한 것으로 맞춤 (courseUiOf)
+     */
+    private suspend fun loadCourse(detail: PlaceDetail) {
+        val course = _ui.value.course.course ?: return
+        val progress = loadCourseProgress(course).getOrNull()
+        _ui.update {
+            val open = it.detail
+            if (open == null || open.placeId != detail.placeId) it
+            else it.copy(course = if (progress == null) CourseUi() else courseUiOf(course, progress, open.placeId, visited = open.visitedBefore))
+        }
+    }
 
     /** 시트를 닫거나 다른 장소를 열 때: 하던 사진 판정을 그만두고 결과 창에 걸어 둔 사진을 버림. 상태(MapUiState.mission)는 withoutSheet()가 비움 */
     private fun dropMissionPhoto() {
@@ -429,12 +578,16 @@ class MapViewModel : ViewModel() {
      * 오늘 이미 인증한 장소면, 그 인증에 아직 사진이 없는지 활동 일지에서 찾아서 [사진 올리기]를 보여줌.
      * 찾지 못하거나 요청이 실패하면 버튼만 안 보임.
      * 그 인증의 임무 보너스 마감(인증 시각 + 1시간)도 같이 둠. 사진을 올릴 인증이 없으면 마감도 없음(null)
+     * 끝나면(찾음, 못 찾음, 요청 실패 모두. 사진이 올라가 있으면 포인트 내역까지 받은 뒤) todayLookupDone을 켬 → 두루마리가 그때 뜸 (scrollReady).
+     * 시트를 닫거나 다른 장소를 열어 detailJob이 취소되면 켜지 않고 끝남 (그때는 withoutSheet가 값을 비워 둠)
      */
     private suspend fun findPhotoTarget(detail: PlaceDetail) {
         if (!detail.isCompleted) return
         QuestStore.remove(detail.placeId) // 다른 기기에서 완료했을 수도 있음. 오늘 인증한 곳은 진행 중에서 뺌
-        val today = LocalDate.now(ZoneId.of("Asia/Seoul")).toString() // 서버의 "오늘"은 한국 시간 기준
-        apiCall { Network.api.myCompletions(from = today, to = today) }.onSuccess { log ->
+        val today = seoulToday() // 서버의 "오늘"은 한국 시간 기준
+        apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }.onSuccess { log ->
+            // 받은 김에 오늘 사진 임무까지 해낸 장소 목록도 이 일지로 바꿔 끼움 (지도 핀의 보라 점. 다른 기기에서 한 것도 여기서 따라잡음)
+            MissionDoneStore.replaceServer(today, missionPassedPlaces(log.completions))
             val todays = log.completions.firstOrNull { it.placeId == detail.placeId }
             val target = todays?.takeIf { it.photoUrl == null }
             // 사진이 이미 올라가 있으면 올린 것으로 봄 (목표 줄 체크, [사진 올리기] 없음)
@@ -445,14 +598,18 @@ class MapViewModel : ViewModel() {
                     mission = it.mission.copy(deadline = missionDeadlineAfter(target?.completedAt)),
                 )
             }
-            // 그 인증의 임무 결과(활동 일지, 서버 19)와 받은 사진 보너스(포인트 내역)를 찾음 → 다시 열어도 "임무 완료" 도장과 보상 칸 점수가 그대로 보임.
+            // 그 인증의 임무 결과(활동 일지, 서버 19)와 받은 사진 보너스(포인트 내역)를 찾음 → 다시 열어도 "임무 완료" 도장과 받은 점수 칸(목표 줄의 점수)이 그대로 보임.
             // 포인트 내역을 못 받으면 활동 일지만으로 정함. 옛 서버에서 둘 다 없으면 도장 없이 둠
             if (todays != null && uploaded) {
                 val histories = apiCall { Network.api.pointHistories(size = 50) }.getOrNull()?.histories
                 val earlier = earlierBonus(todays, histories)
                 _ui.update { if (it.detail?.placeId == detail.placeId) it.copy(mission = it.mission.copy(earlier = earlier)) else it }
+                // "임무 완료" 도장이 찍히는 인증이면 핀에도 보라 점 (옛 서버는 활동 일지에 임무 칸이 없어서 포인트 내역으로만 앎)
+                if (earlier.passed) MissionDoneStore.add(today, detail.placeId)
             }
         }
+        // 찾기가 끝남: 의뢰서의 높이를 바꿀 응답을 다 받았으니 두루마리를 띄워도 됨. 그 사이 다른 장소의 시트가 됐으면 건드리지 않음
+        _ui.update { if (it.detail?.placeId == detail.placeId) it.copy(todayLookupDone = true) else it }
     }
 
     /**
@@ -464,6 +621,7 @@ class MapViewModel : ViewModel() {
     fun openPlace(placeId: Long, moveCamera: Boolean = true, checkInWith: (suspend () -> Location?)? = null) {
         detailJob?.cancel()
         dropMissionPhoto()
+        unansweredCheckIn = null // selectPlace와 같음
         // 지도를 그 장소로 옮기며 여는 것(목록에서 고름)이면 그 핀만 보이게. 길잡이 카드에서 연 것은 길잡이 핀 거르기를 그대로 씀
         _ui.update { it.withoutSheet().closingGuideUnless(placeId).copy(focus = if (moveCamera) placeId else null) }
         reviewActions.open(placeId) // 한줄평 띠는 상세와 따로 받음
@@ -483,8 +641,10 @@ class MapViewModel : ViewModel() {
                         it.copy(
                             selected = place, detail = detail, moveTo = if (moveCamera) place else it.moveTo,
                             mission = it.mission.copy(current = todayMission(detail)),
+                            course = courseSlot(detail),
                         )
                     }
+                    launch { loadCourse(detail) } // 연작 퀘스트 띠 (selectPlace와 같음)
                     if (checkInWith != null && !detail.isCompleted) checkIn(placeId, checkInWith)
                     findPhotoTarget(detail)
                 }
@@ -546,7 +706,7 @@ class MapViewModel : ViewModel() {
         reviewActions.loadTags() // 축하 창의 빠른 키워드(QuestReviewQuickPick.kt)에 쓸 목록을 인증하는 동안 미리 받음. 받아 뒀으면 아무것도 안 함
         viewModelScope.launch {
             val location = freshLocation()
-            val result = if (location == null) {
+            val answer = if (location == null) {
                 Result.failure(Exception("지금 위치를 찾지 못했어요. 잠시 후 다시 시도해 주세요."))
             } else {
                 val body = CompletionRequest(
@@ -557,6 +717,25 @@ class MapViewModel : ViewModel() {
                 )
                 apiCall { Network.api.complete(placeId, body) }
             }
+            // 서버가 "오늘은 이미 인증함"(COMPLETION409)이라고 했고, 앞서 이 장소로 보낸 [도착 완료]의 응답을 못 받았던 것이면 (unansweredCheckIn):
+            // 그 요청이 서버에는 저장된 것 (느린 와이파이). 오늘 활동 일지에서 그 인증을 찾아 방금 성공한 것처럼 이어 감 (CheckInRecovery.kt).
+            // 그런 표시가 없거나(다른 기기가 한 인증일 수 있음) 되살리지 못하면 거절을 그대로 두고, 맨 아래에서 상세를 다시 받음
+            val already = alreadyCheckedIn(answer.exceptionOrNull())
+            val result = if (mayRecoverCheckIn(unansweredCheckIn, placeId, answer.exceptionOrNull())) recoverCheckIn(placeId) ?: answer else answer
+            unansweredCheckIn = unansweredAfter(unansweredCheckIn, placeId, result)
+            // 이 의뢰서에 이 장소의 인증이 이미 들어가 있으면(먼저 온 응답으로 성공했거나 되살림) 뒤늦게 온 이 결과는 버림:
+            // 응답을 기다리는 동안 의뢰서를 닫았다 다시 열고 한 번 더 눌러서 요청이 둘이 된 것. 받아들이면 축하 창·인증 횟수·한줄평 초안·새 칭호가
+            // 한 번 더 되거나(같은 인증의 성공), 떠 있는 축하 창과 [사진 올리기]가 지워짐(거절). holdsCheckIn (CheckInRecovery.kt)
+            if (_ui.value.holdsCheckIn(placeId)) return@launch
+            // 새 칭호 (ui/title/): 칭호를 받을 수도 있는 인증이면 견줄 값을 만들어 둠. 이 장소의 시트가 떠 있을 때만 (아니면 축하 창도 뜨지 않음).
+            // 아래 update가 연작 퀘스트 진행률을 바꾸기 전의 값(인증 전)을 읽음
+            val before = _ui.value.takeIf { it.selected?.placeId == placeId }
+            val titleCheck = result.getOrNull()?.let { done -> before?.let { titleCheckFor(done, it) } }
+            // 서버가 "없는 장소"(PLACE404: 행사 기간이 끝났거나 내려감)라고 거절했으면 상세를 못 받았을 때처럼 진행 중에서 빼고 그 안내를 의뢰서에 보임
+            // (detailFailure. update { } 밖에서 한 번만 부름). 진행 중이 아니라서 뺄 것이 없으면 서버 문구("존재하지 않는 장소") 대신 앱 말투의 안내를 보임 (rejectMessage)
+            val gone = result.exceptionOrNull()?.takeIf(::placeNotFound)?.let { e ->
+                if (questPlaceGone(e, placeId, QuestStore.accepted.value.map { it.placeId })) detailFailure(placeId, e) else rejectMessage(e)
+            }
             if (result.isSuccess) {
                 AppIcon.onProgress() // 아이콘의 발바닥이 다시 기운을 차림
                 QuestStore.remove(placeId) // 진행 중 → 완료
@@ -564,30 +743,119 @@ class MapViewModel : ViewModel() {
                 reviewActions.reload(placeId)
             }
             _ui.update { ui ->
-                // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꿈
-                val marked = if (result.isFailure) ui else ui.markedCompleted(placeId)
+                // 성공했으면 마커를 회색(오늘 인증 완료)으로 바꾸고, 연작 퀘스트 띠도 그 장소를 가 본 곳으로 다시 셈
+                // (이미 가 본 곳이면 그대로. 서버를 다시 부르지 않음)
+                val marked = if (result.isFailure) ui else ui.afterCheckIn(placeId)
                 // 그 사이에 시트를 닫았거나 다른 장소를 열었으면 시트는 건드리지 않음
                 if (ui.selected?.placeId != placeId) return@update marked
                 marked.copy(
                     checkingIn = false,
                     checkIn = result.getOrNull(),
                     celebrate = result.isSuccess,
-                    checkInError = rejectMessage(result.exceptionOrNull()),
+                    // 없는 장소라는 거절은 상세를 못 받았을 때와 같은 자리에 보임 (detailError: 의뢰서에 그 안내만 남음). [도착 완료] 아래의 빨간 글로는 두지 않음:
+                    // 진행 중에서 빠지면 그 버튼 자리가 [퀘스트 수락]으로 바뀌어 글이 같이 사라짐
+                    checkInError = if (gone != null) null else rejectMessage(result.exceptionOrNull()),
+                    detailError = gone ?: ui.detailError,
                     photoFor = result.getOrNull()?.completionId,
                     // 임무 보너스 마감은 서버가 정해 줌(인증 + 1시간). 임무를 모르는 옛 서버면 없음(null)
                     mission = result.getOrNull()?.let { ui.mission.copy(deadline = parseServerTime(it.missionDeadline)) } ?: ui.mission,
                     detail = if (result.isFailure) ui.detail else ui.detail?.let {
-                        it.copy(isCompleted = true, visitedBefore = true, completedCount = it.completedCount + 1)
+                        // 인증 횟수는 받아 둔 상세가 이 인증을 아직 모를 때만 올림. 상세가 이미 "오늘 인증함"이면(뒤늦게 온 성공: 그 사이 "이미 인증함" 거절로
+                        // 상세를 다시 받아 둠, showCompletedToday) 서버가 이 인증까지 센 값이라 또 올리지 않음
+                        it.copy(isCompleted = true, visitedBefore = true, completedCount = if (it.isCompleted) it.completedCount else it.completedCount + 1)
                     },
+                    // 칭호를 받을 수도 있는 인증이면 축하 창이 뜨는 순간부터 새 칭호 줄의 자리를 잡아 둠 (이름은 loadNewTitles가 채움)
+                    newTitles = if (titleCheck != null) emptyList() else null,
                 )
             }
             // 축하 창 안에서 바로 키워드를 고를 수 있게 방금 한 방문의 쓰기 초안을 열어 둠 (그 사이 시트를 닫았으면 아무것도 안 함)
             if (result.isSuccess) reviewActions.startWrite()
+            // 이번 인증으로 새로 받은 칭호가 있으면 잡아 둔 자리에 이름을 채움
+            titleCheck?.let(::loadNewTitles)
+            if (already) {
+                val done = result.getOrNull()
+                when {
+                    // 되살린 인증: 활동 일지에는 누적 점수가 없어서 0으로 채워 둠 → 다시 받아 넣음. 못 받으면 그대로 둠 (지금 화면에 쓰는 곳은 없음)
+                    done != null -> apiCall { Network.api.pointSummary() }
+                        .onSuccess { point -> _ui.update { it.withTotalPoint(done.completionId, point.totalPoint) } }
+                    // 되살리지 않은 "이미 인증함"(응답을 못 받은 [도착 완료]가 없었거나, 일지의 인증과 맞지 않음): 상세를 다시 받아 오늘 인증해 둔 곳으로 보임.
+                    // 활동 일지를 못 받아서(인터넷 끊김) 실패한 것이면 위에서 그 문구를 보였고 여기서는 아무것도 안 함 (다시 누르면 또 되살리기를 해 봄)
+                    alreadyCheckedIn(result.exceptionOrNull()) -> showCompletedToday(placeId)
+                }
+            }
+        }
+    }
+
+    /**
+     * 서버가 "오늘은 이미 인증함"(COMPLETION409)이라고 거절한 도착 인증을 오늘 활동 일지에서 찾아 되살림 (CheckInRecovery.kt의 recoveredCheckIn).
+     * 이 휴대폰이 그 장소로 [도착 완료]를 보냈는데 응답을 못 받았을 때만 부름 (mayRecoverCheckIn)
+     *   성공 = 되살린 인증. checkIn이 방금 성공한 것처럼 이어 감 (축하 창, [사진 올리기], 임무, 진행 중에서 빼기)
+     *   실패 = 활동 일지를 못 받음 (인터넷 끊김 등). checkIn이 그 문구를 보여 주고, 표시가 남아 있어서 다시 누르면 또 되살리기를 해 봄
+     *   null = 되살릴 수 없음: 그 장소의 의뢰서가 떠 있지 않거나, 일지의 인증이 방금 보낸 것과 맞지 않음 (사진이 이미 있음 등) → showCompletedToday
+     */
+    private suspend fun recoverCheckIn(placeId: Long): Result<CompletionResponse>? {
+        val before = _ui.value.detail?.takeIf { it.placeId == placeId } ?: return null
+        val today = seoulToday() // 서버의 "오늘"은 한국 시간 기준
+        val log = apiCall { Network.api.myCompletions(from = today.toString(), to = today.toString()) }
+            .getOrElse { return Result.failure(it) }
+        return recoveredCheckIn(before, log.completions)?.let { Result.success(it) }
+    }
+
+    /**
+     * [도착 완료]를 눌렀더니 오늘 이미 인증돼 있었는데(COMPLETION409) 방금 한 인증으로 되살리지 않았을 때 부름
+     * (이 휴대폰이 응답을 못 받은 [도착 완료]가 없었음 = 다른 기기가 한 인증일 수 있음, 또는 되살릴 수 없었음).
+     * 오늘 인증된 것은 맞으니 진행 중에서 빼고 핀을 회색으로 바꿈. 그 장소의 의뢰서가 떠 있으면 상세를 다시 받아 "오늘 인증해 둔 곳"으로 보임
+     * (의뢰서를 닫았다 다시 여는 것과 같음: openPlace → findPhotoTarget이 CLEAR 도장, 사진을 안 올렸으면 [사진 올리기], 받은 점수를 채우고,
+     *  그 사이 장소가 없어졌으면 detailFailure가 안내함). 지도는 옮기지 않음
+     */
+    private fun showCompletedToday(placeId: Long) {
+        QuestStore.remove(placeId)
+        _ui.update { it.markedCompleted(placeId) }
+        if (_ui.value.selected?.placeId == placeId) openPlace(placeId, moveCamera = false)
+    }
+
+    /**
+     * 방금 한 도착 인증(done)이 칭호를 새로 받을 수도 있는 인증이면 견줄 값을, 아니면 null (ui/title/의 mayGainTitle).
+     * null이면 활동 일지를 받지 않고 축하 창에 새 칭호 줄의 자리도 잡지 않음.
+     *   before = 인증 직전의 화면 상태: 장소의 카테고리, 궁궐 순례 진행률(다섯 궁의 의뢰서가 아니거나 아직 못 받았으면 없음 → 완주 칭호는 알리지 않음).
+     *            관심사 코스의 띠가 떠 있을 때 그 진행률은 쓰지 않음: 완주 칭호(궁궐 지킴이)는 궁궐 순례만 줌
+     * 새벽인지는 서버가 준 인증 시각으로 보고(안 주는 서버면 휴대폰 시각으로 넉넉히), 이미 다 받은 것을 아는 칭호는 뺌 (doneTitles)
+     */
+    private fun titleCheckFor(done: CompletionResponse, before: MapUiState): TitleCheck? {
+        val courseBefore = before.course.progressOf(PALACE_TOUR)
+        val courseAfter = courseBefore?.afterVisit(done.placeId)
+        val category = before.detail?.category ?: before.selected?.category
+        val may = mayGainTitle(category, parseServerTime(done.completedAt), seoulNow(), courseBefore, courseAfter, doneTitles())
+        return if (may) TitleCheck(done.completionId, courseBefore, courseAfter) else null
+    }
+
+    /**
+     * 방금 한 도착 인증으로 새로 받은 칭호를 찾아 축하 창에 "새 칭호: 카페 탐험가 Lv.1" 한 줄로 보임 (ui/title/MyTitles.kt).
+     * 인증한 뒤의 활동 일지 전체를 받아, 그 인증을 뺀 것과 넣은 것의 칭호를 견줌 (titlesGainedBy).
+     * 못 받았거나 새 칭호가 없으면 잡아 둔 자리를 빈 채로 둠.
+     * 사진 임무로 받는 임무 해결사는 사진을 올릴 때 정해져서 여기서는 나오지 않음 (마이페이지의 내 칭호 카드에서 보임).
+     * 받는 사이에 시트를 닫았거나 다른 장소를 열었으면 버림 (인증 id로 확인)
+     */
+    private fun loadNewTitles(check: TitleCheck) {
+        viewModelScope.launch {
+            val log = loadAllCompletions().getOrNull() ?: return@launch
+            rememberDoneTitles(log) // 이번에 마지막 단계까지 받았으면 다음 인증부터는 일지를 받지 않음
+            val names = titlesGainedBy(log, check.completionId, check.courseBefore, check.courseAfter)
+            if (names.isNotEmpty()) _ui.update { if (it.checkIn?.completionId == check.completionId) it.copy(newTitles = names) else it }
         }
     }
 
     /** 축하 창을 닫음 */
     fun celebrated() = _ui.update { it.copy(celebrate = false) }
+
+    /**
+     * 카메라를 여는 순간에 부름: 이 장소의 임무를 판정할 모델을 미리 불러 둠 (MissionLabeler.warmUp).
+     * 사진을 찍는 동안 모델을 다 읽어서 첫 판정이 늦지 않게 함. 화면이 멈추지 않게 뒤에서 하고, 이미 불러 뒀으면 아무 일도 없음
+     */
+    fun warmUpMission() {
+        val mission = _ui.value.mission.current
+        viewModelScope.launch(Dispatchers.Default) { missionLabeler.warmUp(mission) }
+    }
 
     /**
      * 카메라로 찍은 사진을 받음. photo = 카메라 앱이 저장한 JPEG 파일.
@@ -645,6 +913,8 @@ class MapViewModel : ViewModel() {
      * 시트를 닫아도 올리기는 끝까지 함 (화면만 건드리지 않음)
      */
     private fun upload(completionId: Long, report: MissionReport?, jpeg: suspend () -> ByteArray?) {
+        // 사진을 올리는 장소. 올리는 동안 시트를 닫아도 어느 핀에 "사진 임무 완료" 점을 붙일지 알게 미리 적어 둠
+        val placeId = _ui.value.selected?.placeId
         _ui.update { it.copy(uploadingPhoto = true, photoError = null) }
         viewModelScope.launch {
             val bytes = jpeg()
@@ -655,8 +925,11 @@ class MapViewModel : ViewModel() {
                 uploadPhotoWithMission(Network.api, completionId, bytes, report)
             }
             _ui.update { it.afterUpload(completionId, result) }
+            // 임무를 해낸 사진이었으면 그 장소의 회색 핀에 보라 점을 붙임 (MapPin.kt). 시트를 닫았어도 붙임
+            if (placeId != null && result.getOrNull()?.missionDone() == true) MissionDoneStore.add(seoulToday(), placeId)
             // 사진이 이미 올라가 있었으면(앞서 올린 것이 서버에는 닿았는데 응답만 못 받음 등) 그때 받은 보너스를 모름.
-            // 의뢰서의 "지금까지 모은 점수"가 낡은 값으로 남지 않게 누적 점수를 다시 받음. 못 받으면 그대로 둠
+            // 방금 한 인증의 누적 점수(checkIn.totalPoint)가 낡은 값으로 남지 않게 다시 받음. 못 받으면 그대로 둠
+            // (그 값을 보여 주던 의뢰서의 "지금까지 모은 점수는 N점이에요" 글은 12-10에 뺐고, 지금은 화면에 쓰는 곳이 없음)
             if (photoAlreadyUploaded(result.exceptionOrNull())) {
                 apiCall { Network.api.pointSummary() }
                     .onSuccess { point -> _ui.update { it.withTotalPoint(completionId, point.totalPoint) } }
@@ -703,8 +976,9 @@ internal fun MapUiState.afterUpload(completionId: Long, result: Result<PhotoUplo
 }
 
 /**
- * 다시 받은 누적 점수를 방금 한 인증의 결과 글("지금까지 모은 점수는 N점이에요")에 넣음 (MapViewModel.upload).
- * 그 인증(completionId)의 시트가 떠 있을 때만. 오늘 인증해 둔 장소를 다시 연 시트에는 점수 글이 없어서 그대로 둠
+ * 다시 받은 누적 점수를 방금 한 인증의 결과(checkIn.totalPoint)에 넣음 (MapViewModel.upload).
+ * 그 인증(completionId)의 시트가 떠 있을 때만. 오늘 인증해 둔 장소를 다시 연 시트에는 방금 한 인증이 없어서 그대로 둠.
+ * 이 값을 보여 주던 의뢰서의 글("지금까지 모은 점수는 N점이에요")은 12-10에 뺌
  */
 internal fun MapUiState.withTotalPoint(completionId: Long, totalPoint: Long): MapUiState {
     val done = checkIn?.takeIf { it.completionId == completionId } ?: return this
@@ -823,6 +1097,7 @@ fun MapScreen(
     fun takePhoto() {
         if (cameraOpen) return
         cameraOpen = true
+        vm.warmUpMission() // 사진을 찍는 동안 임무 판정 모델을 미리 불러 둠
         // 카메라 앱이 없는 기기에서는 launch가 예외를 던짐
         runCatching { cameraLauncher.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", photoFile)) }
             .onFailure {
@@ -879,15 +1154,23 @@ fun MapScreen(
         onPauseOrDispose { client.removeLocationUpdates(callback) }
     }
 
-    // 지도가 준비됐을 때, 그리고 장소 목록·고른 카테고리·진행 중인 퀘스트·길잡이가 바뀔 때마다 마커를 다시 그림.
+    // 지도에 들어올 때마다 오늘 사진 임무까지 해낸 장소를 다시 받음 (회색 핀의 보라 점, data/MissionDoneStore.kt).
+    // 탭을 옮겼다 돌아오거나 다른 화면에서 돌아올 때도 다시 받아서, 로그아웃 뒤 다른 계정으로 들어와도 그 계정의 것으로 바뀜
+    LaunchedEffect(Unit) { vm.loadMissionDone() }
+    val missionDonePlaces by MissionDoneStore.places.collectAsStateWithLifecycle()
+    // 오늘 것만 씀 (자정이 지나면 빈 목록). 장소 id 묶음이라, 다시 받아도 내용이 같으면 아래에서 마커를 다시 그리지 않음
+    val missionDone = missionDonePlaces.on(seoulToday())
+    val missionDotColor = MaterialTheme.colorScheme.primary.toArgb() // 사진 임무 완료 점의 색 (테마 보라)
+
+    // 지도가 준비됐을 때, 그리고 장소 목록·고른 카테고리·진행 중인 퀘스트·길잡이·사진 임무를 해낸 장소가 바뀔 때마다 마커를 다시 그림.
     // 길잡이 중에는 그 퀘스트의 핀만 그림 (다른 핀에 묻혀 어디인지 찾기 어렵지 않게. 길잡이를 닫으면 다시 다 보임)
-    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding, ui.focus, ui.selected) {
+    LaunchedEffect(map, ui.places, ui.category, accepted, ui.guiding, ui.focus, ui.selected, missionDone) {
         // 상세를 연 장소의 핀은 검색 결과에 없거나 카테고리로 걸러져도 그림 (파티의 [지도에서 보기]처럼 먼 곳을 바로 열었을 때)
         val filtered = ui.places.filter { ui.category == null || it.category == ui.category }
         // 길잡이 중이면 그 퀘스트 핀만, 목록에서 장소를 열었으면 그 장소 핀만
         val only = ui.guiding ?: ui.focus
         val shown = onlyGuided(withSelected(filtered, ui.selected), only) { it.placeId }
-        map?.let { showMarkers(it, shown, onlyGuided(accepted, only) { it.placeId }, density) }
+        map?.let { showMarkers(it, shown, onlyGuided(accepted, only) { it.placeId }, missionDone, missionDotColor, density) }
     }
     // 내 위치가 바뀔 때마다 파란 점을 옮김
     LaunchedEffect(map, myLocation) {
@@ -920,14 +1203,82 @@ fun MapScreen(
             onPlaceOpened()
         }
     }
-    // 그 장소의 위치를 알게 되면 지도를 그곳으로 옮기고 주변 장소를 불러옴
+
+    // ---- 의뢰서가 뜰 때 그 장소의 핀을 의뢰서 위쪽 틈으로 올려 보이기 (규칙은 ScrollPinLift.kt) ----
+    // 의뢰서는 화면 세로 가운데에 떠서 한가운데로 옮긴 장소의 핀이나 가운데쯤에서 누른 핀을 가림 → 의뢰서가 나타나기 시작할 때 지도를 한 번 옮김.
+    // scrollAppeared = 지금 떠 있는 의뢰서가 나타나기 시작하며 알려 준 윗막대의 자리 (아래 QuestScrollPanel의 onAppear).
+    // 그것으로 지도를 옮길지 정하고 나면 비움 (옮겼든 안 옮겼든: 한 번 열 때 한 번만). 그 의뢰서가 닫히거나 다른 장소의 것으로 바뀔 때도 비움.
+    // 화면을 그리는 데는 안 쓰는 값이라 아래 LaunchedEffect 안에서만 읽음 (바뀔 때 지도 화면 전체를 다시 구성하지 않게)
+    var scrollAppeared by remember { mutableStateOf<ScrollAppeared?>(null) }
+    // 목록에서 연 장소를 방금 화면 한가운데로 옮겨 뒀으면 그 장소의 id. 그 장소의 의뢰서가 나타나기 시작할 때, 핀이 한가운데에 있는 것으로 보고 올릴 자리를 계산함
+    // (방금 옮긴 것이 지도에 아직 반영되지 않았을 수 있어서 핀의 화면 자리를 지도에 묻지 않음). 한 번 쓰고 나면, 또 그 의뢰서가 닫히면 비움.
+    // 다른 탭에 갔다 와서 지도 화면이 새로 만들어지면 비어 있음 → 그때는 지도에 물음 (지도가 보던 자리에서 다시 뜨므로 핀이 한가운데가 아닐 수 있음)
+    var centeredOn by remember { mutableStateOf<Long?>(null) }
+    // 위쪽 줄에 떠 있는 [이 지역 재검색] 버튼의 높이(px). 핀을 올려 둘 틈의 위 끝을 구할 때 이 버튼은 빼려고 잼 (centerLifting). 이것도 화면을 그리는 데는 안 씀
+    var researchHeight by remember { mutableIntStateOf(0) }
+
+    /**
+     * 의뢰서가 뜬 장소(place)의 핀을 의뢰서 위쪽 틈에 보이게 할 지도 한가운데 (liftedCenter). 옮기지 않으면 null.
+     *   틈의 위 끝 = 위쪽 줄(카테고리 버튼, 안내)의 내용이 끝나는 자리. [이 지역 재검색] 버튼은 떠 있어도 없는 것으로 봄:
+     *                목록에서 열 때는 장소를 다시 불러오면서 곧 사라져서, 응답이 먼저 오느냐에 따라 틈이 달라지면 안 되고,
+     *                지도를 둘러보다 핀을 누를 때는 거의 늘 떠 있는 좁은 버튼이라 이것까지 피하면 긴 화면에서도 틈이 모자람
+     *                (그래서 화면 가로 가운데쯤의 핀은 올라간 뒤 이 버튼에 조금 가릴 수 있음). 화면 폭을 다 쓰는 안내(위치 권한, 오류)는 피함
+     *   틈의 아래 끝 = rodTop (의뢰서 윗막대의 위 끝)
+     *   핀 높이    = 지금 그려진 핀: 진행 중이면 "!" 말풍선까지. 오늘 인증 전인 곳은 수락하면 커질 높이까지 잡아 둠 (liftPin)
+     *   centered   = 핀이 화면 한가운데에 있는 것으로 보고 계산할지 (목록에서 열어 지도를 그 장소로 옮겼거나 곧 옮길 때)
+     */
+    fun centerLifting(readyMap: KakaoMap, place: Place, rodTop: Float, centered: Boolean): LatLng? {
+        val completed = place.isCompleted || ui.detail?.takeIf { it.placeId == place.placeId }?.isCompleted == true
+        val pin = liftPin(inProgress = !completed && accepted.any { it.placeId == place.placeId }, completedToday = completed)
+        val research = if (ui.showResearch) researchHeight + MAP_TOP_SPACING.value * density else 0f
+        val slotTop = guideLayout.top - MAP_TOP_PADDING.value * density - research
+        return liftedCenter(readyMap, LatLng.from(place.lat, place.lng), pin, slotTop, rodTop, density, centered)
+    }
+
+    // 그 장소의 위치를 알게 되면 지도를 그곳으로 옮기고 주변 장소를 불러옴.
+    // 장소를 화면 한가운데로 옮겨 둠 (의뢰서의 높이를 아직 모름). 조금 뒤 의뢰서가 나타나기 시작하면 아래의 처리가 핀을 의뢰서 위쪽 틈으로 부드럽게 올림.
+    // 의뢰서가 먼저 나타나 있었으면(다른 탭에서 넘어와 지도가 늦게 준비됨: scrollAppeared가 와 있음) 한가운데를 거치지 않고 처음부터 그 자리로 한 번에 옮김.
+    // 그때도 주변 장소는 그 장소를 기준으로 불러오고, "검색한 자리"만 지도와 같이 옮겨서 [이 지역 재검색]이 뜨지 않게 함 (vm.cameraLifted)
     LaunchedEffect(map, ui.moveTo) {
         val readyMap = map ?: return@LaunchedEffect
         val place = ui.moveTo ?: return@LaunchedEffect
-        readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(place.lat, place.lng)))
+        // 의뢰서가 이미 나타나기 시작했으면 올릴 자리를 구해 봄. 못 구하면(아직 안 나타남, 틈이 모자람, 좌표를 못 구함) null → 예전 그대로 장소를 한가운데로
+        val lifted = scrollAppeared?.takeIf { it.placeId == place.placeId }?.let { centerLifting(readyMap, place, it.rodTop, centered = true) }
+        readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(lifted ?: LatLng.from(place.lat, place.lng)))
         vm.loadPlaces(place.lat, place.lng)
+        if (lifted != null) {
+            vm.cameraLifted(lifted.latitude - place.lat, lifted.longitude - place.lng)
+            scrollAppeared = null // 한 번 열 때 한 번만: 여기서 옮겼으니 아래의 처리는 이 의뢰서로 다시 옮기지 않음
+        } else {
+            centeredOn = place.placeId // 한가운데로 옮겨 둠. 의뢰서가 나타나기 시작하면(이미 나타났으면 곧바로) 아래의 처리가 여기서부터 올릴지 정함
+        }
         vm.cameraPlaced = true
         vm.moved()
+    }
+    // 의뢰서가 나타나기 시작하면(scrollAppeared) 지도를 0.3초에 걸쳐 옮겨 그 장소의 핀을 의뢰서 위쪽 틈으로 올림: 막대가 나타나고 종이가 펼쳐지는 동안 같이 움직임.
+    //   - 지도에서 핀을 눌러 열었을 때: 지금 핀이 있는 자리에서 세로로만 옮김 (좌우는 그대로)
+    //   - 목록에서 열었을 때: 위의 처리가 장소를 한가운데로 옮겨 둔 뒤라(centeredOn), 한가운데에서 틈까지 올림.
+    //     아직 못 옮겼으면(ui.moveTo가 남아 있음: 지도가 방금 준비됨) 위의 처리에 맡기고 기다림
+    //   - 길잡이 중에 연 의뢰서(길잡이 카드의 [자세히 보기]·[도착 완료], 길잡이 핀을 누름)에는 옮기지 않음: 길잡이가 맞춰 둔 화면을 그대로 둠.
+    //     목록에서 연 것(ui.focus)은 길잡이 중이어도 이미 지도를 그 장소로 옮겼으므로 핀도 올림
+    //   - 틈이 모자라거나 핀이 이미 틈 안에 보이면 옮기지 않음 (centerLifting이 null)
+    // 닫을 때 되돌리지 않고, 의뢰서가 열린 채 높이가 바뀌어도 다시 옮기지 않음 (QuestScrollPanel이 onAppear를 한 번만 부름)
+    LaunchedEffect(map) {
+        val readyMap = map ?: return@LaunchedEffect
+        snapshotFlow { scrollAppeared.takeIf { ui.moveTo == null } }.collect { appeared ->
+            if (appeared == null) return@collect
+            scrollAppeared = null // 한 번 열 때 한 번만: 옮기든 안 옮기든 이 의뢰서로는 다시 정하지 않음
+            val place = ui.selected?.takeIf { it.placeId == appeared.placeId } ?: return@collect
+            val centered = centeredOn == place.placeId // 위의 처리가 방금 이 장소를 화면 한가운데로 옮겨 뒀는지
+            centeredOn = null
+            if (ui.focus != place.placeId && ui.guiding != null) return@collect // 길잡이 중에 연 것 (목록에서 열어 지도를 옮긴 것은 빼고)
+            // 지금 지도의 한가운데. 방금 한가운데로 옮겨 둔 장소면 그 장소 (지도에 묻지 않음)
+            val from = (if (centered) LatLng.from(place.lat, place.lng) else readyMap.cameraPosition?.position) ?: return@collect
+            val to = centerLifting(readyMap, place, appeared.rodTop, centered) ?: return@collect
+            // 사용자가 지도를 옮긴 것으로 치지 않게 "검색한 자리"를 같이 옮겨 둔 다음에 옮김 (이동이 끝나면 vm.cameraMoved가 불림)
+            vm.cameraLifted(to.latitude - from.latitude, to.longitude - from.longitude)
+            readyMap.moveCamera(CameraUpdateFactory.newCenterPosition(to), CameraAnimation.from(PIN_LIFT_MS))
+        }
     }
     // 길잡이를 열면 내 위치와 그 장소가 한 화면에 들어오게 지도를 맞추고, 맞춘 자리 주변의 장소를 불러옴
     GuideCameraEffect(map, guide?.quest, ui.guideCamera, myLocation, sheetOpen = ui.selected != null, guideLayout) { center, withLocation ->
@@ -991,10 +1342,12 @@ fun MapScreen(
             onError = { mapError = it },
         )
 
+        // 위쪽 줄. 잰 높이(guideLayout.top)에는 위아래 여백(MAP_TOP_PADDING)이 들어 있음: 길잡이는 이 높이를 그대로 쓰고(여백만큼 더 띄움),
+        // 의뢰서가 뜰 때 핀을 올려 둘 틈은 여백과 [이 지역 재검색] 버튼을 뺀 자리부터 잡음 (centerLifting)
         Column(
-            Modifier.align(Alignment.TopCenter).onSizeChanged { guideLayout.top = it.height }.padding(12.dp),
+            Modifier.align(Alignment.TopCenter).onSizeChanged { guideLayout.top = it.height }.padding(MAP_TOP_PADDING),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(MAP_TOP_SPACING),
         ) {
             // 카테고리 버튼: [전체] [유적지] [카페] ... 고른 카테고리의 마커만 지도에 보여줌
             if (ui.categories.isNotEmpty()) CategoryChips(ui.categories, ui.category, vm::selectCategory)
@@ -1007,6 +1360,7 @@ fun MapScreen(
                         vm.loadPlaces(camera.position.latitude, camera.position.longitude, visibleArea(m), camera.zoomLevel)
                     }
                 },
+                modifier = Modifier.onSizeChanged { researchHeight = it.height }, // 핀을 올려 둘 틈을 구할 때 이 버튼의 높이를 뺌 (centerLifting)
                 enabled = map != null && !ui.loading,
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(18.dp))
@@ -1122,14 +1476,28 @@ fun MapScreen(
         // 내 위치에서 장소까지 거리(m). 모르면 null. [도착 완료] 막는 이유와 의뢰서 목표 첫 줄(남은 거리)에 같이 씀
         val distance = myLocation?.distanceTo(LatLng.from(place.lat, place.lng))
         // 두루마리는 새 창(ModalBottomSheet) 대신 지도 화면 안에 띄움 → 아래 탭바를 가리지 않고 탭바도 누를 수 있음 (QuestScroll.kt의 QuestScrollPanel)
-        // 상세를 받은 뒤(최대 1.5초) 아래에서 올라오고, 다 올라오면(slidUp) 종이가 위에서 아래로 펼쳐짐. 아래로 쓸기·덮개 누르기·뒤로 가기로 닫힘
-        // 다른 장소를 열면(placeId가 바뀌면) 처음부터 다시 올라오고 펼쳐지게 key로 묶음
+        // 상세를 받은 뒤(오늘 인증해 둔 곳은 그 인증의 기록까지: scrollReady. 최대 1.5초) 화면 가운데에 맞붙은 두 막대가 나타나고,
+        // 다 나타나면(appeared) 종이가 가운데에서 위아래로 펼쳐짐. 아래로 쓸기·덮개 누르기·뒤로 가기로 닫힘
+        // 나타나기 시작할 때 지도도 한 번 움직여서 이 장소의 핀이 의뢰서 위쪽 틈으로 올라옴 (onAppear → 위의 scrollAppeared 처리. 틈이 넉넉할 때만)
+        // 다른 장소를 열면(placeId가 바뀌면) 처음부터 다시 나타나고 펼쳐지게 key로 묶음
         key(place.placeId) {
-            QuestScrollPanel(ready = ui.detail != null || ui.detailError != null, onDismiss = vm::closePlace) { slidUp, closing, dragY ->
+            // 이 의뢰서가 닫히거나 다른 장소의 것으로 바뀌면, 받아 둔 윗막대 자리와 "한가운데로 옮겨 둠" 표시도 버림
+            // (지도가 준비되지 않았거나 의뢰서가 나타나기 전에 닫혀서 못 쓴 채 남았더라도 다음 의뢰서에 쓰이지 않게)
+            DisposableEffect(Unit) {
+                onDispose {
+                    scrollAppeared = null
+                    centeredOn = null
+                }
+            }
+            QuestScrollPanel(
+                ready = ui.scrollReady(),
+                onAppear = { rodTop -> scrollAppeared = ScrollAppeared(place.placeId, rodTop) },
+                onDismiss = vm::closePlace,
+            ) { appeared, closing, dragY ->
                 QuestScrollSheet( // 두루마리 퀘스트 의뢰서 (QuestScroll.kt)
-                    sheetExpanded = slidUp,
-                    closing = closing, // 닫힐 때 위 말린 끝이 종이를 아래로 감아 내림
-                    dragY = dragY, // 아래로 끄는 동안 손가락을 따라 종이를 감음
+                    appeared = appeared,
+                    closing = closing, // 닫힐 때 두 막대가 가운데로 모이며 종이를 감음
+                    dragY = dragY, // 아래로 끄는 동안 위 막대가 손가락을 따라 내려오고 아래 막대가 같은 만큼 올라와 종이를 감음
                     name = place.name,
                     ui = ui,
                     blocker = ui.detail?.let { checkInBlocker(it, coarse, fine, distance) },
@@ -1170,6 +1538,15 @@ fun MapScreen(
                     // 한줄평 띠 → 그 장소의 한줄평 화면. 의뢰서는 닫지 않고 넘어가서 돌아오면 그대로 있고, 띠만 다시 받음 (아래 ON_RESUME)
                     onOpenReviews = { onOpenReviews(place.placeId, place.name) },
                     onWriteReview = vm.reviewActions::startWrite, // 인증 뒤 [한줄평 남기기] → 아래 QuestReviewEditor
+                    // 연작 퀘스트 띠의 "다음: ○○ ›": 다음 목적지를 진행 중인 퀘스트로 수락하고(이미 수락한 곳이면 그대로 둠) 그 길잡이를 엶.
+                    // 수락이 먼저여야 함: 길잡이는 진행 중인 퀘스트에만 떠 있고, 진행 중이 아니면 바로 닫힘 (shouldCloseGuide).
+                    // openGuide가 이 의뢰서를 스스로 닫음
+                    onCourseNext = {
+                        ui.course.progress?.nextPlace?.let { next ->
+                            acceptCourseNext(next)
+                            vm.openGuide(next.placeId)
+                        }
+                    },
                 )
             }
         }
@@ -1189,8 +1566,10 @@ fun MapScreen(
         }
         Celebration(
             title = "퀘스트 달성!",
-            // 임무 보너스를 받을 수 있으면(판정하는 임무 + 임무를 아는 서버) 같이 알려줌
-            lines = celebrationLines(done, missionReward(ui.mission, done, ui.photo, completedToday = true, now = seoulNow()).openPoint()),
+            // 임무 보너스를 받을 수 있으면(판정하는 임무 + 임무를 아는 서버) 같이 알려줌.
+            // 칭호를 받을 수도 있는 인증이면 맨 아래에 한 줄 자리를 처음부터 잡아 두고, 새로 받았으면 "새 칭호: 카페 탐험가 Lv.1" (ui/title/)
+            lines = celebrationLines(done, missionReward(ui.mission, done, ui.photo, completedToday = true, now = seoulNow()).openPoint()) +
+                newTitleLines(ui.newTitles),
             onDismiss = skip,
             // 키워드 목록을 못 받았으면(한줄평을 모르는 옛 서버 등) 예전처럼 [좋아요]만 있는 축하 창
             extra = if (editor == null || tagList == null) null else {
@@ -1214,9 +1593,10 @@ fun MapScreen(
     // [다시 찍기]는 창과 판정해 둔 사진을 그대로 두고 카메라만 엶 → 새로 찍으면 vm.photoTaken이 창을 닫고 새 사진을 판정함,
     // 찍지 않고 돌아오면 이 창으로 돌아와서 앞 사진을 그대로 올릴 수 있음
     ui.mission.result?.let { result ->
-        val reward = missionReward(ui.mission, ui.checkIn, ui.photo, completedToday = ui.detail?.isCompleted == true, now = seoulNow())
-        // 그냥 올려도 받는 사진 보너스: 방금 인증했으면 서버가 준 값, 아니면 장소 상세로 (rewardCells와 같은 규칙)
-        val photoBonus = ui.checkIn?.photoBonusPoint ?: if (ui.detail?.photoBonusAvailable == true) PHOTO_BONUS_POINT else 0
+        val now = seoulNow()
+        val reward = missionReward(ui.mission, ui.checkIn, ui.photo, completedToday = ui.detail?.isCompleted == true, now = now)
+        // 그냥 올려도 받는 사진 보너스: 의뢰서의 사진 줄·[사진 올리기]와 같은 값 (QuestScroll.kt의 openPhotoBonus). 모르면 말하지 않음(0)
+        val photoBonus = ui.detail?.let { openPhotoBonus(it, ui.checkIn, ui.todayEarned, ui.mission.deadline, now) } ?: 0
         MissionResultDialog(missionDialogText(result, reward, photoBonus)) { action ->
             when (action) {
                 MissionDialogAction.UPLOAD -> vm.uploadJudged()
@@ -1486,17 +1866,22 @@ internal fun celebrationLines(done: CompletionResponse, missionPoint: Int = 0): 
  *   judging      = 찍은 사진을 휴대폰에서 보는 중 (장소 임무 판정, ui/mission/)
  *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스. 받을 수 없으면 0.
  *                  사진 보너스와 같이 받을 수 있으면 둘을 더해 "최대"로 보여줌 (임무는 해내야 받으니까)
+ *   photoPoint   = 그냥 올려도 받는 사진 보너스. 안 넘기면 방금 한 인증이 준 값(done.photoBonusPoint)이고, 의뢰서는 사진 줄의 점수와 같은 값을 넘김
+ *                  (QuestScroll.kt의 openPhotoBonus: 오늘 인증해 둔 곳을 다시 열었어도 그 인증이 첫 방문이고 1시간 전이면 50점. 모르면 0이라 점수를 말하지 않음)
  */
-internal fun photoButtonText(done: CompletionResponse?, uploading: Boolean, judging: Boolean = false, missionPoint: Int = 0): String {
-    val photoPoint = done?.photoBonusPoint ?: 0
-    return when {
-        judging -> "뽈뽈이 사진을 보는 중…"
-        uploading -> "사진 올리는 중..."
-        photoPoint > 0 && missionPoint > 0 -> "사진 올리고 최대 +${photoPoint + missionPoint}점 받기"
-        photoPoint > 0 -> "사진 올리고 +${photoPoint}점 받기"
-        missionPoint > 0 -> "임무 사진 올리고 +${missionPoint}점 받기"
-        else -> "사진 올리기"
-    }
+internal fun photoButtonText(
+    done: CompletionResponse?,
+    uploading: Boolean,
+    judging: Boolean = false,
+    missionPoint: Int = 0,
+    photoPoint: Int = done?.photoBonusPoint ?: 0,
+): String = when {
+    judging -> "뽈뽈이 사진을 보는 중…"
+    uploading -> "사진 올리는 중..."
+    photoPoint > 0 && missionPoint > 0 -> "사진 올리고 최대 +${photoPoint + missionPoint}점 받기"
+    photoPoint > 0 -> "사진 올리고 +${photoPoint}점 받기"
+    missionPoint > 0 -> "임무 사진 올리고 +${missionPoint}점 받기"
+    else -> "사진 올리기"
 }
 
 /** 꼬리표 색 종류. 뽈뽈 추천 = tertiary(노랑), 인기 = secondary, 카테고리 = primary (장소 시트의 분류 칩과 같은 색) */
@@ -1636,24 +2021,25 @@ internal fun pointText(detail: PlaceDetail): String = when {
 }
 
 /**
- * [사진 올리기] 아래의 안내. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null.
- *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스 (ui/mission/). 받을 수 없으면(판정 없는 임무, 1시간이 지남, 옛 서버) 0이고 전과 같은 안내
+ * [사진 올리기] 아래의 안내 한 문장. done = 이 시트에서 방금 한 인증. 전에 인증해 둔 장소를 연 것이면 null.
+ *   missionPoint = 임무를 해낸 사진을 올리면 받을 임무 보너스 (ui/mission/). 받을 수 없으면(판정 없는 임무, 1시간이 지남, 옛 서버) 0
+ * 점수는 목표 줄과 버튼 글자에 이미 나오므로 여기에는 기한만 남김 (12-10: 글이 많다는 의견으로 줄임).
+ *   다시 연 장소            첫 방문 인증이었으면 1시간이 지난 뒤에는 서버가 사진을 받지 않음 → 그 기한을 알림.
+ *                         첫 방문이었는지는 일지의 점수로 가릴 수 있을 때도 있지만(QuestScroll.kt의 reopenedFirstVisit) 모를 때와 같은 글을 씀
+ *   방금 인증, 받을 점수 있음  사진 보너스(첫 방문)와 임무 보너스 모두 인증하고 1시간 안에 올려야 받음
+ *   그 밖                   재방문이고 받을 임무 보너스도 없음: 기한 없이 올릴 수 있음
  */
 internal fun photoHint(done: CompletionResponse?, missionPoint: Int = 0): String = when {
-    // 일지에는 첫 방문인지가 없어서, 올릴 수 있는지(첫 방문은 1시간이 지나면 서버가 받지 않음)는 올려 봐야 앎
-    done == null && missionPoint > 0 ->
-        "인증하고 1시간 안에 임무 사진을 올리면 ${missionPoint}점을 더 받아요. 첫 방문이었다면 1시간이 지나면 사진을 올릴 수 없어요."
-    done == null -> "오늘 인증에 사진을 올릴 수 있어요. 첫 방문이었다면 인증하고 1시간 안에 올려야 해요."
-    done.photoBonusPoint > 0 && missionPoint > 0 ->
-        "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점, 임무까지 해내면 ${missionPoint}점을 더 받아요."
-    done.photoBonusPoint > 0 -> "1시간 안에 사진을 올리면 ${done.photoBonusPoint}점을 더 받아요."
-    missionPoint > 0 -> "1시간 안에 임무 사진을 올리면 ${missionPoint}점을 더 받아요."
+    done == null -> "첫 방문 사진은 인증 뒤 1시간 안에만 올릴 수 있어요."
+    done.photoBonusPoint > 0 || missionPoint > 0 -> "1시간 안에 올려야 점수를 받아요."
     else -> "사진을 올리면 활동 일지에 남아요."
 }
 
 /**
  * [도착 완료]를 누를 수 없는 이유. 누를 수 있으면 null.
  * distance = 내 위치에서 장소까지의 거리(m). 내 위치를 아직 모르면 null
+ * 오늘 이미 인증한 곳의 이유는 의뢰서에 보이지 않음: 그런 곳에는 [도착 완료]를 아예 그리지 않음 (QuestScroll.kt의 questAction).
+ * 버튼을 다시 그리게 되더라도 눌리지 않게 이유는 그대로 돌려줌
  */
 internal fun checkInBlocker(detail: PlaceDetail, coarse: Boolean, fine: Boolean, distance: Float?): String? = when {
     detail.isCompleted -> "오늘은 이미 인증했어요. 내일 다시 인증할 수 있어요."
@@ -1677,11 +2063,15 @@ internal fun rejectMessage(e: Throwable?): String? = when ((e as? ApiException)?
     "COMPLETION4031" -> "온보딩을 마쳐야 도착을 인증할 수 있어요."
     "COMPLETION4004" -> "인증한 지 1시간이 지나서 사진을 올릴 수 없어요."
     "COMPLETION4091" -> "이 인증에는 이미 사진을 올렸어요."
+    "PLACE404" -> PLACE_GONE_MESSAGE // 도착 인증을 보냈더니 없는 장소 (서버 문구 "존재하지 않는 장소" 대신)
     else -> e?.message
 }
 
 /** 진행 중인 퀘스트의 장소가 서버에서 없어져서 진행 중에서 뺐을 때의 안내 (MapViewModel.detailFailure) */
 internal const val QUEST_GONE_MESSAGE = "기간이 끝났거나 없어진 장소라 진행 중에서 뺐어요."
+
+/** 도착 인증을 보낸 장소가 서버에서 없어졌는데 진행 중인 퀘스트는 아니라서 뺄 것이 없을 때의 안내 (rejectMessage). QUEST_GONE_MESSAGE와 같은 말투 */
+internal const val PLACE_GONE_MESSAGE = "기간이 끝났거나 없어진 장소예요."
 
 /**
  * 장소 상세(GET /places/{placeId})를 못 불러왔을 때, 그 장소를 진행 중인 퀘스트에서 빼야 하는지.
@@ -1701,6 +2091,12 @@ internal fun MapUiState.markedCompleted(placeId: Long): MapUiState = copy(
     places = places.map { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
     selected = selected?.let { if (it.placeId == placeId) it.copy(isCompleted = true) else it },
 )
+
+/**
+ * 도착 인증에 성공했을 때 지도 화면에 바로 반영할 것: 그 장소의 회색 핀(markedCompleted)과,
+ * 떠 있는 의뢰서의 연작 퀘스트 띠 진행률(그 장소가 코스 장소면 가 본 곳으로. ui/course/의 CourseProgress.afterVisit)
+ */
+internal fun MapUiState.afterCheckIn(placeId: Long): MapUiState = markedCompleted(placeId).let { it.copy(course = it.course.afterVisit(placeId)) }
 
 /** 다시 시도해도 사진을 올릴 수 없는 거절인지 (마감이 지났거나 이미 올림) */
 internal fun photoClosed(e: Throwable?): Boolean = when ((e as? ApiException)?.code) {
@@ -1749,16 +2145,23 @@ internal data class MyLocationState(
 }
 
 /**
- * 화면이 보이는 동안 5초마다 받는 내 위치 (여기서는 권한을 요청하지 않음). 대략적인 위치만 허용돼도 받음.
+ * 화면이 보이는 동안 주기적으로(기본 5초마다) 받는 내 위치 (여기서는 권한을 요청하지 않음). 대략적인 위치만 허용돼도 받음.
  * 화면이 다시 보일 때마다(resume)와 retryKey가 바뀔 때 권한·기기 위치를 다시 확인하고 처음부터 다시 받음.
  * 홈 화면이 내 주변 추천과 진행 중인 퀘스트 도착 판정(precise)에 씀. 지도 화면은 권한 안내까지 해야 해서 따로 받음 (MapScreen)
+ *   priority   = 위치 정확도 (Priority.PRIORITY_...). 기본은 GPS까지 쓰는 고정밀: 도착 판정에 필요함
+ *   intervalMs = 위치를 받는 주기(ms). 기본 5초
+ * 마이페이지의 주변 도감은 2km 범위만 알면 돼서 배터리를 덜 쓰는 값(균형 정확도, 30초)으로 부름 (ui/mypage/MyPageScreen.kt)
  */
 @SuppressLint("MissingPermission") // 권한이 있을 때만 요청함
 @Composable
-internal fun rememberMyLocation(retryKey: Int = 0): MyLocationState {
+internal fun rememberMyLocation(
+    retryKey: Int = 0,
+    priority: Int = Priority.PRIORITY_HIGH_ACCURACY,
+    intervalMs: Long = 5000,
+): MyLocationState {
     val context = LocalContext.current
     var state by remember { mutableStateOf(MyLocationState()) }
-    LifecycleResumeEffect(retryKey) {
+    LifecycleResumeEffect(retryKey, priority, intervalMs) {
         val coarse = context.granted(Manifest.permission.ACCESS_COARSE_LOCATION)
         state = state.copy(
             coarse = coarse,
@@ -1778,7 +2181,7 @@ internal fun rememberMyLocation(retryKey: Int = 0): MyLocationState {
             client.lastLocation.addOnSuccessListener { last ->
                 if (last != null && state.location == null) state = state.copy(location = last, timedOut = false)
             }
-            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000).build()
+            val request = LocationRequest.Builder(priority, intervalMs).build()
             client.requestLocationUpdates(request, callback, Looper.getMainLooper())
             handler.postDelayed({ if (state.location == null) state = state.copy(timedOut = true) }, LOCATION_TIMEOUT_MS)
         }
@@ -1824,6 +2227,37 @@ private fun visibleArea(map: KakaoMap): VisibleArea? {
     return VisibleArea.of(corners)
 }
 
+/**
+ * 의뢰서가 뜬 장소의 핀을 의뢰서 위쪽 틈에 보이게 할 지도 한가운데 (규칙은 ScrollPinLift.kt의 pinLift). 확대 정도와 지도 방향은 그대로 두고 옮길 자리만 구함.
+ * 옮기지 않으면 null: 틈이 모자람, 핀이 이미 틈 안에 온전히 보임, 지도 크기나 좌표를 못 구함 (부르는 쪽은 조용히 건너뜀).
+ *   spot     = 장소의 좌표 (핀의 뾰족한 끝이 가리키는 곳)
+ *   pin      = 그 핀의 높이(dp, liftPin)
+ *   slotTop  = 틈의 위 끝(px): 지도 위쪽 줄(카테고리 버튼, 안내)의 내용이 끝나는 자리
+ *   rodTop   = 틈의 아래 끝(px): 다 펼쳐진 의뢰서 윗막대의 위 끝 (QuestScrollPanel의 onAppear)
+ *   centered = 핀이 화면 한가운데에 있는 것으로 보고 계산함: 목록에서 열어 지도를 그 장소 한가운데로 옮겼거나 곧 옮길 때.
+ *              방금 옮긴 것이 지도에 아직 반영되지 않았을 수 있어서 핀의 화면 자리를 지도에 묻지 않음.
+ *              false면 지금 핀의 화면 자리를 지도에 물음 (지도에서 핀을 눌러 열었을 때. 좌우 자리는 그대로 두고 세로로만 옮김)
+ * 화면 자리는 지도 뷰 기준 px. 지도 뷰는 지도 화면을 꽉 채우므로(KakaoMapView의 fillMaxSize) slotTop·rodTop과 같은 좌표이고, 지도의 한가운데는 뷰의 한가운데
+ */
+private fun liftedCenter(map: KakaoMap, spot: LatLng, pin: LiftPin, slotTop: Float, rodTop: Float, density: Float, centered: Boolean): LatLng? {
+    val vp = map.viewport ?: return null
+    if (vp.width() <= 0 || vp.height() <= 0) return null
+    val cx = vp.centerX()
+    val cy = vp.centerY()
+    val (pinX, pinY) = if (centered) cx to cy else map.toScreenPoint(spot)?.let { it.x to it.y } ?: return null
+    val dy = pinLift(slotTop, rodTop, pin.now * density, pin.room * density, pinY.toFloat(), PIN_SLOT_MARGIN_DP * density) ?: return null
+    // 핀 끝을 (pinX, pinY + dy)에 두면 화면 한가운데는 핀에서 화면으로 (cx − pinX, cy − (pinY + dy))만큼 떨어진 곳.
+    // 그 화면 거리가 위경도로 얼마인지를 지금 화면에서 잼: 한가운데와, 한가운데에서 그만큼 떨어진 점의 위경도 차이.
+    // 확대 정도와 방향이 같으면 지도가 어디를 보고 있든 이 차이는 같으므로, 차이만 장소 좌표에 더함 (지금 지도가 보고 있는 자리 자체는 쓰지 않음)
+    // 지도를 기울여(tilt) 놨으면 화면 위아래의 축척이 달라서 조금 어긋날 수 있음
+    val center = map.fromScreenPoint(cx, cy) ?: return null
+    // 잴 점이 화면 밖이면 null: 핀이 화면 밖에 있을 때 (눌러서 연 핀은 화면 안에 있어서 늘 화면 안의 점이 됨)
+    val away = map.fromScreenPoint(2 * cx - pinX, 2 * cy - (pinY + dy).roundToInt()) ?: return null
+    // 두 점을 재는 사이에 지도가 움직였으면(방금 옮긴 것이 그 사이에 반영됨) 두 점이 서로 다른 화면에서 잰 것이라 차이가 엉뚱해짐 → 옮기지 않음
+    if (map.fromScreenPoint(cx, cy) != center) return null
+    return LatLng.from(spot.latitude + away.latitude - center.latitude, spot.longitude + away.longitude - center.longitude)
+}
+
 private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
     val manager = map.labelManager ?: return
     // 장소 마커와 다른 레이어에 둬야 재검색할 때 같이 지워지지 않음.
@@ -1840,14 +2274,21 @@ private fun showMyLocation(map: KakaoMap, position: LatLng, density: Float) {
 }
 
 /**
- * 지도 위 마커를 지금 장소 목록으로 바꿈. 핀 색 = 카테고리 색(Color.kt의 categoryColor).
- *   - 진행 중인 퀘스트: 속까지 칠한 큰 핀. 검색 범위나 고른 카테고리 밖이어도 항상 그림
- *   - 오늘 인증 완료: 회색 핀에 체크
+ * 지도 위 마커를 지금 장소 목록으로 바꿈. 핀 색 = 카테고리 색(Color.kt의 categoryColor). 모양 규칙은 MapPin.kt의 pinLook.
+ *   - 진행 중인 퀘스트: 속까지 칠한 큰 핀 + 핀 위 "!" 말풍선. 검색 범위나 고른 카테고리 밖이어도 항상 그림
+ *   - 오늘 인증 완료: 회색 핀에 체크. 사진 임무까지 해낸 곳(missionDone)은 오른쪽 위에 보라 점(missionDotColor)
  *   - 뽈뽈 추천: 핀 오른쪽 위에 노란 점
  * 핀과 이름을 다른 레이어에 그림: 핀은 항상 다 보여주고, 이름은 서로 겹치면 한쪽을 숨김.
  * (한 레이어에서 겹침을 막으면 가까이 붙은 장소는 핀까지 사라짐)
  */
-private fun showMarkers(map: KakaoMap, places: List<Place>, accepted: List<AcceptedQuest>, density: Float) {
+private fun showMarkers(
+    map: KakaoMap,
+    places: List<Place>,
+    accepted: List<AcceptedQuest>,
+    missionDone: Set<Long>,
+    missionDotColor: Int,
+    density: Float,
+) {
     val manager = map.labelManager ?: return
     // 레이어는 한 번만 만듦. Lower = 우리 마커와 겹치는 카카오 기본 장소 이름을 숨김
     val dots = manager.getLayer("places")
@@ -1872,23 +2313,24 @@ private fun showMarkers(map: KakaoMap, places: List<Place>, accepted: List<Accep
         .map { Place(it.placeId, it.name, it.lat, it.lng, isHot = false, isCompleted = false, category = it.category) }
     (places + far).forEach { place ->
         val position = LatLng.from(place.lat, place.lng)
-        val inProgress = place.placeId in acceptedIds && !place.isCompleted
-        val hot = place.isHot && !place.isCompleted
-        val color = if (place.isCompleted) 0xFFB4B1C8.toInt() else categoryColor(place.category).toArgb()
-        // 같은 모양의 핀은 한 번만 만들어 다시 씀 (id가 같으면 markerStyle이 만들어 둔 것을 돌려줌)
-        val dot = markerStyle(map, "pin-$color-$inProgress-${place.isCompleted}-$hot", density) {
-            // 진행 중인 핀은 1.3배로 크게
-            pinBitmap(color, if (inProgress) density * 1.3f else density, check = place.isCompleted, filled = inProgress, badge = hot)
-        }
+        val look = pinLook(
+            place,
+            accepted = place.placeId in acceptedIds,
+            missionDone = place.placeId in missionDone,
+            categoryColor = categoryColor(place.category).toArgb(),
+        )
+        // 같은 모양의 핀은 한 번만 만들어 다시 씀 (id가 같으면 markerStyle이 만들어 둔 것을 돌려줌).
+        // 그림이 달라지는 상태(진행 중, 오늘 완료, 추천, 사진 임무 완료)는 모두 id에 들어 있음 (PinLook.styleId)
+        val dot = markerStyle(map, look.styleId, density) { pinBitmap(look, density, missionDotColor) }
         // tag = 눌렀을 때 어떤 장소인지 알려고 붙여 둠. 동그라미를 눌러도 이름을 눌러도 열림
         dots.addLabel(LabelOptions.from(position).setStyles(dot).setTag(place))
         names.addLabel(
             LabelOptions.from(position)
                 // 투명한 핀 아래에 이름만 보임
-                .setStyles(markerStyle(map, "name", density) { pinBitmap(Color.TRANSPARENT, density) })
+                .setStyles(markerStyle(map, "name", density) { blankPinBitmap(density) })
                 .setTexts(LabelTextBuilder().setTexts(place.name))
                 // 이름끼리 겹치면 rank가 큰 쪽을 남김: 진행 중인 퀘스트 > 추천 장소 > 그 밖의 장소 > 오늘 인증한 장소
-                .setRank(if (inProgress) 3 else if (place.isCompleted) 0 else if (place.isHot) 2 else 1)
+                .setRank(look.nameRank)
                 .setTag(place),
         )
     }
@@ -1914,49 +2356,105 @@ private fun markerStyle(map: KakaoMap, id: String, density: Float, anchorY: Floa
 /** 체크 표시(24x24 기준 path). 오늘 인증을 마친 장소의 핀에 그림 */
 private const val CheckPath = "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z"
 
+/** 이름 라벨용으로 자리만 차지하는 투명한 그림. 보통 핀(말풍선 없음, 1배)과 같은 크기 */
+private fun blankPinBitmap(density: Float): Bitmap {
+    val size = pinSize(density, alert = false)
+    return Bitmap.createBitmap(size.width.toInt(), size.height.toInt(), Bitmap.Config.ARGB_8888)
+}
+
+/** 뽈뽈 추천 장소의 핀에 붙이는 점의 노랑 */
+private const val HOT_DOT_COLOR = 0xFFFFC94D.toInt()
+
 /**
- * 물방울 모양 핀. 색이 투명이면 이름 라벨용으로 자리만 차지하는 빈 그림.
- *   check  = 발바닥 대신 체크를 그림 (오늘 인증 완료)
- *   filled = 흰 동그라미 없이 속까지 칠하고 그림을 흰색으로 (진행 중인 퀘스트)
- *   badge  = 오른쪽 위에 노란 점 (뽈뽈 추천)
+ * 물방울 모양 핀. 모양은 look이 정함 (MapPin.kt의 PinLook).
+ *   오늘 인증 완료(completed) = 발바닥 대신 체크. 사진 임무까지 해냈으면(missionDone) 오른쪽 위에 보라 점(missionDotColor)
+ *   진행 중(inProgress)       = 흰 동그라미 없이 속까지 칠하고 그림을 흰색으로, 1.3배, 핀 위에 "!" 말풍선
+ *   뽈뽈 추천(hot)            = 오른쪽 위에 노란 점
+ * 말풍선이 붙으면 그림이 위로만 길어지고(PinSize.headTop) 핀의 뾰족한 끝은 그대로 그림 맨 아래 가운데
+ * → markerStyle의 anchor(0.5, 1)를 바꾸지 않아도 끝이 장소 좌표를 가리킴
  */
-private fun pinBitmap(color: Int, density: Float, check: Boolean = false, filled: Boolean = false, badge: Boolean = false): Bitmap {
-    val r = 15 * density // 머리(동그란 부분) 반지름
-    val height = 38 * density
-    val bitmap = Bitmap.createBitmap((2 * r).toInt(), height.toInt(), Bitmap.Config.ARGB_8888)
-    if (color == Color.TRANSPARENT) return bitmap
+private fun pinBitmap(look: PinLook, baseDensity: Float, missionDotColor: Int): Bitmap {
+    val density = baseDensity * look.scale // 진행 중인 핀은 1.3배로 크게
+    val size = pinSize(density, alert = look.inProgress)
+    val r = size.r // 머리(동그란 부분) 반지름
+    val top = size.headTop // 머리의 맨 위. 말풍선이 있으면 그만큼 아래에서 시작함
+    val bitmap = Bitmap.createBitmap(size.width.toInt(), size.height.toInt(), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = color
-    canvas.drawCircle(r, r, r, paint)
+    paint.color = look.color
+    canvas.drawCircle(r, top + r, r, paint)
     // 꼬리: 머리 양옆에서 아래 끝으로 모이는 세모
     canvas.drawPath(
         Path().apply {
-            moveTo(r * 0.24f, r * 1.65f)
-            lineTo(r, height)
-            lineTo(r * 1.76f, r * 1.65f)
+            moveTo(r * 0.24f, top + r * 1.65f)
+            lineTo(r, size.height)
+            lineTo(r * 1.76f, top + r * 1.65f)
             close()
         },
         paint,
     )
-    if (!filled) {
+    if (!look.inProgress) {
         paint.color = Color.WHITE
-        canvas.drawCircle(r, r, r * 0.66f, paint)
+        canvas.drawCircle(r, top + r, r * 0.66f, paint)
     }
     // 발바닥이나 체크(24x24 기준 path)를 14dp 크기로 줄여 머리 한가운데에 그림
-    paint.color = if (filled) Color.WHITE else color
+    paint.color = if (look.inProgress) Color.WHITE else look.color
     val scale = 14 * density / 24
-    val icon = PathParser.createPathFromPathData(if (check) CheckPath else PawPath)
+    val icon = PathParser.createPathFromPathData(if (look.completed) CheckPath else PawPath)
     // 발바닥은 path가 조금 아래로 치우쳐 있어서 살짝 올림
-    icon.transform(Matrix().apply { setScale(scale, scale); postTranslate(r - 12 * scale, r - (if (check) 12.5f else 11.3f) * scale) })
+    icon.transform(
+        Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(r - 12 * scale, top + r - (if (look.completed) 12.5f else 11.3f) * scale)
+        },
+    )
     canvas.drawPath(icon, paint)
-    if (badge) {
+
+    /** 머리 오른쪽 위의 작은 점 (흰 테두리 + 색). 추천은 오늘 완료한 곳에 안 붙고 임무 점은 완료한 곳에만 붙어서 둘이 겹치지 않음 */
+    fun cornerDot(color: Int) {
         paint.color = Color.WHITE
-        canvas.drawCircle(r * 1.6f, r * 0.4f, r * 0.36f, paint)
-        paint.color = 0xFFFFC94D.toInt()
-        canvas.drawCircle(r * 1.6f, r * 0.4f, r * 0.25f, paint)
+        canvas.drawCircle(r * 1.6f, top + r * 0.4f, r * 0.36f, paint)
+        paint.color = color
+        canvas.drawCircle(r * 1.6f, top + r * 0.4f, r * 0.25f, paint)
     }
+    if (look.hot) cornerDot(HOT_DOT_COLOR)
+    if (look.missionDone) cornerDot(missionDotColor)
+    if (look.inProgress) drawAlertBubble(canvas, paint, look.color, size)
     return bitmap
+}
+
+/**
+ * 진행 중인 핀 위의 "!" 말풍선: 흰 바탕 + 핀 색 테두리의 동그란 말풍선(아래에 작은 꼬리)과 그 안의 핀 색 굵은 "!".
+ * 추천의 노란 점(머리 오른쪽 위, 색만 칠한 작은 점)과 헷갈리지 않게 머리 위 가운데에, 흰 말풍선 모양으로 그림.
+ * 자리: 그림 맨 위에서 시작해 꼬리 끝이 머리 맨 위(size.headTop)에 닿음. 크기는 MapPin.kt의 ALERT_RADIUS, ALERT_TAIL
+ */
+private fun drawAlertBubble(canvas: Canvas, paint: Paint, color: Int, size: PinSize) {
+    val r = size.r
+    val stroke = r * 0.1f // 테두리 굵기
+    val cy = r * ALERT_RADIUS // 말풍선 동그라미의 가운데 높이
+    // 테두리 선의 한가운데를 지나는 반지름. 선의 바깥 끝이 그림 맨 위·양옆에 딱 붙어 잘리지 않게 조금(0.02r) 안으로 들임
+    val rc = r * (ALERT_RADIUS - 0.02f) - stroke / 2
+    // 동그라미 + 아래로 모이는 세모 꼬리를 한 모양으로 합침 (합치지 않으면 테두리를 그릴 때 겹친 안쪽 선까지 그려짐)
+    val bubble = Path().apply { addCircle(r, cy, rc, Path.Direction.CW) }
+    val tail = Path().apply {
+        moveTo(r * 0.84f, cy + rc * 0.8f)
+        lineTo(r, size.headTop)
+        lineTo(r * 1.16f, cy + rc * 0.8f)
+        close()
+    }
+    // 합치지 못하면(거의 없음) 꼬리를 그대로 덧붙임: 안쪽 선이 조금 보여도 말풍선 모양은 남음
+    if (!bubble.op(tail, Path.Op.UNION)) bubble.addPath(tail)
+    paint.color = Color.WHITE
+    canvas.drawPath(bubble, paint)
+    paint.color = color
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = stroke
+    paint.strokeJoin = Paint.Join.ROUND
+    canvas.drawPath(bubble, paint)
+    paint.style = Paint.Style.FILL
+    // "!": 둥근 막대 + 아래 점. 글꼴에 기대지 않고 직접 그려서 어느 기기에서나 같은 굵기로 가운데에 옴
+    canvas.drawRoundRect(r * 0.925f, cy - r * 0.27f, r * 1.075f, cy + r * 0.07f, r * 0.075f, r * 0.075f, paint)
+    canvas.drawCircle(r, cy + r * 0.225f, r * 0.085f, paint)
 }
 
 private fun dotBitmap(color: Int, density: Float): Bitmap {

@@ -75,14 +75,19 @@ class PlaceMissionTest {
     }
 
     @Test
-    fun onlyMissionsWithLabelsAreJudged() {
+    fun missionsWithLabelsOrACustomClassAreJudged() {
         val judged = allMissions.filter { it.judged }.map { it.code }.toSet()
         assertEquals(
-            setOf("CAFE_DRINK", "CAFE_DESSERT", "PARK_SKY_TREE", "STUDY_CAFE_SEAT", "HERITAGE_ROOF_SKY", "MUSEUM_EXHIBIT"),
+            setOf("CAFE_DRINK", "CAFE_DESSERT", "PARK_SKY_TREE", "LIBRARY_BOOK", "STUDY_CAFE_SEAT", "HERITAGE_ROOF_SKY", "MUSEUM_EXHIBIT"),
             judged,
         )
-        // 영화관·쇼핑센터·행사와, 기본 모델에 책 이름표가 없는 도서관은 사진 주제만 줌 (전용 모델이 이어지기 전까지)
-        listOf("MOVIE", "SHOPPING", "EVENT", "LIBRARY").forEach { assertFalse(it, missionFor(it, 1, day).judged) }
+        // 도서관의 책은 기본 모델에 책 이름표가 없지만, 뽈뽈 전용 모델의 book 분류가 이어져 있어서 판정함
+        val book = missionFor("LIBRARY", 1, day)
+        assertEquals("LIBRARY_BOOK", book.code)
+        assertTrue(book.labels.isEmpty())
+        assertTrue(book.judged)
+        // 영화관·쇼핑센터·행사는 사진 주제만 줌
+        listOf("MOVIE", "SHOPPING", "EVENT").forEach { assertFalse(it, missionFor(it, 1, day).judged) }
         // 판정하는 임무는 결과 창 문구에 쓸 "찾는 것"이 있음
         allMissions.filter { it.judged }.forEach { assertTrue(it.code, it.target.isNotBlank()) }
     }

@@ -1,5 +1,6 @@
 package com.bbolbbol.app.ui.mypage
 
+import android.Manifest
 import android.content.ContentResolver
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -32,6 +33,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -41,17 +43,48 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bbolbbol.app.data.CompletionLogItem
+import com.bbolbbol.app.data.InterestCourseStore
+import com.bbolbbol.app.data.MakeAttempt
 import com.bbolbbol.app.data.Network
+import com.bbolbbol.app.data.Place
 import com.bbolbbol.app.data.ProfileColorRequest
 import com.bbolbbol.app.data.StatsResponse
 import com.bbolbbol.app.data.apiCall
+import com.bbolbbol.app.ui.course.CourseDraft
+import com.bbolbbol.app.ui.course.CourseEntry
+import com.bbolbbol.app.ui.course.CourseNotice
+import com.bbolbbol.app.ui.course.CourseProgress
+import com.bbolbbol.app.ui.course.CourseSpot
+import com.bbolbbol.app.ui.course.CourseState
+import com.bbolbbol.app.ui.course.PALACE_TOUR
+import com.bbolbbol.app.ui.course.QuestCourse
+import com.bbolbbol.app.ui.course.acceptCourseNext
+import com.bbolbbol.app.ui.course.attemptNotice
+import com.bbolbbol.app.ui.course.courseEntries
+import com.bbolbbol.app.ui.course.courseFar
+import com.bbolbbol.app.ui.course.coursesToMake
+import com.bbolbbol.app.ui.course.draftInterestCourse
+import com.bbolbbol.app.ui.course.loadCourseProgress
+import com.bbolbbol.app.ui.course.loadInterestSections
+import com.bbolbbol.app.ui.course.loadInterests
+import com.bbolbbol.app.ui.course.makeAttemptOf
+import com.bbolbbol.app.ui.course.selectedEntry
+import com.bbolbbol.app.ui.home.GeoPoint
+import com.bbolbbol.app.ui.home.needsRecommendRefresh
+import com.bbolbbol.app.ui.map.granted
+import com.bbolbbol.app.ui.map.rememberMyLocation
 import com.bbolbbol.app.ui.theme.FloatingErrorBanner
 import com.bbolbbol.app.ui.theme.PillTabs
+import com.bbolbbol.app.ui.title.earnedTitles
+import com.bbolbbol.app.ui.title.loadAllCompletions
+import com.bbolbbol.app.ui.title.rememberDoneTitles
 import com.bbolbbol.app.ui.userquest.UserQuestMyPageEntry
+import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -80,6 +113,11 @@ import java.time.YearMonth
 //        도장(300점 이상 진한 보라 / 미만 연보라)을 누르면 바텀시트(MapScreen.kt와 같은 ModalBottomSheet)에 그날 활동(사진, 장소, 시간)
 //        바텀시트 제목 줄 오른쪽 끝 "전체 보기 >" → 활동 일지
 //   4) 카테고리 카드: 같은 기간의 카테고리 도넛 + 오른쪽에 세로 범례 ("이번 주 카테고리" / "12월 카테고리" / "2026년 카테고리")
+// 20단계에 더한 카드 (와이어프레임에 없음):
+//   1-0) 내 칭호 카드 (프로필 바로 아래, 내 파티 퀘스트 줄 위): 배지 네 칸 + "다음 칭호까지: 카페 2곳 더" (MyPageTitleCard.kt)
+//   1-2) 연작 퀘스트 카드 (내 파티 퀘스트 줄 아래, 기간 탭 위): 코스 칩 줄(내 관심사 코스 + 궁궐 순례) + 고른 코스의 도장 칸
+//        + [다음 목적지 길잡이], 관심사 코스를 완주하면 [새 코스 받기] (MyPageCourseCard.kt)
+//   5) 주변 도감 카드 (맨 아래): 내 위치에서 2km 안의 장소 중 가 본 곳을 카테고리별로 "카페 3/12" (MyPageCollection.kt)
 //
 // 쓰는 API (ApiService.kt에 정의, api-docs 기준):
 //   GET /users/me               닉네임, 프로필 바탕색(profileColor), 프로필 사진 주소(profileImageUrl)
@@ -89,6 +127,11 @@ import java.time.YearMonth
 //        completionCount / placeCount → 인증 N회 · 장소 N곳, categories → 도넛
 //   GET /place-categories       카테고리 코드 → 이름 (도넛 범례 글자. MyPageCommon.kt의 fetchCategoryNames)
 //   GET /users/me/completions?from=2026-11-05&to=2026-11-05  도장을 누른 그날의 방문 기록 → 바텀시트 (사진, 장소, 시간)
+//   GET /users/me/completions?size=50&cursor=  활동 일지 전체를 이어 받음 → 내 칭호 카드 (ui/title/TitleLoader.kt)
+//   GET /users/me/onboarding    관심 카테고리(고른 순서) → 연작 퀘스트 카드의 코스 목록 (ui/course/InterestCourse.kt)
+//   GET /places?category=HERITAGE&...  코스 장소를 덮는 원으로 코스마다 한 번 → 연작 퀘스트 카드의 진행률 (ui/course/CourseLoader.kt)
+//   GET /places/recommendations?size=5  내 위치 주변의 관심 카테고리 추천 → 아직 없는 관심사 코스를 만들 때와 [새 코스 받기]에서만
+//   GET /places?lat=&lng=&radius=2000&size=200  내 위치 주변 장소 → 주변 도감 카드 (장소마다 오는 visitedBefore로 셈)
 //
 // 프로필 동그라미: 사진이 있으면 사진, 없으면 고른 바탕색 동그라미 안의 발바닥(PawAvatar, 발바닥 모양은 그대로).
 // 누르면 "프로필 꾸미기" 바텀시트(바탕색 8개, 앨범에서 사진 고르기, 사진 지우기). 고르면 미리보기만 바뀌고 [확인]을 눌러야 저장
@@ -97,6 +140,9 @@ import java.time.YearMonth
 // 파일 나눔 (화면 하나 = UiState + ViewModel + Screen 은 이 파일에 그대로, 그림 부품만 따로):
 //   MyPageCalendar.kt          기간 카드 (발바닥 달력, 주간 한 줄, 연간 히트맵)  → PeriodActivityCard
 //   MyPageCategoryDonut.kt     카테고리 도넛 카드                          → CategoryCard
+//   MyPageTitleCard.kt         내 칭호 카드 (배지 네 칸, 다음 칭호 한 줄)        → TitleCard
+//   MyPageCourseCard.kt        연작 퀘스트 카드 (코스 칩 줄, 도장 칸)            → CourseCard
+//   MyPageCollection.kt        주변 도감 카드 (카테고리별 가 본 곳 / 전체)        → CollectionCard
 //   MyPageDayActivitySheet.kt  도장을 누르면 올라오는 하루 바텀시트 내용        → DayActivitySheet
 //   ProfileEditSheet.kt        프로필 동그라미와 "프로필 꾸미기" 바텀시트 내용   → EditableProfileAvatar, ProfileEditSheet
 // =====================================================================================
@@ -196,7 +242,109 @@ data class MyPageUiState(
 
     // 4) 카테고리 카드 범례 글자
     val categoryNames: Map<String, String> = emptyMap(), // 카테고리 코드 → 이름 (GET /place-categories). 못 받았으면 비어 있고 코드 그대로 보여줌
+
+    // 1-0) 내 칭호 카드 (ui/title/, MyPageTitleCard.kt). 마이 탭에 들어올 때마다 활동 일지 전체를 받아 칭호를 셈
+    // 받은 활동 일지. null = 모름(아직 못 받았거나 요청이 실패함: 실패면 titleFailed = true).
+    // 다시 받는 동안에는 전에 받은 값을 그대로 두고(깜빡임 방지), 그 요청이 실패하면 null로 비움 (연작 퀘스트 진행률과 같은 규칙).
+    // 궁궐 지킴이 칭호는 아래 courseStates의 궁궐 순례 진행률로 셈 (같은 값을 연작 퀘스트 카드와 같이 씀. palaceCourse)
+    val titleLog: List<CompletionLogItem>? = null,
+    val titleFailed: Boolean = false, // 요청이 실패함 → 카드에 "불러오지 못했어요"
+
+    // 1-2) 연작 퀘스트 카드 (ui/course/, MyPageCourseCard.kt). 마이 탭에 들어올 때마다 관심사와 코스마다의 진행률을 받음
+    // 코스 목록(칩 줄): 내 관심 카테고리 순서대로 관심사 코스, 궁궐 순례는 관심사에 유적지가 없으면 맨 끝 (ui/course/의 courseEntries).
+    // 관심사가 없거나 온보딩을 못 받았으면 궁궐 순례 하나 (칩 줄 없이 전과 같은 카드)
+    val courseEntries: List<CourseEntry> = courseEntries(emptyList()),
+    // 칩으로 고른 코스의 코드. null = 고른 적 없음 → 코스가 실제로 있는 첫 자리를 보임 (courseShown)
+    val coursePicked: String? = null,
+    // 코스 코드 → 그 코스의 상태 (진행률, 받는 중, 실패, 만드는 중, 못 만든 까닭. ui/course/의 CourseState). 없는 코드는 기본값(아직 모름)
+    val courseStates: Map<String, CourseState> = emptyMap(),
+    // 관심사 코스를 만들 내 위치: 이 화면이 보이는 동안 새로 잰 위치만 (기기가 기억하던 옛 위치는 넣지 않음). 모르면 null.
+    // 이 자리에서 추천을 받아 코스를 만들거나 새로 받고, 이 자리가 코스에서 멀면 [이 근처로 새 코스 받기]를 엶 (farFromCourse)
+    val courseAt: CourseSpot? = null,
+
+    // 5) 주변 도감 카드 (MyPageCollection.kt). 내 위치를 알게 되면 GET /places(2km, 200곳)를 받아 카테고리별로 가 본 곳을 셈
+    val collection: CollectionStats? = null, // 받은 도감. 아직 못 받았으면(위치를 모름, 받는 중, 실패) null
+    val collectionLoading: Boolean = false,
+    val collectionFailed: Boolean = false,
+) {
+    /** 코스 code의 상태. 아직 아무것도 모르면 기본값 */
+    fun courseState(code: String): CourseState = courseStates[code] ?: CourseState()
+
+    /** 연작 퀘스트 카드에 보이는 코스 자리: 칩으로 고른 코스, 고른 적이 없거나 그 코스가 목록에서 빠졌으면 코스가 실제로 있는 첫 자리 */
+    val courseShown: CourseEntry get() = selectedEntry(courseEntries, coursePicked)
+
+    /**
+     * 지금 있는 곳(courseAt)이 코스 자리 entry의 관심사 코스에서 먼지 (ui/course/의 courseFar: 코스 가운데에서 3km 넘게).
+     * 내 위치를 모르거나, 코스를 아직 못 만들었거나, 궁궐 순례(고정 코스)면 false
+     */
+    fun farFromCourse(entry: CourseEntry): Boolean {
+        val course = entry.course?.takeIf { entry.generated } ?: return false
+        return courseAt?.let { courseFar(course, it) } == true
+    }
+
+    /** 궁궐 순례의 상태. 내 칭호의 궁궐 지킴이가 이 진행률을 씀 (관심사 코스의 진행률은 칭호에 쓰지 않음) */
+    val palaceCourse: CourseState get() = courseState(PALACE_TOUR.code)
+
+    /** 어느 코스든 추천을 받아 만드는 중인지 (처음 만들기, 새 코스 받기). 그동안 [새 코스 받기]와 [다시 시도]를 막음 */
+    val courseMaking: Boolean get() = courseStates.values.any { it.making }
+}
+
+/** 코스 목록을 바꿈. 목록에서 빠진 코스의 상태는 버림 */
+internal fun MyPageUiState.withCourseEntries(entries: List<CourseEntry>): MyPageUiState =
+    copy(courseEntries = entries, courseStates = courseStates.filterKeys { code -> entries.any { it.code == code } })
+
+/** 코스 code의 상태를 바꿈. 목록에 없는 코스면(관심사에서 빠짐) 아무것도 안 함: 늦게 온 응답이 빠진 코스의 상태를 되살리지 않게 */
+internal fun MyPageUiState.withCourseState(code: String, change: (CourseState) -> CourseState): MyPageUiState =
+    if (courseEntries.none { it.code == code }) this else copy(courseStates = courseStates + (code to change(courseState(code))))
+
+/**
+ * 마이 탭에 들어와 코스를 다시 받기 시작할 때: 목록을 entries로 바꾸고 코스마다 받는 중으로 표시함.
+ *   - 만들어 둔 코스: 받는 동안 전에 받은 진행률을 그대로 둠 (깜빡임 방지). 지난번의 실패·안내·만드는 중 표시는 지움
+ *   - 아직 못 만든 관심사 코스: 진행률 없이 기본값 (곧 만들거나 내 위치를 기다림)
+ */
+internal fun MyPageUiState.coursesReloading(entries: List<CourseEntry>): MyPageUiState = copy(
+    courseEntries = entries,
+    courseStates = entries.associate { entry ->
+        entry.code to if (entry.course == null) CourseState() else CourseState(progress = courseState(entry.code).progress, loading = true)
+    },
 )
+
+/**
+ * 아직 못 만든 관심사 코스의 자리에, 앱이 켜져 있는 동안 기억해 둔 못 만든 까닭(주변에 장소가 적음, 요청 실패)을 다시 보임.
+ * 마이 탭에 다시 들어왔을 때 같은 자리에서는 추천을 다시 받지 않으므로(ui/course/의 coursesToMake), 지난번 안내를 그대로 보여 줌.
+ * 만드는 중이거나 이미 까닭이 보이는 자리는 그대로 둠
+ *   attempts = 카테고리 코드 → 못 만든 마지막 시도 (InterestCourseStore.attempts)
+ */
+internal fun MyPageUiState.withMakeAttempts(attempts: Map<String, MakeAttempt>): MyPageUiState =
+    courseEntries.fold(this) { s, entry ->
+        val attempt = attempts[entry.category]
+        val state = s.courseState(entry.code)
+        if (!entry.generated || entry.course != null || attempt == null || state.making || state.notice != null) s
+        else s.withCourseState(entry.code) { it.copy(notice = attemptNotice(attempt)) }
+    }
+
+/**
+ * 코스 course의 진행률 요청이 끝났을 때. 실패하면 진행률을 비우고 failed (카드에 "불러오지 못했어요").
+ * 받는 사이에 그 자리의 코스가 바뀌었거나([새 코스 받기]) 목록에서 빠졌으면 버림: 옛 코스의 진행률로 새 코스를 덮지 않게
+ */
+internal fun MyPageUiState.courseProgressLoaded(course: QuestCourse, result: Result<CourseProgress>): MyPageUiState =
+    if (courseEntries.none { it.course == course }) this
+    else withCourseState(course.code) { it.copy(loading = false, failed = result.isFailure, progress = result.getOrNull()) }
+
+/**
+ * 추천을 받아 코스 자리 target의 코스를 만들어 본 결과를 넣음.
+ *   draft = 만들어 본 결과. 추천 요청이 실패했으면 null
+ *   renew = [새 코스 받기]였는지 (못 만든 까닭의 문구가 다름)
+ *   entries = 만든 코스를 저장한 뒤의 코스 목록 (만들었을 때만 씀)
+ * 만들었으면 목록을 바꾸고 그 코스의 진행률을 바로 넣음(추천 응답으로 셈). 못 만들었으면 까닭만 남기고 하던 코스와 진행률은 그대로
+ */
+internal fun MyPageUiState.courseMade(target: CourseEntry, draft: CourseDraft?, renew: Boolean, entries: List<CourseEntry>): MyPageUiState = when (draft) {
+    is CourseDraft.Made ->
+        if (courseEntries.none { it.code == target.code }) this
+        else withCourseEntries(entries).withCourseState(target.code) { CourseState(progress = draft.progress) }
+    CourseDraft.Short -> withCourseState(target.code) { it.copy(making = false, notice = if (renew) CourseNotice.NOTHING_NEW else CourseNotice.TOO_FEW) }
+    null -> withCourseState(target.code) { it.copy(making = false, notice = CourseNotice.FAILED) }
+}
 
 class MyPageViewModel : ViewModel() {
     private val _ui = MutableStateFlow(MyPageUiState())
@@ -219,10 +367,15 @@ class MyPageViewModel : ViewModel() {
 
     fun refresh() {
         val editsAtStart = profileEdits
+        // 주변 도감의 기준 위치를 비움 → 이 뒤에 처음 오는 내 위치로 도감을 새로 받음 (locationUpdated)
+        collectionAt = null
         refreshJob?.cancel() // 이전 요청 취소. 안의 async 3개도 같이 취소됨
         // 기간 통계는 따로 불러옴 (보고 있던 탭과 기간 그대로. 하위 화면에서 돌아와도 유지됨)
         loadPeriod(_ui.value.period, _ui.value.anchor)
-        _ui.update { it.copy(loading = true, error = null) }
+        loadCourses() // 연작 퀘스트 카드의 코스 목록과 진행률도 따로 (실패해도 위쪽 에러 알림을 띄우지 않고 카드 안에서 알림)
+        loadTitles() // 내 칭호 카드가 쓸 활동 일지 전체도 따로 (실패하면 카드 안에서 알림)
+        // collectionFailed도 지움: 지난번 도감 실패가 새로 들어온 화면에 남아, 위치를 찾는 중인데 "불러오지 못했어요"로 보이지 않게
+        _ui.update { it.copy(loading = true, error = null, collectionFailed = false) }
         refreshJob = viewModelScope.launch {
             val meCall = async { apiCall { Network.api.me() } }
             val pointCall = async { apiCall { Network.api.pointSummary() } }
@@ -251,6 +404,8 @@ class MyPageViewModel : ViewModel() {
                     profileImageUrl = if (m != null && profileEdits == editsAtStart) m.profileImageUrl else s.profileImageUrl,
                     totalPoint = point.getOrNull()?.totalPoint ?: s.totalPoint,
                     categoryNames = names.getOrNull() ?: s.categoryNames,
+                    // 도감을 먼저 받고 카테고리 이름을 나중에 받았으면, 줄 이름(과 이름 순 정렬)을 새 이름으로 다시 만듦
+                    collection = collectionPlaces?.let { collectionStats(it, names.getOrNull() ?: s.categoryNames) } ?: s.collection,
                 )
             }
         }
@@ -356,6 +511,193 @@ class MyPageViewModel : ViewModel() {
         }
     }
 
+    // ---------------- 1-0) 내 칭호 카드 ----------------
+
+    /** 지금 진행 중인 활동 일지 전체 불러오기. refresh()가 겹치면 이전 것을 취소함 */
+    private var titleJob: Job? = null
+
+    /**
+     * 칭호를 셀 활동 일지 전체를 받음 (ui/title/TitleLoader.kt: 50줄씩 커서로 이어 받음, 캐시 없음).
+     * 마이 탭에 들어올 때마다 새로 받아서, 방금 지도에서 한 인증이나 올린 임무 사진이 바로 반영됨.
+     * 받는 동안에는 전에 받은 일지를 그대로 보여 주고(깜빡임 방지), 실패하면 비우고 카드에 "불러오지 못했어요"
+     */
+    private fun loadTitles() {
+        titleJob?.cancel()
+        _ui.update { it.copy(titleFailed = false) }
+        titleJob = viewModelScope.launch {
+            val result = loadAllCompletions()
+            // 다 받은 칭호를 기억해 둠 → 지도가 도착 인증 뒤에 일지를 또 받을지 정할 때 씀 (ui/title/의 mayGainTitle)
+            result.getOrNull()?.let(::rememberDoneTitles)
+            _ui.update { it.copy(titleFailed = result.isFailure, titleLog = result.getOrNull()) }
+        }
+    }
+
+    // ---------------- 1-2) 연작 퀘스트 카드 ----------------
+
+    /** 지금 진행 중인 코스 목록(관심사)과 진행률 불러오기. refresh()가 겹치면 이전 것을 취소함 */
+    private var courseJob: Job? = null
+
+    /** 지금 진행 중인 코스 만들기 (아직 없는 관심사 코스를 처음 만들기, 새 코스 받기, 다시 시도). 한 번에 하나만 돌고, refresh()가 취소함 */
+    private var makeJob: Job? = null
+
+    /** 이번에 마이 탭에 들어온 뒤 관심사를 받았는지. 받기 전에는 코스를 만들지 않음 (지난번 관심사로 만들면 그 사이 뺀 카테고리의 코스를 만들 수 있음) */
+    private var interestsLoaded = false
+
+    /**
+     * 연작 퀘스트 카드의 코스 목록과 코스마다의 진행률을 받음. 마이 탭에 들어올 때마다 새로 받아서(캐시 없음),
+     * 방금 지도에서 인증한 곳이나 개인정보 관리에서 바꾼 관심사가 바로 반영됨.
+     *   ① 휴대폰에 저장해 둔 지난번 관심사와 코스로 목록을 먼저 그리고(로그아웃하면 비어서 궁궐 순례만), 만들어 둔 코스의 진행률을 받기 시작함.
+     *      궁궐 순례의 진행률은 내 칭호(궁궐 지킴이)도 써서 관심사와 상관없이 늘 받음
+     *   ② GET /users/me/onboarding으로 관심사를 받아 목록을 맞춤. 못 받았으면 궁궐 순례만 (관심사가 없을 때와 같음)
+     *   ③ 아직 없는 관심사 코스는 새로 잰 내 위치를 알면 만듦 (makeMissingCourses). 모르면 위치가 올 때까지 기다림 (locationUpdated)
+     * 진행률을 받는 동안에는 전에 받은 값을 그대로 보여 주고(깜빡임 방지), 실패하면 비우고 카드에 "불러오지 못했어요"
+     */
+    private fun loadCourses() {
+        courseJob?.cancel()
+        makeJob?.cancel()
+        interestsLoaded = false
+        val known = courseEntries(InterestCourseStore.saved.value)
+        // 코스를 만들 내 위치도 비움: 이번에 들어온 뒤 새로 잰 위치만 씀 (지난번에 들어왔을 때의 위치로 코스를 만들지 않음).
+        // 못 만들었던 코스는 지난번 안내를 다시 보임 (같은 자리에서는 추천을 다시 받지 않음: makeMissingCourses)
+        _ui.update { it.copy(courseAt = null).coursesReloading(known).withMakeAttempts(InterestCourseStore.attempts) }
+        courseJob = viewModelScope.launch {
+            known.forEach { entry -> entry.course?.let { launch { loadProgress(it) } } }
+            val interests = loadInterests().getOrNull()
+            if (interests == null) {
+                _ui.update { it.withCourseEntries(courseEntries(emptyList())) }
+                return@launch
+            }
+            InterestCourseStore.setInterests(interests) // 지도의 의뢰서 띠가 같은 순서로 코스를 고르게 기억해 둠
+            interestsLoaded = true
+            val entries = courseEntries(InterestCourseStore.saved.value)
+            _ui.update { it.withCourseEntries(entries).withMakeAttempts(InterestCourseStore.attempts) }
+            // 지난번 목록에 없던 코스(그 사이 관심사를 바꿔 다시 들어온 카테고리)의 진행률
+            entries.mapNotNull { it.course }.filter { course -> known.none { it.course == course } }.forEach { launch { loadProgress(it) } }
+            makeMissingCourses()
+        }
+    }
+
+    /** 코스 하나의 진행률을 받음 (ui/course/CourseLoader.kt: 코스 장소를 덮는 원으로 GET /places 한 번) */
+    private suspend fun loadProgress(course: QuestCourse) {
+        _ui.update { s -> s.withCourseState(course.code) { it.copy(loading = true, failed = false) } }
+        val result = loadCourseProgress(course)
+        _ui.update { it.courseProgressLoaded(course, result) }
+    }
+
+    /**
+     * 아직 없는 관심사 코스를 만듦: 내 위치에서 추천을 한 번 받아(GET /places/recommendations?size=5) 카테고리마다 코스를 만들고 휴대폰에 저장함.
+     * 관심사를 받고 새로 잰 내 위치(courseAt)도 알 때만 함. 위치를 모르면 아무것도 안 하고 기다림
+     * (새 위치가 오면 locationUpdated가 다시 부름. 권한을 새로 묻지 않음).
+     * 못 만들었던 카테고리(주변에 장소가 적음, 요청 실패)는 그 자리에서 500m 넘게 움직였을 때만 다시 받음 (ui/course/의 coursesToMake):
+     * 마이 탭에 들어올 때마다, 위치가 올 때마다(30초) 같은 추천을 다시 받지 않게. 요청이 실패한 코스는 카드의 [다시 시도]로 다시 받음 (retryCourse)
+     */
+    private fun makeMissingCourses() {
+        if (!interestsLoaded || makeJob?.isActive == true) return
+        val at = _ui.value.courseAt ?: return
+        val missing = coursesToMake(_ui.value.courseEntries, InterestCourseStore.attempts, at)
+        if (missing.isEmpty()) return
+        makeCourses(missing, at, renew = false)
+    }
+
+    /**
+     * (at)에서 추천을 한 번 받아 targets의 코스를 만듦. 만든 코스는 휴대폰에 저장해 고정함 (InterestCourseStore: 지도의 의뢰서 띠도 이 값을 봄).
+     *   renew = 새 코스 받기: 안 가 본 곳으로만 만들고, 모자라면 하던 코스를 그대로 둠
+     * 처음 만들기에서 못 만든 카테고리는 그 자리를 앱이 켜져 있는 동안 기억해 둠 (같은 자리에서 다시 받지 않게), 만들었으면 기억을 지움
+     */
+    private fun makeCourses(targets: List<CourseEntry>, at: CourseSpot, renew: Boolean) {
+        _ui.update { s -> targets.fold(s) { st, target -> st.withCourseState(target.code) { it.copy(making = true, notice = null) } } }
+        makeJob = viewModelScope.launch {
+            val sections = loadInterestSections(at.lat, at.lng).getOrNull()
+            targets.forEach { target ->
+                val draft = sections?.let { draftInterestCourse(target.category, it, freshOnly = renew) }
+                if (draft is CourseDraft.Made) InterestCourseStore.put(draft.saved)
+                if (!renew || draft is CourseDraft.Made) InterestCourseStore.noteAttempt(target.category, makeAttemptOf(draft, at))
+                _ui.update { it.courseMade(target, draft, renew, courseEntries(InterestCourseStore.saved.value)) }
+            }
+        }
+    }
+
+    /** 코스 칩을 누름 → 그 코스를 보임 */
+    fun selectCourse(code: String) = _ui.update { it.copy(coursePicked = code) }
+
+    /**
+     * [새 코스 받기]: 완주했거나 지금 있는 곳에서 먼 관심사 코스를 새 코스로 바꿈 (주변 추천을 다시 받아 안 가 본 곳으로 만들고 저장을 바꿈).
+     * 내 위치를 모르면 받지 않고 안내만 함. 다른 코스를 만드는 중이면 아무것도 안 함 (버튼도 꺼져 있음)
+     */
+    fun renewCourse(code: String) {
+        val entry = _ui.value.courseEntries.firstOrNull { it.code == code && it.generated && it.course != null } ?: return
+        makeNow(entry, renew = true)
+    }
+
+    /**
+     * [다시 시도]: 추천 요청이 실패해 못 만든 관심사 코스를 지금 자리에서 다시 만들어 봄.
+     * 실패한 자리에서는 자동으로 다시 받지 않아서(makeMissingCourses) 버튼으로 받음. 내 위치를 모르면 받지 않고 안내만 함
+     */
+    fun retryCourse(code: String) {
+        val entry = _ui.value.courseEntries.firstOrNull { it.code == code && it.generated && it.course == null } ?: return
+        makeNow(entry, renew = false)
+    }
+
+    /** 버튼을 눌러 코스 자리 entry의 코스를 지금 만듦 (새 코스 받기, 다시 시도). 새로 잰 내 위치(courseAt)에서만 받음 */
+    private fun makeNow(entry: CourseEntry, renew: Boolean) {
+        if (makeJob?.isActive == true) return
+        val at = _ui.value.courseAt
+        if (at == null) {
+            _ui.update { s -> s.withCourseState(entry.code) { it.copy(notice = CourseNotice.NO_LOCATION) } }
+            return
+        }
+        makeCourses(listOf(entry), at, renew)
+    }
+
+    // ---------------- 5) 주변 도감 카드 ----------------
+
+    /** 도감을 마지막으로 받은 기준 위치. 여기서 500m 넘게 멀어지면 다시 받음. 마이 탭에 들어올 때 비움 (refresh) */
+    private var collectionAt: GeoPoint? = null
+
+    /** 마지막으로 받은 주변 장소. 카테고리 이름을 늦게 받았을 때 도감을 다시 만드는 데 씀 (refresh). 못 받았으면 null */
+    private var collectionPlaces: List<Place>? = null
+
+    /** 지금 진행 중인 도감 불러오기. 새로 받기 시작하면 이전 것을 취소함 */
+    private var collectionJob: Job? = null
+
+    /**
+     * 마이페이지가 받는 내 위치가 바뀔 때마다 부름 (처음에는 기기가 기억하는 마지막 위치, 그 뒤로는 화면이 보이는 동안 30초마다).
+     *   fresh = 화면이 보이는 동안 새로 잰 위치인지. 기기가 기억하던 마지막 위치면 false (몇 시간 전 다른 동네일 수 있음)
+     * 도감은 처음 알게 됐을 때와 도감을 받은 곳에서 500m 넘게 떨어졌을 때만 받음 (홈 추천과 같은 규칙: ui/home/의 needsRecommendRefresh).
+     * 주기적으로 오는 위치로 매번 서버를 부르지 않으려는 것. 기억하던 위치(fresh = false)로도 받음: 바로 보여 주고, 멀리 왔으면 새 위치로 다시 받음.
+     * 받는 동안에는 전에 받은 도감을 그대로 보여 주고, 실패하면 비우고 카드에 "불러오지 못했어요" (다음에 마이 탭에 들어오면 다시 받음)
+     */
+    fun locationUpdated(lat: Double, lng: Double, fresh: Boolean) {
+        val now = GeoPoint(lat, lng)
+        // 연작 퀘스트 카드의 관심사 코스는 새로 잰 위치만 씀: 한 번 만든 코스는 고정돼서, 옛 위치로 만들면 지금 있는 곳이 아닌 동네의 코스가 남음.
+        // 위치를 기다리던 관심사 코스가 있으면 지금 만들고, 이 자리가 하던 코스에서 멀면 카드가 [이 근처로 새 코스 받기]를 엶
+        if (fresh) {
+            _ui.update { it.copy(courseAt = CourseSpot(lat, lng)) }
+            makeMissingCourses()
+        }
+        if (!needsRecommendRefresh(collectionAt, now)) return
+        collectionAt = now
+        collectionJob?.cancel()
+        _ui.update { it.copy(collectionLoading = true, collectionFailed = false) }
+        collectionJob = viewModelScope.launch {
+            val result = apiCall { Network.api.places(lat, lng, COLLECTION_RADIUS_M, size = COLLECTION_SIZE) }
+            collectionPlaces = result.getOrNull()?.places
+            _ui.update { s ->
+                s.copy(
+                    collectionLoading = false,
+                    collectionFailed = result.isFailure,
+                    collection = result.getOrNull()?.let { collectionStats(it.places, s.categoryNames) },
+                )
+            }
+        }
+    }
+
+    /**
+     * 화면이 가려져 위치를 더 받지 않게 됐을 때 부름. 코스를 만들 내 위치를 비워서, 돌아온 뒤 새로 잰 위치가 올 때까지 코스를 만들거나 새로 받지 않음.
+     * 도감의 기준 위치는 그대로 둠 (돌아와서 500m 넘게 떨어진 위치가 오면 다시 받음)
+     */
+    fun locationPaused() = _ui.update { it.copy(courseAt = null) }
+
     // ---------------- 2), 3), 4) 기간 탭과 기간 통계 ----------------
 
     /** 지금 진행 중인 기간 통계 불러오기. 탭이나 < > 를 빠르게 누르면 이전 요청을 취소해서 늦게 온 응답이 새 기간을 덮어쓰지 않게 함 */
@@ -448,6 +790,8 @@ class MyPageViewModel : ViewModel() {
  *   onOpenPointHistory: 닉네임 아래 포인트 줄("1,300점 >") → 포인트 내역 (PointHistoryScreen)
  *   onOpenActivityLog : 하루 바텀시트 제목 줄의 "전체 보기 >" → 활동 일지
  *   onOpenUserQuests  : 프로필 머리 아래 "내 같이 퀘스트" 줄 → 내 같이 퀘스트 (ui/userquest/)
+ *   onPlaceClick      : 연작 퀘스트 카드의 도장 칸 → 지도 탭에서 그 장소의 의뢰서
+ *   onPlaceGuide      : 연작 퀘스트 카드의 [다음 목적지 길잡이] → 지도 탭에서 그 장소의 길잡이 (먼저 진행 중인 퀘스트로 수락해 둠)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -456,6 +800,8 @@ fun MyPageScreen(
     onOpenPointHistory: () -> Unit,
     onOpenActivityLog: () -> Unit,
     onOpenUserQuests: () -> Unit = {},
+    onPlaceClick: (placeId: Long) -> Unit = {},
+    onPlaceGuide: (placeId: Long) -> Unit = {},
     vm: MyPageViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -463,9 +809,38 @@ fun MyPageScreen(
     // 이 화면이 그려질 때마다(탭 이동, 하위 화면에서 돌아옴) 새로 불러옴
     LaunchedEffect(Unit) { vm.refresh() }
 
+    val context = LocalContext.current
+    // 주변 도감 카드가 쓰는 내 위치 (홈과 같은 rememberMyLocation: 이미 허용된 위치만 쓰고, 여기서는 권한을 요청하지 않음).
+    // 도감은 2km 범위만 알면 되고 도착 판정을 하지 않으므로, 홈·지도(고정밀, 5초)보다 배터리를 덜 쓰게 균형 정확도로 30초마다 받음.
+    // 위치가 올 때마다 알려 주지만, 도감은 처음 알게 됐을 때와 500m 넘게 움직였을 때만 다시 받음 (vm.locationUpdated).
+    // 연작 퀘스트 카드의 관심사 코스는 새로 잰 위치(fresh)만 써서, 기기가 기억하던 위치인지도 같이 알려 줌
+    val myLocation = rememberMyLocation(priority = Priority.PRIORITY_BALANCED_POWER_ACCURACY, intervalMs = COLLECTION_LOCATION_INTERVAL_MS)
+    LaunchedEffect(myLocation.location, myLocation.fresh) {
+        myLocation.location?.let { vm.locationUpdated(it.latitude, it.longitude, fresh = myLocation.fresh) }
+    }
+    // 화면이 가려지면(다른 앱으로 감, 화면이 꺼짐, 다른 화면으로 넘어감) 위치를 더 받지 않으므로 코스를 만들 내 위치를 비움:
+    // 한참 뒤 다른 곳에서 돌아왔을 때 가려지기 전의 위치로 코스를 만들지 않고, 돌아와서 새로 잰 위치를 기다림
+    LifecycleResumeEffect(Unit) { onPauseOrDispose { vm.locationPaused() } }
+    // 위치를 몰라 도감을 못 받을 때의 안내 (권한 없음 / GPS 꺼짐 / 시간 초과 / 찾는 중).
+    // 권한은 여기서도 바로 확인함: myLocation.coarse는 화면이 다 넘어온 뒤(resume)에야 채워져서, 그 전 잠깐 "위치를 허용하면"이 잘못 보임
+    val collectionNotice = collectionLocationNotice(
+        locationKnown = myLocation.location != null,
+        coarse = myLocation.coarse || context.granted(Manifest.permission.ACCESS_COARSE_LOCATION),
+        gpsOn = myLocation.gpsOn,
+        timedOut = myLocation.timedOut,
+    )
+
+    // 내 칭호: 활동 일지 전체와 궁궐 순례 진행률로 셈 (ui/title/의 earnedTitles). 둘 중 하나가 새로 올 때만 다시 셈.
+    // 관심사 코스의 진행률은 넘기지 않음: 완주 칭호(궁궐 지킴이)는 궁궐 순례만 줌
+    // 아직 못 받은 쪽의 칭호는 "모름"으로 들어 있어서 배지 네 칸은 처음부터 그려짐
+    // 실패 표시도 같이 넘겨서, 모르는 칭호가 "확인 중"(받는 중)인지 "모름"(요청 실패)인지 가름
+    val palace = ui.palaceCourse
+    val titles = remember(ui.titleLog, palace.progress, ui.titleFailed, palace.failed) {
+        earnedTitles(ui.titleLog, palace.progress, logFailed = ui.titleFailed, courseFailed = palace.failed)
+    }
+
     // 프로필 사진 고르기: 안드로이드 사진 선택기 (이미지만). 사진 선택기는 권한을 묻지 않음.
     // 고르지 않고 돌아오면 uri가 null이라 아무것도 안 함
-    val context = LocalContext.current
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.pickProfilePhoto(context.contentResolver, uri)
     }
@@ -486,8 +861,30 @@ fun MyPageScreen(
                 onOpenPointHistory = onOpenPointHistory, // 포인트 줄을 누르면 포인트 내역으로
                 onEditProfile = vm::openProfileSheet, // 프로필 동그라미 → 프로필 꾸미기 바텀시트
             )
+            // 내 칭호 카드: 배지 네 칸과 "다음 칭호까지" 한 줄 (MyPageTitleCard.kt). 배지를 누르면 받는 조건
+            TitleCard(titles, loaded = ui.titleLog != null, failed = ui.titleFailed)
             // 내 같이 퀘스트 줄 (ui/userquest/UserQuestMyPageEntry.kt). 누르면 내가 만들었거나 참여한 같이 퀘스트로
             UserQuestMyPageEntry(onClick = onOpenUserQuests)
+            // 연작 퀘스트 카드: 코스 칩 줄(내 관심사 코스 + 궁궐 순례)과 고른 코스의 도장 칸 (MyPageCourseCard.kt).
+            // 칸을 누르면 그 장소의 의뢰서, 버튼은 다음 목적지 길잡이 (관심사 코스를 완주했거나 지금 있는 곳에서 멀면 새 코스 받기)
+            val shownCourse = ui.courseShown
+            CourseCard(
+                entries = ui.courseEntries,
+                shown = shownCourse,
+                state = ui.courseState(shownCourse.code),
+                busy = ui.courseMaking,
+                locationKnown = ui.courseAt != null,
+                far = ui.farFromCourse(shownCourse),
+                onSelect = vm::selectCourse,
+                onPlaceClick = onPlaceClick,
+                // 수락이 먼저: 지도 탭은 진행 중인 퀘스트일 때만 길잡이로 엶 (아니면 상세 시트로 엶. ui/guide/의 resolvePlaceOpen)
+                onGuideNext = { next ->
+                    acceptCourseNext(next)
+                    onPlaceGuide(next.placeId)
+                },
+                onRenew = vm::renewCourse,
+                onRetry = vm::retryCourse,
+            )
             // 기간 탭: 주간 | 월간 | 연간. 랭킹·포인트 내역 화면과 같은 알약 탭 (ui/theme/PillTabs.kt).
             // strong = false → 글자 길이만큼만 차지하고 고른 칸은 연보라
             PillTabs(
@@ -506,6 +903,8 @@ fun MyPageScreen(
             )
             // 같은 기간의 카테고리 도넛
             CategoryCard(ui)
+            // 주변 도감: 내 위치에서 2km 안의 장소 중 가 본 곳을 카테고리별로 (MyPageCollection.kt)
+            CollectionCard(ui.collection, ui.collectionFailed, collectionNotice)
         }
 
         // 불러오기 실패 알림 (ui.theme의 FloatingErrorBanner, 알약 모양. 글자 크기는 지도 화면 알림과 같음).

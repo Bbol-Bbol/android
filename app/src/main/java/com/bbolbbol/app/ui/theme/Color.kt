@@ -90,17 +90,23 @@ val QuestGoalBg = Color(0xFFF1EEFF)
 /** 목표 칸의 아직 안 끝낸 점선 동그라미 */
 val QuestGoalDash = Color(0xFFA99BE8)
 
-/** 의뢰서 보상 칸(RewardBox) 바탕 분홍 (시안 v10. 예전에는 QuestRewardBg 연보라) */
+/** 의뢰서의 받은 점수 칸(EarnedBox) 바탕 분홍 (시안 v10의 보상 칸 색. 보상 칸 두 개는 12-10에 목표 줄의 점수로 합쳐 없앰) */
 val QuestRewardPink = Color(0xFFFBE8EE)
 
-/** 보상 칸 점수 글씨. 분홍 바탕 위에서 잘 읽히게 진한 자주 */
+/** 받은 점수 칸의 점수 글씨. 분홍 바탕 위에서 잘 읽히게 진한 자주 */
 val QuestRewardInk = Color(0xFF4A1F2E)
 
-/** 의뢰서 아래 버튼 줄([카드로 공유], [파티 퀘스트 만들기]) 바탕. 흰 종이와 구분되게 아주 연한 보라 (예전에는 보상 칸 바탕도 이 색) */
+/** 의뢰서의 한줄평 띠와 맨 아래 버튼 줄([카드 공유], [파티 퀘스트], [카카오맵]) 바탕. 흰 종이와 구분되게 아주 연한 보라 (예전에는 보상 칸 바탕도 이 색) */
 val QuestRewardBg = Color(0xFFF4F2FF)
 
 /** 퀘스트 의뢰서의 CLEAR 도장 분홍. 젤리 핑크(Jelly)보다 진하게 해서 흰 종이 위에서도 잘 보이게 */
 val QuestStamp = Color(0xFFF06A93)
+
+/**
+ * 오늘 인증을 마친 곳의 회색. 지도의 완료 핀(ui/map/MapPin.kt)과 의뢰서의 "오늘 완료" 칩(QuestScroll.kt)이 같이 씀.
+ * 이 회색 위의 글자는 흰색(대비 2.1:1) 대신 기본 글자색 Ink(6.8:1)로 씀
+ */
+val QuestDoneGray = Color(0xFFB4B1C8)
 
 /** Material 색 역할에 뽈뽈 색을 연결한 색표. Theme.kt의 BbolTheme에서만 씀 */
 internal val BbolColors = lightColorScheme(

@@ -336,8 +336,8 @@ internal data class ShareInfo(val mine: OnboardingInfo?, val categoryNames: Map<
  *   withCategoryNames = 카테고리 이름도 받을지. 이미 받아 둔 화면은 false (이름은 바뀌지 않음)
  */
 internal suspend fun fetchShareInfo(withCategoryNames: Boolean): ShareInfo = coroutineScope {
-    // fetchCategoryNames는 응답 본문이 깨졌을 때의 예외를 그대로 올리므로(apiCall) 여기서 막음: 미리보기 재료라 못 받아도 그만이고,
-    // 새면 coroutineScope가 viewModelScope까지 올려 앱이 죽음
+    // fetchCategoryNames에서 예외가 새도 여기서 막음: 미리보기 재료라 못 받아도 그만이고, 새면 coroutineScope가 viewModelScope까지 올려 앱이 죽음
+    // (만들 때는 apiCall이 응답 본문이 깨졌을 때의 예외를 그대로 올렸음. 2026-12-11부터는 apiCall이 DECODE 실패로 돌려주지만 그대로 둠)
     val names = if (withCategoryNames) async {
         try {
             fetchCategoryNames().getOrNull()
