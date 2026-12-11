@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 새벽 산책자: 달과 해가 함께 뜬 새벽 언덕 위로 흰 발자국 4개가 이어짐. 바탕은 연보라에서 연분홍으로
+     칭호 화면(내 칭호)에서 쓰는 아이콘. 48x48 기준으로 그림. 색이 들어 있어서 Icon(tint=Color.Unspecified) 또는 Image로 씀
+     발바닥 모양은 ui/theme/Paw.kt의 PawPath를 그대로 씀 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- 동그라미 바탕 (위 연보라 #E8E3FF → 아래 연분홍 #FFE6ED) -->
+    <path
+        android:pathData="M0,24a24,24 0,1 0,48,0a24,24 0,1 0,-48,0z">
+        <aapt:attr name="android:fillColor">
+            <!-- 위에서 아래로 칠하는 그라데이션 -->
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="0"
+                android:endY="48"
+                android:startColor="#E8E3FF"
+                android:endColor="#FFE6ED" />
+        </aapt:attr>
+    </path>
+    <!-- 초승달 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12.5,8.5a4.2,4.2 0,1 0,4.5 5.6a3.4,3.4 0,1 1,-4.5 -5.6z" />
+    <!-- 별 두 개 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,9a1,1 0,1 0,2,0a1,1 0,1 0,-2,0zM21.2,7a0.8,0.8 0,1 0,1.6,0a0.8,0.8 0,1 0,-1.6,0z" />
+    <!-- 떠오르는 해 (금메달 노랑) -->
+    <path
+        android:fillColor="#FFC94D"
+        android:pathData="M22.5,28a8.5,8.5 0,1 0,17,0a8.5,8.5 0,1 0,-17,0z" />
+    <!-- 햇살 세 줄 -->
+    <path
+        android:strokeColor="#FFC94D"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M31,15.5v2.5M21,19l1.8,1.8M41,19l-1.8,1.8" />
+    <!-- 언덕과 발자국은 동그라미 바탕 밖으로 나가지 않게 동그라미 모양으로 자름 -->
+    <group>
+        <clip-path android:pathData="M0,24a24,24 0,1 0,48,0a24,24 0,1 0,-48,0z" />
+        <!-- 뒤쪽 언덕 (QuestRod 연보라) -->
+        <path
+            android:fillColor="#C9BEF7"
+            android:pathData="M0,30c8,-4 16,-4 24,-1s16,4 24,0V48H0z" />
+        <!-- 앞쪽 언덕 (조금 진한 보라) -->
+        <path
+            android:fillColor="#A99BE8"
+            android:pathData="M0,38c10,-4 20,-2 30,1s14,1 18,-1V48H0z" />
+        <!-- 발자국 1 (왼쪽부터 걸어가는 순서) -->
+        <!-- 발바닥(24x24)을 6크기로 줄이고 20도 돌려서 (11.5, 39.5)에 놓음 -->
+        <group
+            android:pivotX="12"
+            android:pivotY="12"
+            android:scaleX="0.25"
+            android:scaleY="0.25"
+            android:rotation="20"
+            android:translateX="-0.5"
+            android:translateY="27.5">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M3.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM7.5 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM12.3 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM16.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM12 11.4c-3 0 -5.4 2.8 -5.4 5.3c0 1.8 1.4 2.7 3 2.7c0.9 0 1.5 -0.4 2.4 -0.4s1.5 0.4 2.4 0.4c1.6 0 3 -0.9 3 -2.7c0 -2.5 -2.4 -5.3 -5.4 -5.3z" />
+        </group>
+        <!-- 발자국 2 -->
+        <!-- 발바닥(24x24)을 6크기로 줄이고 30도 돌려서 (19.5, 35)에 놓음 -->
+        <group
+            android:pivotX="12"
+            android:pivotY="12"
+            android:scaleX="0.25"
+            android:scaleY="0.25"
+            android:rotation="30"
+            android:translateX="7.5"
+            android:translateY="23">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M3.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM7.5 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM12.3 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM16.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM12 11.4c-3 0 -5.4 2.8 -5.4 5.3c0 1.8 1.4 2.7 3 2.7c0.9 0 1.5 -0.4 2.4 -0.4s1.5 0.4 2.4 0.4c1.6 0 3 -0.9 3 -2.7c0 -2.5 -2.4 -5.3 -5.4 -5.3z" />
+        </group>
+        <!-- 발자국 3 -->
+        <!-- 발바닥(24x24)을 6크기로 줄이고 20도 돌려서 (28, 40)에 놓음 -->
+        <group
+            android:pivotX="12"
+            android:pivotY="12"
+            android:scaleX="0.25"
+            android:scaleY="0.25"
+            android:rotation="20"
+            android:translateX="16"
+            android:translateY="28">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M3.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM7.5 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM12.3 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM16.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM12 11.4c-3 0 -5.4 2.8 -5.4 5.3c0 1.8 1.4 2.7 3 2.7c0.9 0 1.5 -0.4 2.4 -0.4s1.5 0.4 2.4 0.4c1.6 0 3 -0.9 3 -2.7c0 -2.5 -2.4 -5.3 -5.4 -5.3z" />
+        </group>
+        <!-- 발자국 4 -->
+        <!-- 발바닥(24x24)을 6크기로 줄이고 30도 돌려서 (36, 35.5)에 놓음 -->
+        <group
+            android:pivotX="12"
+            android:pivotY="12"
+            android:scaleX="0.25"
+            android:scaleY="0.25"
+            android:rotation="30"
+            android:translateX="24"
+            android:translateY="23.5">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M3.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM7.5 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM12.3 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM16.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM12 11.4c-3 0 -5.4 2.8 -5.4 5.3c0 1.8 1.4 2.7 3 2.7c0.9 0 1.5 -0.4 2.4 -0.4s1.5 0.4 2.4 0.4c1.6 0 3 -0.9 3 -2.7c0 -2.5 -2.4 -5.3 -5.4 -5.3z" />
+        </group>
+    </group>
+</vector>
