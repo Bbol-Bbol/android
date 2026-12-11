@@ -8,10 +8,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
 import android.view.Surface
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
@@ -20,10 +17,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -36,6 +35,7 @@ import com.bbolbbol.app.ui.home.GeoPoint
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -56,6 +56,16 @@ import kotlin.math.sqrt
 
 /** 폰 방위를 부드럽게 하는 저역 필터 비율 (새 값을 이만큼 반영). 작을수록 부드럽지만 늦게 따라옴 */
 internal const val HEADING_SMOOTHING = 0.15
+
+/**
+ * 폰 방위 저역 필터의 시간(ms). 이 시간마다 남은 차이의 약 63%를 따라감. 클수록 부드럽지만 늦게 따라옴.
+ * 비율을 값마다 고정하면 센서가 값을 자주 보내는 폰(갤럭시 A13은 요청한 66ms가 아니라 8ms마다)에서
+ * 필터가 거의 안 걸려 손떨림이 화살표에 그대로 나옴. 그래서 값 사이에 흐른 시간으로 비율을 정함
+ */
+internal const val HEADING_SMOOTHING_MS = 400.0
+
+/** 지난 값에서 dtMs가 흘렀을 때 새 값을 반영할 비율 (smoothHeading의 alpha). 시간이 안 흐르거나 거꾸로면 0 */
+internal fun headingAlpha(dtMs: Double): Double = 1 - exp(-max(dtMs, 0.0) / HEADING_SMOOTHING_MS)
 
 /**
  * 이 정확도 이상일 때만 화살표를 보여줌. SensorManager.SENSOR_STATUS_ACCURACY_* 값:
@@ -97,14 +107,17 @@ internal fun smoothHeading(prev: Double?, next: Double, alpha: Double = HEADING_
 
 /**
  * 회전 행렬(기기 → 세계, 행 우선 3x3, 세계 축은 X=동 Y=북 Z=위)에서 폰이 향한 방위(자북 기준, 0 이상 360 미만).
- * 폰 위쪽(기기 Y축)과 폰 뒷면(기기 −Z축)을 더한 방향을 땅에 눕혀서 잼.
- *   - 눕혀 들면 뒷면이 땅을 보니 위쪽 방향만 남음(SensorManager.getOrientation과 같은 값)
+ * 폰 위쪽(기기 Y축)을 땅에 눕힌 방향이 기본이고, 폰을 세울수록 뒷면(기기 −Z축) 방향을 더 섞음.
+ *   - 눕혀 들면 위쪽 방향만 씀(SensorManager.getOrientation과 같은 값)
  *   - 세워 들면 위쪽이 하늘을 보니 뒷면 방향만 남음. getOrientation은 이때 위쪽 축이 땅에 거의 안 걸려 방위가 튐
- *   - 그 사이 기울기에서도 두 축이 같은 앞쪽을 가리켜 어느 자세든 흔들리지 않음
+ *   - 뒷면을 섞는 비율 = sin⁴(앞뒤 기울기). 옆으로 기울이면(roll) 뒷면이 옆을 가리키므로, 앞뒤로 세우지 않았을 때는 거의 안 섞음.
+ *     예전에는 두 축을 같은 비율로 더해서 옆으로 50도 기울이면 방위가 40도 넘게 돌았음 (갤럭시 A13에서 측정)
  */
 internal fun headingFromRotationMatrix(r: FloatArray): Double {
-    val east = r[1] - r[2]
-    val north = r[4] - r[5]
+    val upward = r[7] * r[7] // 폰 위쪽이 하늘로 든 정도 sin²(앞뒤 기울기)
+    val backWeight = upward * upward
+    val east = r[1] - r[2] * backWeight
+    val north = r[4] - r[5] * backWeight
     return normalizeDegrees(Math.toDegrees(atan2(east.toDouble(), north.toDouble())))
 }
 
@@ -119,6 +132,16 @@ internal fun keepLastHeading(sinceReliableMs: Long): Boolean = sinceReliableMs i
 
 /** from에서 to로 짧은 쪽으로 돌 각도(−180 이상 180 미만). from은 360을 넘게 쌓인 값이어도 됨 (화살표를 한 바퀴 거꾸로 돌리지 않게) */
 internal fun shortestTurn(from: Float, to: Float): Float = (((to - from) % 360f) + 540f) % 360f - 180f
+
+/** 화살표가 새 각도를 따라가는 빠르기(ms). 이 시간마다 남은 각도의 약 63%를 좁힘. 작을수록 빠르게 따라감 */
+internal const val ARROW_FOLLOW_MS = 120f
+
+/**
+ * 한 프레임 동안 화살표를 from에서 to 쪽으로 짧은 방향으로 옮긴 각도. dtMs = 지난 프레임에서 흐른 시간.
+ * 프레임이 늦게 와도(dtMs가 커도) 같은 시간이면 같은 만큼 따라가고, 목표를 넘어가지 않음
+ */
+internal fun followArrow(from: Float, to: Float, dtMs: Float): Float =
+    from + shortestTurn(from, to) * (1f - exp(-max(dtMs, 0f) / ARROW_FOLLOW_MS))
 
 // ---- 화살표를 믿기 어려울 때의 안내 ----
 
@@ -330,7 +353,9 @@ internal fun rememberCompass(here: Location?, debug: Boolean = BuildConfig.DEBUG
                 private val matrix = FloatArray(9)
                 private val remapped = FloatArray(9)
                 private var smoothed: Double? = null
+                private var smoothedAt = 0L // smoothed를 마지막으로 고친 값의 시각 (ns, SensorEvent.timestamp)
                 private var debugSmoothed: Double? = null // 디버그용 방위. 정확도가 낮아도 이어서 셈
+                private var debugSmoothedAt = 0L
                 private val lowStreak = BadStreak() // 정확도가 낮은 상태가 이어진 시간 (마지막으로 정확했던 값부터)과 보정 안내
                 private val fieldStreak = BadStreak() // 자기장 세기가 범위 밖인 상태가 이어진 시간과 자석 안내
 
@@ -344,7 +369,9 @@ internal fun rememberCompass(here: Location?, debug: Boolean = BuildConfig.DEBUG
                     sensorStuckLow = lowStreak.notice
                     if (debug) {
                         debugAccuracy = event.accuracy
-                        debugSmoothed = smoothHeading(debugSmoothed, trueNorth(event)).also { debugHeading = wholeDegrees(it) }
+                        val alpha = headingAlpha((event.timestamp - debugSmoothedAt) / 1_000_000.0)
+                        debugSmoothed = smoothHeading(debugSmoothed, trueNorth(event), alpha).also { debugHeading = wholeDegrees(it) }
+                        debugSmoothedAt = event.timestamp
                     }
                     if (!reliable) {
                         // 잠깐 낮아진 것이면 마지막 방향을 그대로 둠. 오래 낮으면 화살표를 숨김
@@ -353,7 +380,8 @@ internal fun rememberCompass(here: Location?, debug: Boolean = BuildConfig.DEBUG
                         heading = null
                         return
                     }
-                    smoothed = smoothHeading(smoothed, trueNorth(event))
+                    smoothed = smoothHeading(smoothed, trueNorth(event), headingAlpha((event.timestamp - smoothedAt) / 1_000_000.0))
+                    smoothedAt = event.timestamp
                     heading = smoothed
                 }
 
@@ -408,26 +436,35 @@ private fun remapForDisplay(matrix: FloatArray, rotation: Int, out: FloatArray) 
 
 /**
  * 동그라미 안의 화살표. degrees = 폰 위쪽에서 시계 방향 각도 (arrowDegrees). 방향을 모르면 null.
- * 새 각도로 바로 튀지 않고 짧은 쪽으로 부드럽게 돎. 방향을 모르면 동그라미는 그대로 두고 화살표만 흐리게 사라짐.
+ * 새 각도로 바로 튀지 않고 매 프레임 짧은 쪽으로 따라감 (followArrow). 방향을 모르면 동그라미는 그대로 두고 화살표만 흐리게 사라짐.
  * dimmed = 방향을 믿기 어려움 (위치가 부정확함, 주변에 자석). 화살표를 흐리게 보여줌
+ *
+ * 각도가 바뀔 때마다 애니메이션(animateTo)을 새로 시작하면 안 됨: 센서 값은 프레임보다 자주 와서(갤럭시 A13은 8ms마다)
+ * 애니메이션이 첫 프레임(제자리)만 그리고 계속 다시 시작되어 화살표가 멈춰 있었음. 그래서 프레임마다 최신 각도 쪽으로 옮김
  */
 @Composable
 internal fun CompassArrow(degrees: Float?, modifier: Modifier = Modifier, dimmed: Boolean = false) {
     val color = MaterialTheme.colorScheme.primary
-    // 돈 각도를 360에 묶지 않고 쌓아 둠. 359도 → 1도면 2도만 더 돌게 (애니메이션이 거꾸로 한 바퀴 돌지 않게)
-    val angle = remember { Animatable(degrees ?: 0f) }
-    var showing by remember { mutableStateOf(degrees != null) } // 화살표가 보이는 중인지. 숨었다 다시 나올 때는 돌지 않고 바로 그 방향에서 나옴
-    LaunchedEffect(degrees) {
-        if (degrees == null) {
-            showing = false
-            return@LaunchedEffect
-        }
-        val target = angle.targetValue + shortestTurn(angle.targetValue, degrees)
-        if (showing) {
-            angle.animateTo(target, spring(stiffness = Spring.StiffnessLow)) // 새 값이 오면 이어서 그쪽으로 돎 (속도 유지)
-        } else {
-            angle.snapTo(target)
-            showing = true
+    // 돈 각도를 360에 묶지 않고 쌓아 둠. 359도 → 1도면 2도만 더 돌게 (거꾸로 한 바퀴 돌지 않게).
+    // 그릴 때(Canvas)만 읽어서 값이 바뀌어도 다시 그리기만 하고 화면을 다시 짜지 않음
+    var angle by remember { mutableFloatStateOf(degrees ?: 0f) }
+    val latest by rememberUpdatedState(degrees)
+    LaunchedEffect(Unit) {
+        var showing = latest != null // 화살표가 보이는 중인지. 숨었다 다시 나올 때는 돌지 않고 바로 그 방향에서 나옴
+        var lastFrameNs = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                val target = latest
+                when {
+                    target == null -> showing = false
+                    !showing -> {
+                        angle += shortestTurn(angle, target)
+                        showing = true
+                    }
+                    else -> angle = followArrow(angle, target, (now - lastFrameNs) / 1_000_000f)
+                }
+                lastFrameNs = now
+            }
         }
     }
     val alpha by animateFloatAsState(
@@ -439,7 +476,7 @@ internal fun CompassArrow(degrees: Float?, modifier: Modifier = Modifier, dimmed
         label = "compassAlpha",
     )
     Canvas(modifier.size(56.dp).background(MaterialTheme.colorScheme.surface, CircleShape)) {
-        rotate(angle.value) {
+        rotate(angle) {
             val w = size.width
             val h = size.height
             // 길쭉한 화살촉 (아래가 안쪽으로 파인 모양). 위쪽 끝이 가리키는 방향
