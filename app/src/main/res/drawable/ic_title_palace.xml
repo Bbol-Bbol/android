@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 궁궐 지킴이: 기와지붕 궁궐 대문, 현판 자리에 발자국. 지붕은 유적지 주황(#E8963A)
+     칭호 화면(내 칭호)에서 쓰는 아이콘. 48x48 기준으로 그림. 색이 들어 있어서 Icon(tint=Color.Unspecified) 또는 Image로 씀
+     발바닥 모양은 ui/theme/Paw.kt의 PawPath를 그대로 씀 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- 동그라미 바탕 (연한 주황) -->
+    <path
+        android:fillColor="#FCEBD8"
+        android:pathData="M0,24a24,24 0,1 0,48,0a24,24 0,1 0,-48,0z" />
+    <!-- 돌 기단 -->
+    <path
+        android:fillColor="#D9BFA0"
+        android:pathData="M10.5,38h27a1.5,1.5 0,0 1,1.5,1.5v0.5a1.5,1.5 0,0 1,-1.5,1.5h-27a1.5,1.5 0,0 1,-1.5,-1.5v-0.5a1.5,1.5 0,0 1,1.5,-1.5z" />
+    <!-- 대문 벽 (미색) -->
+    <path
+        android:fillColor="#FFF7EE"
+        android:pathData="M13,22h22v16h-22z" />
+    <!-- 왼쪽 붉은 기둥 -->
+    <path
+        android:fillColor="#E5607A"
+        android:pathData="M14,22h1.4a1,1 0,0 1,1,1v14a1,1 0,0 1,-1,1h-1.4a1,1 0,0 1,-1,-1v-14a1,1 0,0 1,1,-1z" />
+    <!-- 오른쪽 붉은 기둥 -->
+    <path
+        android:fillColor="#E5607A"
+        android:pathData="M32.6,22h1.4a1,1 0,0 1,1,1v14a1,1 0,0 1,-1,1h-1.4a1,1 0,0 1,-1,-1v-14a1,1 0,0 1,1,-1z" />
+    <!-- 아치 모양 문 -->
+    <path
+        android:fillColor="#B07A56"
+        android:pathData="M19.5,38v-6.5a4.5,4.5 0,0 1,9 0V38z" />
+    <!-- 지붕 아래 초록 단청 띠 -->
+    <path
+        android:fillColor="#4CB782"
+        android:pathData="M12,20h24a1,1 0,0 1,1,1v1.2a1,1 0,0 1,-1,1h-24a1,1 0,0 1,-1,-1v-1.2a1,1 0,0 1,1,-1z" />
+    <!-- 양끝이 들린 기와지붕 -->
+    <path
+        android:fillColor="#E8963A"
+        android:pathData="M4.5,19.5C9,20 12,17.5 15,15L24,9.5 33,15c3,2.5 6,5 10.5,4.5c-1.5,1.8 -4,2.6 -6.5,2.2H11c-2.5,0.4 -5,-0.4 -6.5,-2.2z" />
+    <!-- 지붕 용마루 선 -->
+    <path
+        android:strokeColor="#C9762A"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M17,13.4L24,9.5l7,3.9" />
+    <!-- 흰 현판 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#E8963A"
+        android:strokeWidth="1"
+        android:pathData="M20.9,23.8h6.2a1.4,1.4 0,0 1,1.4,1.4v2.6a1.4,1.4 0,0 1,-1.4,1.4h-6.2a1.4,1.4 0,0 1,-1.4,-1.4v-2.6a1.4,1.4 0,0 1,1.4,-1.4z" />
+    <!-- 현판 안 발자국 -->
+    <!-- 발바닥(24x24)을 5.2크기로 줄이고 0도 돌려서 (24, 26.5)에 놓음 -->
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.217"
+        android:scaleY="0.217"
+        android:rotation="0"
+        android:translateX="12"
+        android:translateY="14.5">
+        <path
+            android:fillColor="#FF9DB5"
+            android:pathData="M3.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM7.5 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM12.3 6a2.1 2.8 0 1 0 4.2 0a2.1 2.8 0 1 0 -4.2 0zM16.4 10.2a2.1 2.7 0 1 0 4.2 0a2.1 2.7 0 1 0 -4.2 0zM12 11.4c-3 0 -5.4 2.8 -5.4 5.3c0 1.8 1.4 2.7 3 2.7c0.9 0 1.5 -0.4 2.4 -0.4s1.5 0.4 2.4 0.4c1.6 0 3 -0.9 3 -2.7c0 -2.5 -2.4 -5.3 -5.4 -5.3z" />
+    </group>
+</vector>
